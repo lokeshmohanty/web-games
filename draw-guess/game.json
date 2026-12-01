@@ -15,6 +15,7 @@
   },
   "bots": false,
   "kind": "ffa",
+  "colors": false,
   "leaderboard": false,
   "tags": [
     "party"

@@ -15,6 +15,7 @@
   },
   "bots": true,
   "kind": "ffa",
+  "colors": false,
   "tags": [
     "alone",
     "puzzle",
