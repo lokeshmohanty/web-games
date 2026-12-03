@@ -536,10 +536,12 @@ function tell(move) {
 }
 
 function renderDie() {
-	const mine = myTurn() && !tumbling && !busy();
-	die.disabled = !myTurn() || tumbling;
-	die.classList.toggle("mine", mine);
-	die.setAttribute("aria-label", myTurn() ? (tumbling ? "Rolling…" : "Roll the die") : `The die: ${face}`);
+	// Your roll once the board has caught up: never while the move before it still plays
+	// (a tap then would cancel that move's landing).
+	const roll = myTurn() && !busy();
+	die.disabled = !roll || tumbling;
+	die.classList.toggle("mine", roll && !tumbling);
+	die.setAttribute("aria-label", roll ? (tumbling ? "Rolling…" : "Roll the die") : `The die: ${face}`);
 }
 
 function renderPlayers() {
@@ -558,7 +560,7 @@ function renderPlayers() {
 	const mine = view.home.indexOf(view.you);
 	if (view.over) text = view.winner === view.you ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
 	else if (mine >= 0) text = `You came ${ordinal(mine + 1)} — the rest play on`;
-	else if (myTurn()) text = "YOUR ROLL — tap the die";
+	else if (myTurn()) text = busy() ? "YOUR ROLL — in a moment" : "YOUR ROLL — tap the die";
 	else text = `${nameOf(view.turn)} to roll`;
 	if (statusEl.textContent !== text) statusEl.textContent = text;
 	canvas.setAttribute("aria-label", `Snakes and ladders board. ${view.seats.map((_, s) => `${s === view.you ? "You" : nameOf(s)} on ${shown[s] || "start"}`).join(", ")}.`);
@@ -574,7 +576,7 @@ function stopTumbling() {
 	tumbling = false;
 }
 function roll() {
-	if (!myTurn() || tumbling) return;
+	if (!myTurn() || tumbling || busy()) return;
 	tumbling = true;
 	cube.startTumble();
 	renderDie();
