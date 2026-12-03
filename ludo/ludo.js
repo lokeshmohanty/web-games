@@ -8,15 +8,16 @@
 //
 // ## Never a long wait
 //
-// A tap on the die starts it tumbling at once, before the host has answered;
-// the host's roll lands it. A move then plays out — the die settles
-// (ROLL_MS), the token hops square by square (HOP_MS each) and anyone it
-// lands on flies back to their yard (CAPTURE_MS) — about a second for most
-// moves. Moves that arrive while one is playing wait their turn, at double
-// speed. With one move possible the rules make it; with a choice, each token
+// The die is a 3D cube (die.js, a copy of shared/die.js). A tap on it starts
+// it spinning at once, before the host has answered; the host's roll lands it,
+// a few turns more and a small bounce onto the face rolled (ROLL_MS). The move
+// then plays out — the token hops square by square (HOP_MS each) and anyone it
+// lands on flies back to their yard (CAPTURE_MS) — about a second and a half
+// for most moves. Moves that arrive while one is playing wait their turn, at
+// double speed (the die lands in half the time too). With one move possible the rules make it; with a choice, each token
 // that can move gets a ring to tap, 44px however small the squares are:
 // rings that would overlap are pushed apart, with a line back to their token.
-// Under reduced motion nothing animates.
+// Under reduced motion nothing animates: the die shows the face rolled at once.
 //
 // ## Telling players apart
 //
@@ -93,18 +94,15 @@ style.textContent = `
 	.lu-pick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 	@keyframes lu-pulse { 50% { transform: scale(1.08); box-shadow: 0 0 20px var(--accent-glow), 0 0 0 2px var(--accent-glow); } }
 	.lu-bar { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; max-width: 520px; min-height: 72px; }
-	.lu-die { width: 64px; height: 64px; flex: none; padding: 9px; border-radius: 14px; border: 3px solid var(--border);
-		background: var(--panel); display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); cursor: pointer;
-		box-sizing: border-box; transition: transform 0.12s; }
-	.lu-die span { align-self: center; justify-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); visibility: hidden; }
-	.lu-die span.on { visibility: visible; }
+	/* The button is the die's box; the cube in it (die.js) draws the die, its edge in --die-edge (dieColour). */
+	.lu-die { width: 64px; height: 64px; flex: none; padding: 0; border: 0; border-radius: 14px; background: transparent;
+		display: grid; place-items: center; cursor: pointer; box-sizing: border-box; transition: transform 0.12s;
+		--die-border: 3px; --die-radius: 14px; }
 	.lu-die.mine { box-shadow: 0 0 16px var(--accent-glow); animation: lu-ready 1.2s ease-in-out infinite; }
-	.lu-die.tumbling { animation: lu-tumble 0.18s linear infinite; }
 	.lu-die:disabled { cursor: default; opacity: 0.9; }
 	.lu-die:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 	@keyframes lu-ready { 50% { box-shadow: 0 0 26px var(--accent-glow), 0 0 0 3px var(--accent-glow); transform: scale(1.04); } }
-	@keyframes lu-tumble { 0% { transform: rotate(0deg); } 50% { transform: rotate(16deg) scale(0.93); } 100% { transform: rotate(0deg); } }
-	@media (prefers-reduced-motion: reduce) { .lu-die.mine, .lu-die.tumbling, .lu-pick { animation: none; } }
+	@media (prefers-reduced-motion: reduce) { .lu-die.mine, .lu-pick { animation: none; } }
 	.lu-said { flex: 1 1 auto; min-width: 0; font-size: 0.85rem; color: var(--ink); line-height: 1.35; }
 	.lu-said small { display: block; color: var(--muted); font-size: 0.8rem; }
 	.lu-setup { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -159,8 +157,8 @@ fill.append(wrap, setup);
 const bar = el("div", "lu-bar");
 const die = el("button", "lu-die");
 die.type = "button";
-const pips = Array.from({ length: 9 }, () => el("span"));
-die.append(...pips);
+const cube = createDie({ size: 64 });
+die.append(cube.el);
 const said = el("div", "lu-said");
 said.setAttribute("aria-live", "polite");
 bar.append(die, said);
@@ -172,14 +170,13 @@ const c2d = canvas.getContext("2d");
 
 // ------------------------------------------------------------------ state
 
-const ROLL_MS = 360; // the die settles
+const ROLL_MS = 800; // the die lands (half that at double speed)
 const HOP_MS = 85; // one square
 const EXIT_MS = 240; // out of the yard onto the start
 const CAPTURE_MS = 340; // a token sent back flies to its yard
 const HOLD_MS = 450; // a roll with nothing to move (or a third 6) stays on show
 const LOST_MS = 4000; // a tap with no answer: the die (or the rings) come back
 const QUEUE_MAX = 8; // events waiting to be shown, past which the board jumps to the view
-const FACES = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const GLYPHS = ["ring", "cross", "triangle", "diamond", "square", "star"];
 const TEAM_NAMES = ["A", "B", "C"];
 
@@ -767,21 +764,21 @@ function drawToken({ seat, x, y, r, count = 1, cx = x, cy = y, shared = false },
 
 // --------------------------------------------------------------- the moves
 
+/** The die at rest on face n. */
 function showFace(n) {
 	face = n;
-	const on = FACES[n] ?? [];
-	pips.forEach((p, i) => p.classList.toggle("on", on.includes(i)));
+	cube.showFace(n);
 }
 
 /** Advance the playing event; start the next one queued. */
 function stepAnim(now) {
-	if (tumbling && !anim) showFace(1 + (Math.floor(now / 70) % 6));
 	if (!anim && queue.length) {
 		const next = queue.shift();
 		// A phone that has fallen behind (a backgrounded tab, a slow link) catches up at double speed.
 		anim = { ...next, t0: now, speed: queue.length > 2 ? 2 : 1 };
 		if (next.ev.seat === view?.you) stopTumbling();
-		if (!next.ev.picked) die.classList.add("tumbling");
+		// The roll lands from wherever the die is (spinning, if it is ours): down at ROLL_MS.
+		if (!next.ev.picked) cube.land(next.ev.roll, ROLL_MS / anim.speed);
 		dieColour(next.ev.seat);
 		renderStatus();
 		renderPlayers();
@@ -790,14 +787,11 @@ function stepAnim(now) {
 	if (!anim) return;
 	const { ev } = anim;
 	const at = (now - anim.t0) * anim.speed + (ev.picked ? ROLL_MS : 0); // a picked move: the die has already landed
-	if (at < ROLL_MS) {
-		showFace(1 + (Math.floor(at / 60) % 6));
-		return;
-	}
+	if (at < ROLL_MS) return; // the die is landing
 	if (!anim.settled) {
 		anim.settled = true;
-		showFace(ev.roll);
-		die.classList.remove("tumbling");
+		face = ev.roll;
+		if (cube.face !== face) cube.showFace(face); // landed already, or a picked move's die
 		tell(ev, true);
 	}
 	const m = ev.move;
@@ -838,7 +832,8 @@ function tell(ev, early = false) {
 }
 
 function dieColour(seat) {
-	die.style.borderColor = seat >= 0 ? `var(--p${seatIdx(seat) + 1})` : "";
+	if (seat >= 0) die.style.setProperty("--die-edge", `var(--p${seatIdx(seat) + 1})`);
+	else die.style.removeProperty("--die-edge");
 }
 
 function renderDie() {
@@ -1004,7 +999,6 @@ function watchLost(n) {
 	lostTimer = setTimeout(() => {
 		if ((!tumbling && !picking) || shownN !== n) return;
 		stopTumbling();
-		die.classList.remove("tumbling");
 		showFace(face);
 		said.replaceChildren(document.createTextNode("That did not go through."), el("small", "", "Tap again."));
 		render();
@@ -1013,7 +1007,7 @@ function watchLost(n) {
 function roll() {
 	if (!myTurn() || view.stage !== "roll" || tumbling || busy()) return;
 	tumbling = true;
-	die.classList.add("tumbling");
+	cube.startTumble();
 	dieColour(view.you);
 	renderDie();
 	arcade.act({ roll: true });
@@ -1231,7 +1225,6 @@ arcade.on("view", ({ state }) => {
 		queue = [];
 		anim = null;
 		stopTumbling();
-		die.classList.remove("tumbling");
 		shown = clone(state.tokens);
 		shownN = state.last?.n ?? 0;
 		showFace(state.last?.roll || face);
@@ -1250,7 +1243,6 @@ arcade.on("view", ({ state }) => {
 			anim = null;
 			shown = clone(state.tokens);
 			stopTumbling();
-			die.classList.remove("tumbling");
 			showFace(state.last.roll);
 			tell(state.last);
 			moves += fresh.length || 1;
@@ -1284,7 +1276,7 @@ document.addEventListener("visibilitychange", () => {
 	anim = null;
 	shown = clone(view.tokens);
 	stopTumbling();
-	die.classList.remove("tumbling");
+	cube.stop();
 	if (view.last) {
 		showFace(view.last.roll);
 		tell(view.last);
@@ -1295,7 +1287,7 @@ document.addEventListener("visibilitychange", () => {
 });
 arcade.on("rejected", (m) => {
 	stopTumbling();
-	die.classList.remove("tumbling");
+	cube.stop();
 	said.replaceChildren(document.createTextNode(m.reason));
 	render();
 });
