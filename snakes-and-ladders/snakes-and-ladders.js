@@ -9,14 +9,16 @@
 //
 // ## Never a long wait
 //
-// Your tap on the die starts it tumbling at once, before the host has
-// answered; the host's roll lands it. A move then plays out — the die
-// settles (ROLL_MS), the token hops square by square (HOP_MS each), and
-// slides up a ladder or down a snake (SLIDE_MS) — about a second for an
-// ordinary move. Moves that arrive while one is playing wait their turn, at
-// double speed, so the board never falls behind. There is nothing to choose
+// The die is a 3D cube (die.js, a copy of shared/die.js). Your tap on it
+// starts it spinning at once, before the host has answered; the host's roll
+// lands it, a few turns more and a small bounce onto the face rolled
+// (ROLL_MS). The move then plays out — the token hops square by square
+// (HOP_MS each), and slides up a ladder or down a snake (SLIDE_MS) — about a
+// second and a half for an ordinary move. Moves that arrive while one is
+// playing wait their turn, at double speed (the die lands in half the time
+// too), so the board never falls behind. There is nothing to choose
 // once the die is rolled (one token, one move), so the move is made for you.
-// Under reduced motion nothing animates.
+// Under reduced motion nothing animates: the die shows the face rolled at once.
 //
 // The art is drawn here from the theme: squares from the surfaces, ladders in
 // the theme's "good", snakes in its "danger", "warn" and second accent, tokens
@@ -28,7 +30,7 @@ const SL = snakesAndLaddersRules;
 // pause (0.6–1.1 s) plus BOT_PACE_MS, so a table of bots moves at the pace
 // of its animation rather than racing ahead of it (a bot's move may be a
 // promise: docs/sdk-v2.md "Managed state").
-const BOT_PACE_MS = 900;
+const BOT_PACE_MS = 1280; // 900 when the die took 420 ms; it grows with ROLL_MS
 const rules = SL.game();
 arcade.managed({ ...rules, bot: (call) => new Promise((done) => setTimeout(() => done(rules.bot(call)), BOT_PACE_MS)) });
 
@@ -49,18 +51,15 @@ style.textContent = `
 	.sl-fill { flex: none; display: flex; align-items: center; justify-content: center; }
 	.sl-board { display: block; border: 2px solid var(--rule); border-radius: 10px; box-shadow: 0 0 24px var(--glow); }
 	.sl-bar { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; max-width: 520px; min-height: 76px; }
-	.sl-die { width: 68px; height: 68px; flex: none; padding: 9px; border-radius: 14px; border: 2px solid var(--border);
-		background: var(--panel); display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); cursor: pointer;
-		box-sizing: border-box; transition: transform 0.12s; }
-	.sl-die span { align-self: center; justify-self: center; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); visibility: hidden; }
-	.sl-die span.on { visibility: visible; }
-	.sl-die.mine { border-color: var(--accent); box-shadow: 0 0 16px var(--accent-glow); animation: sl-ready 1.2s ease-in-out infinite; }
-	.sl-die.tumbling { animation: sl-tumble 0.18s linear infinite; }
+	/* The button is the die's box; the cube in it (die.js) draws the die, its edge in --die-edge. */
+	.sl-die { width: 68px; height: 68px; flex: none; padding: 0; border: 0; border-radius: 14px; background: transparent;
+		display: grid; place-items: center; cursor: pointer; box-sizing: border-box; transition: transform 0.12s;
+		--die-border: 2px; --die-radius: 14px; }
+	.sl-die.mine { --die-edge: var(--accent); box-shadow: 0 0 16px var(--accent-glow); animation: sl-ready 1.2s ease-in-out infinite; }
 	.sl-die:disabled { cursor: default; opacity: 0.85; }
 	.sl-die:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 	@keyframes sl-ready { 50% { box-shadow: 0 0 26px var(--accent-glow), 0 0 0 3px var(--accent-glow); } }
-	@keyframes sl-tumble { 0% { transform: rotate(0deg); } 50% { transform: rotate(14deg) scale(0.94); } 100% { transform: rotate(0deg); } }
-	@media (prefers-reduced-motion: reduce) { .sl-die.mine, .sl-die.tumbling { animation: none; } }
+	@media (prefers-reduced-motion: reduce) { .sl-die.mine { animation: none; } }
 	.sl-said { flex: 1 1 auto; min-width: 0; font-size: 0.85rem; color: var(--ink); line-height: 1.35; }
 	.sl-said small { display: block; color: var(--muted); font-size: 0.8rem; }
 `;
@@ -84,8 +83,8 @@ fill.append(canvas);
 const bar = el("div", "sl-bar");
 const die = el("button", "sl-die");
 die.type = "button";
-const pips = Array.from({ length: 9 }, () => el("span"));
-die.append(...pips);
+const cube = createDie({ size: 68 });
+die.append(cube.el);
 const said = el("div", "sl-said");
 said.setAttribute("aria-live", "polite");
 bar.append(die, said);
@@ -95,11 +94,10 @@ const c2d = canvas.getContext("2d");
 
 // ------------------------------------------------------------------ state
 
-const ROLL_MS = 420; // the die settles
+const ROLL_MS = 800; // the die lands (half that at double speed)
 const HOP_MS = 105; // one square
 const SLIDE_MS = 480; // up a ladder, down a snake
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const FACES = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 
 let view = null;
 let shown = []; // each seat's square as drawn (lags the view while moves play)
@@ -484,31 +482,28 @@ function drawToken(seat, x, y, r, t) {
 
 // --------------------------------------------------------------- the moves
 
+/** The die at rest on face n. */
 function showFace(n) {
 	face = n;
-	const on = FACES[n] ?? [];
-	pips.forEach((p, i) => p.classList.toggle("on", on.includes(i)));
+	cube.showFace(n);
 }
 
 /** Advance the playing move; start the next one queued. */
 function stepAnim(now) {
-	if (tumbling && !anim) showFace(1 + (Math.floor(now / 70) % 6));
 	if (!anim && queue.length) {
 		anim = { move: queue.shift(), t0: now, speed: queue.length ? 2 : 1 };
 		if (anim.move.seat === view?.you) stopTumbling();
-		die.classList.add("tumbling");
+		// The roll lands from wherever the die is (spinning, if it is ours): down at ROLL_MS.
+		cube.land(anim.move.roll, ROLL_MS / anim.speed);
 	}
 	if (!anim) return;
 	const { move } = anim;
 	const at = (now - anim.t0) * anim.speed;
-	if (at < ROLL_MS) {
-		showFace(1 + (Math.floor(at / 60) % 6));
-		return;
-	}
+	if (at < ROLL_MS) return; // the die is landing
 	if (!anim.settled) {
 		anim.settled = true;
-		showFace(move.roll);
-		die.classList.remove("tumbling");
+		face = move.roll;
+		if (cube.face !== face) cube.showFace(face);
 	}
 	const hops = move.via === "over" ? 0 : move.land - move.from;
 	const slide = move.via === "ladder" || move.via === "snake" ? SLIDE_MS : 0;
@@ -581,7 +576,7 @@ function stopTumbling() {
 function roll() {
 	if (!myTurn() || tumbling) return;
 	tumbling = true;
-	die.classList.add("tumbling");
+	cube.startTumble();
 	renderDie();
 	arcade.act({ roll: true });
 	const n = shownN;
@@ -589,7 +584,6 @@ function roll() {
 	lostTimer = setTimeout(() => {
 		if (!tumbling || shownN !== n) return;
 		stopTumbling();
-		die.classList.remove("tumbling");
 		showFace(face);
 		renderDie();
 		said.replaceChildren(document.createTextNode("The roll did not go through."), el("small", "", "Tap the die again."));
@@ -613,7 +607,6 @@ arcade.on("view", ({ state }) => {
 		queue = [];
 		anim = null;
 		stopTumbling();
-		die.classList.remove("tumbling");
 		shown = [...state.pos];
 		shownN = state.last?.n ?? 0;
 		showFace(state.last?.roll ?? 1);
@@ -626,7 +619,6 @@ arcade.on("view", ({ state }) => {
 			anim = null;
 			shown = [...state.pos];
 			stopTumbling();
-			die.classList.remove("tumbling");
 			showFace(state.last.roll);
 			tell(state.last);
 		} else queue.push({ ...state.last });
@@ -644,7 +636,7 @@ arcade.on("view", ({ state }) => {
 });
 arcade.on("rejected", (m) => {
 	stopTumbling();
-	die.classList.remove("tumbling");
+	cube.stop();
 	renderDie();
 	said.replaceChildren(document.createTextNode(m.reason));
 });
