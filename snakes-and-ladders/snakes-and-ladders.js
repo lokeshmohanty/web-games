@@ -627,7 +627,11 @@ arcade.on("view", ({ state }) => {
 	if (shown.length !== state.pos.length) shown = [...state.pos];
 	if (state.out.some(Boolean)) state.out.forEach((o, i) => o && (shown[i] = state.pos[i]));
 	if (!busy()) {
-		tumbling = tumbling && state.turn === state.you;
+		// The turn moved on with our roll unanswered (lost, then skipped or a leave): no event will land the die.
+		if (tumbling && state.turn !== state.you) {
+			tumbling = false;
+			cube.stop();
+		}
 		arcade.idle?.();
 	}
 	renderPlayers();

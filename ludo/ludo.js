@@ -1262,7 +1262,11 @@ arcade.on("view", ({ state }) => {
 	} else if (!busy()) shown = clone(state.tokens);
 	if (shown.length !== state.tokens.length) shown = clone(state.tokens);
 	if (!busy()) {
-		tumbling = tumbling && state.turn === state.you && state.stage === "roll";
+		// The turn moved on with our roll unanswered (lost, then skipped or a leave): no event will land the die.
+		if (tumbling && !(state.turn === state.you && state.stage === "roll")) {
+			tumbling = false;
+			cube.stop();
+		}
 		arcade.idle?.();
 	}
 	if (reshaped) layout();
