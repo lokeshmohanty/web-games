@@ -42,7 +42,7 @@
 	const TURN = { 1: [0, 0], 2: [-90, 0], 3: [0, -90], 4: [0, 90], 5: [90, 0], 6: [0, 180] };
 	const SPIN_MS = 900; // one turn on X, two on Y, while a roll is pending
 	const AIR = 0.66; // the cube's scale in the air
-	const LIFT_MS = 160; // up into the air
+	const LIFT_MS = 80; // up into the air, before the spin has turned it far
 	// Lands a little past flat-on and settles back.
 	const EASE = "cubic-bezier(0.22, 0.8, 0.3, 1.1)";
 
@@ -166,8 +166,11 @@
 				landing = turn.animate([{ transform: from }, { transform: turnOf(ax, ay) }], { duration: ms, easing: EASE });
 				lift = el.animate(
 					[
+						// Up at once (a die landed from rest is not spinning yet), and
+						// down to its box only as the turns run out.
 						{ transform: `scale(${s0})`, easing: "ease-out" },
-						{ transform: `scale(${AIR})`, offset: 0.3, easing: "ease-in" },
+						{ transform: `scale(${AIR})`, offset: 0.1 },
+						{ transform: `scale(${AIR})`, offset: 0.5, easing: "ease-in-out" },
 						{ transform: "scale(1)" },
 					],
 					{ duration: ms },
