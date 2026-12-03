@@ -44,7 +44,7 @@
 	const AIR = 0.66; // the cube's scale in the air
 	const LIFT_MS = 80; // up into the air, before the spin has turned it far
 	// Lands a little past flat-on and settles back.
-	const EASE = "cubic-bezier(0.22, 0.8, 0.3, 1.1)";
+	const EASE = "cubic-bezier(0.3, 0.7, 0.3, 1.1)";
 
 	const CSS = `
 	.die3d { --die-size: 64px; display: block; flex: none; width: var(--die-size); height: var(--die-size);
@@ -169,7 +169,7 @@
 						// Up at once (a die landed from rest is not spinning yet), and
 						// down to its box only as the turns run out.
 						{ transform: `scale(${s0})`, easing: "ease-out" },
-						{ transform: `scale(${AIR})`, offset: 0.1 },
+						{ transform: `scale(${AIR})`, offset: 0.04 },
 						{ transform: `scale(${AIR})`, offset: 0.5, easing: "ease-in-out" },
 						{ transform: "scale(1)" },
 					],
