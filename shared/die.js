@@ -107,7 +107,7 @@
 		let ax = 0; // the cube's turn as set (deg): at rest, or where a landing ends
 		let ay = 0;
 		let spin = null; // { anim, x, y } while tumbling
-		let landing = null;
+		let landing = null; // { anim, x, y }: from x/y to ax/ay
 		let lift = null;
 
 		/** Every motion stopped where it stands, with ax/ay where the cube now is. */
@@ -119,8 +119,14 @@
 				spin.anim.cancel();
 				spin = null;
 			}
-			landing?.cancel();
-			landing = null;
+			if (landing) {
+				// Where the landing has got to: its eased progress (past 1 in the bounce).
+				const p = landing.anim.effect?.getComputedTiming().progress ?? 1;
+				ax = landing.x + (ax - landing.x) * p;
+				ay = landing.y + (ay - landing.y) * p;
+				landing.anim.cancel();
+				landing = null;
+			}
 			lift?.cancel();
 			lift = null;
 		}
@@ -144,10 +150,11 @@
 			},
 			startTumble() {
 				if (spin || reduced()) return;
+				const s0 = scaleOf(el); // mid-landing it may be in the air already
 				halt();
 				turn.style.transform = turnOf(ax, ay);
 				spin = { x: ax, y: ay, anim: turn.animate([{ transform: turnOf(ax, ay) }, { transform: turnOf(ax + 360, ay + 720) }], { duration: SPIN_MS, iterations: Infinity }) };
-				lift = el.animate([{ transform: "scale(1)" }, { transform: `scale(${AIR})` }], { duration: LIFT_MS, easing: "ease-out", fill: "forwards" });
+				lift = el.animate([{ transform: `scale(${s0})` }, { transform: `scale(${AIR})` }], { duration: LIFT_MS, easing: "ease-out", fill: "forwards" });
 				el.dataset.state = "tumbling";
 				delete el.dataset.face;
 			},
@@ -156,13 +163,14 @@
 				if (reduced() || !(ms > 0)) return api.showFace(n);
 				const s0 = scaleOf(el);
 				halt();
-				const from = turnOf(ax, ay);
+				const [fx, fy] = [ax, ay];
 				const [bx, by] = TURN[n];
 				ax = ahead(ax, bx);
 				ay = ahead(ay, by);
 				face = n;
 				turn.style.transform = turnOf(ax, ay);
-				landing = turn.animate([{ transform: from }, { transform: turnOf(ax, ay) }], { duration: ms, easing: EASE });
+				const anim = turn.animate([{ transform: turnOf(fx, fy) }, { transform: turnOf(ax, ay) }], { duration: ms, easing: EASE });
+				landing = { anim, x: fx, y: fy };
 				lift = el.animate(
 					[
 						// Up at once (a die landed from rest is not spinning yet), and
@@ -176,9 +184,8 @@
 				);
 				el.dataset.state = "landing";
 				delete el.dataset.face;
-				const mine = landing;
-				mine.onfinish = () => {
-					if (landing !== mine) return;
+				anim.onfinish = () => {
+					if (landing?.anim !== anim) return;
 					landing = null;
 					lift = null;
 					rest(n); // the same orientation, its full turns dropped
