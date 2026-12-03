@@ -206,9 +206,10 @@ style.textContent = `
 		color: var(--accent); text-shadow: 0 0 14px var(--accent-glow); min-height: 1.4em; }
 	.ld-bid small { display: block; font-size: max(0.75rem, 0.42em); letter-spacing: 0.14em;
 		color: var(--muted); text-shadow: none; }
-	.ld-mine { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap;
-		font-size: clamp(2rem, 11vw, 3rem); line-height: 1; color: var(--ink); }
-	.ld-mine .wild { color: var(--warn); }
+	.ld-mine { --ld-die: clamp(34px, 10vw, 46px); display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
+		min-height: var(--ld-die); }
+	.ld-mine > span { display: block; --die-border: 2px; --die-radius: 20%; }
+	.ld-mine .wild { --die-edge: var(--warn); --die-pip: var(--warn); }
 	.ld-faces { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 	.ld-face { min-width: 46px; min-height: 46px; font-size: 1.5rem; line-height: 1;
 		background: var(--panel); border: 2px solid var(--border); border-radius: 8px;
@@ -632,18 +633,37 @@ function renderTable() {
 	);
 }
 
+// Your hand, as dice (die.js, a copy of shared/die.js): when it is first shown
+// each round they tumble and land on their faces, one just after another
+// (STAGGER_MS), then stay where they landed. Under reduced motion they are
+// simply there.
+const LAND_MS = 800;
+const STAGGER_MS = 110;
+let mineShown = null; // the hand on show (myHand, the same array)
 function renderMine() {
 	if (!amPlaying() || !myHand.length || phase === "roll") {
 		mine.replaceChildren();
+		mineShown = null;
 		return;
 	}
+	if (mineShown === myHand) return;
+	mineShown = myHand;
+	const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 	mine.replaceChildren(
-		...myHand.map((d) => {
+		...myHand.map((d, i) => {
 			// Ones are wild, and at a glance that is the only thing about your
 			// own hand you need to see instantly.
-			const die = el("span", d === 1 ? "wild" : null, PIPS[d]);
-			die.setAttribute("aria-label", d === 1 ? "one, wild" : String(d));
-			return die;
+			const host = el("span", d === 1 ? "wild" : null);
+			host.setAttribute("role", "img");
+			host.setAttribute("aria-label", d === 1 ? "one, wild" : String(d));
+			const die = createDie({ size: "var(--ld-die)" });
+			host.append(die.el);
+			if (still) die.showFace(d);
+			else {
+				die.startTumble();
+				setTimeout(() => die.land(d, LAND_MS), i * STAGGER_MS);
+			}
+			return host;
 		}),
 	);
 }

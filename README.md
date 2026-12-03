@@ -36,6 +36,11 @@ preview.gif        the portal card
 test-<game>.mjs    rules tests (not served)
 ```
 
+The one thing shared is the die: Ludo, Snakes & Ladders and Liar's Dice roll
+the same CSS 3D cube, `shared/die.js`. The arcade copies only a game's own
+folder, so each of the three carries a checked-in copy, `die.js`, written by
+`node shared/sync.mjs` — edit `shared/die.js`, never a copy, then run it.
+
 ## Play one from your machine
 
 ```sh
@@ -49,10 +54,11 @@ open the invite in a second tab to play yourself.
 
 ## Test
 
-The rules tests need nothing but Node — each loads its game's `-rules.js`:
+The rules tests need nothing but Node — each loads its game's `-rules.js` —
+and so does the check that every game's `die.js` is still `shared/die.js`:
 
 ```sh
-for t in */test-*.mjs; do node "$t" || exit 1; done
+node shared/sync.mjs --check && for t in */test-*.mjs; do node "$t" || exit 1; done
 ```
 
 (Battleship's also checks its commitment against the platform's
