@@ -238,6 +238,36 @@ style.textContent = `
 	.bs-notice { font-size: 0.75rem; color: var(--warn); min-height: 1.2em; text-align: center; }
 	.bs-verdict { font-size: 0.75rem; color: var(--muted); text-align: center;
 		max-width: 34ch; }
+	/* Picking a ship up (grabShip): the rack and the ships on the board are
+	   dragged, so a finger on them must not scroll or zoom. */
+	.bs-ship, .bs-grid.placing .bs-cell.ship { touch-action: none; }
+	.bs-grid.placing .bs-cell.ship { cursor: grab; }
+	.bs-held { position: fixed; left: 0; top: 0; z-index: 50; display: grid; gap: 2px; pointer-events: none;
+		filter: drop-shadow(0 8px 10px color-mix(in oklch, var(--ink) 35%, transparent)); will-change: transform; }
+	.bs-held > i { display: block; border-radius: 3px; background: color-mix(in oklch, var(--accent) 70%, var(--surface-2));
+		border: 2px solid var(--accent); box-sizing: border-box; }
+	.bs-held.bad > i { background: color-mix(in oklch, var(--danger) 45%, var(--surface-2)); border-color: var(--danger); }
+	.bs-ship.away { opacity: 0.3; }
+	/* A shot lands: a splash on a miss, a burst on a hit (shotFx). */
+	.bs-fx { position: fixed; z-index: 40; pointer-events: none; width: 0; height: 0; }
+	.bs-fx i { position: absolute; left: 0; top: 0; display: block; border-radius: 50%; transform: translate(-50%, -50%); }
+	.bs-fx .ring { width: var(--s); height: var(--s); border: 2px solid color-mix(in oklch, var(--accent) 70%, var(--surface));
+		animation: bs-ring var(--t, 520ms) ease-out forwards; animation-delay: var(--d, 0ms); opacity: 0; }
+	.bs-fx .drop { width: 5px; height: 5px; background: color-mix(in oklch, var(--accent) 60%, var(--surface));
+		animation: bs-fly var(--t, 480ms) cubic-bezier(0.2, 0.7, 0.4, 1) forwards; }
+	.bs-fx .flash { width: var(--s); height: var(--s); background: radial-gradient(circle, var(--surface) 0 18%, var(--warn) 30%, var(--danger) 55%, transparent 70%);
+		animation: bs-flash 420ms ease-out forwards; }
+	.bs-fx .spark { width: 3px; height: var(--l); border-radius: 2px; background: linear-gradient(var(--warn), transparent);
+		transform-origin: 50% 0; animation: bs-spark var(--t, 460ms) ease-out forwards; }
+	@keyframes bs-ring { 0% { opacity: 0.9; transform: translate(-50%, -50%) scale(0.2); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); } }
+	@keyframes bs-fly { 0% { opacity: 1; transform: translate(-50%, -50%); }
+		100% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(0.4); } }
+	@keyframes bs-flash { 0% { opacity: 1; transform: translate(-50%, -50%) scale(0.3); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.15); } }
+	@keyframes bs-spark { 0% { opacity: 1; transform: rotate(var(--a)) translateY(0) scaleY(0.3); }
+		100% { opacity: 0; transform: rotate(var(--a)) translateY(var(--r)) scaleY(1); } }
+	.bs-grid.shake { animation: bs-shake 260ms ease-out; }
+	@keyframes bs-shake { 25% { transform: translate(-3px, 1px); } 50% { transform: translate(3px, -1px); } 75% { transform: translate(-1px, 1px); } }
+	@media (prefers-reduced-motion: reduce) { .bs-fx { display: none; } .bs-grid.shake { animation: none; } }
 `;
 document.head.append(style);
 
@@ -296,6 +326,9 @@ let placing = FLEET[0].id;
 let dir = "h";
 let hover = null;
 let aim = null;
+let held = null; // a ship picked up (grabShip)
+let dragged = false; // the click a drag ends in is not a tap
+let lateControls = false;
 let submittedFire = false;
 let botFleets = {}; // botId -> { fleet, commit } — held by the host that plays them
 let autoCommitTimer = null;
@@ -590,13 +623,38 @@ function placeAt(r, c) {
 	// Only complain about *this* ship: a half-placed fleet is not an invalid
 	// fleet, it is an unfinished one.
 	const cells = cellsOf(candidate);
-	if (cells.some(([cr, cc]) => !inBounds(cr, cc))) return setNotice("That hangs off the edge.");
+	if (cells.some(([cr, cc]) => !inBounds(cr, cc))) return void setNotice("That hangs off the edge.");
 	const taken = new Set(rest.flatMap(cellsOf).map(([cr, cc]) => key(cr, cc)));
-	if (cells.some(([cr, cc]) => taken.has(key(cr, cc)))) return setNotice("That overlaps another ship.");
+	if (cells.some(([cr, cc]) => taken.has(key(cr, cc)))) return void setNotice("That overlaps another ship.");
 	myFleet = [...rest, candidate];
 	setNotice("");
 	const next = FLEET.find((s) => !myFleet.some((p) => p.id === s.id));
 	placing = next?.id ?? spec.id;
+	feel.place(0.8 + spec.len * 0.08);
+	feel.buzz(8);
+	render();
+	return true;
+}
+
+/** Turn a placed ship about its bow, if there is room. */
+function turnShip(id) {
+	const ship = myFleet.find((s) => s.id === id);
+	if (!ship) return;
+	placing = id;
+	const turned = { ...ship, dir: ship.dir === "h" ? "v" : "h" };
+	const rest = myFleet.filter((s) => s.id !== id);
+	const taken = new Set(rest.flatMap(cellsOf).map(([r, c]) => key(r, c)));
+	const cells = cellsOf(turned);
+	if (cells.some(([r, c]) => !inBounds(r, c) || taken.has(key(r, c)))) {
+		setNotice("No room to turn it there.");
+		render();
+		return;
+	}
+	myFleet = [...rest, turned];
+	dir = turned.dir;
+	setNotice("");
+	feel.tap();
+	feel.buzz(6);
 	render();
 }
 
@@ -667,7 +725,8 @@ function paintMine() {
 		} else if (shot) {
 			cls += " miss";
 			text = "·";
-		} else if (shipAt(myFleet, r, c)) {
+		} else if (shipAt(myFleet, r, c) && shipAt(myFleet, r, c).id !== held?.id) {
+			// (A ship being carried is in the hand, not at its old place.)
 			cls += " ship";
 		}
 		if (ghost && ghost.cells.some(([gr, gc]) => gr === r && gc === c)) cls += ghost.ok ? " ghost" : " bad";
@@ -689,6 +748,7 @@ function previewCells() {
 }
 
 function renderControls() {
+	if (held) return void (lateControls = true);
 	ships.replaceChildren();
 	actions.replaceChildren();
 	verdict.textContent = "";
@@ -700,7 +760,8 @@ function renderControls() {
 			const btn = el("button", "bs-ship" + (placing === spec.id ? " sel" : "") + (placed ? "" : " done"));
 			btn.type = "button";
 			btn.append(el("span", null, spec.name), el("span", null, String(spec.len)));
-			btn.setAttribute("aria-label", `${spec.name}, ${spec.len} squares`);
+			btn.setAttribute("aria-label", `${spec.name}, ${spec.len} squares: drag it onto your waters, or pick it and tap a square`);
+			btn.dataset.ship = spec.id;
 			btn.disabled = committed;
 			btn.addEventListener("click", () => {
 				placing = spec.id;
@@ -811,11 +872,18 @@ function render() {
 	// During placement the enemy grid is nothing but noise, and the board you
 	// are working on needs every pixel a phone has.
 	theirPanel.hidden = phase === "place";
+	myGrid.classList.toggle("placing", phase === "place" && !myCommit && !isSpectator());
 	paintTheirs();
 	paintMine();
 	renderControls();
 	renderHud();
 	layout();
+	landShots();
+	if (over && over.winner === self() && cheered !== over.match) {
+		cheered = over.match;
+		feel.win();
+		feel.buzz(40);
+	}
 }
 
 // -------------------------------------------------------------------- input
@@ -831,12 +899,17 @@ theirGrid.addEventListener("click", (ev) => {
 
 myGrid.addEventListener("click", (ev) => {
 	const cell = ev.target.closest(".bs-cell");
-	if (!cell || phase !== "place" || myCommit) return;
-	placeAt(+cell.dataset.r, +cell.dataset.c);
+	if (!cell || phase !== "place" || myCommit || dragged) return;
+	const r = +cell.dataset.r;
+	const c = +cell.dataset.c;
+	// A tap on a ship turns it; on open water it places the ship picked in the rack.
+	const ship = shipAt(myFleet, r, c);
+	if (ship) turnShip(ship.id);
+	else placeAt(r, c);
 });
 
 myGrid.addEventListener("pointermove", (ev) => {
-	if (phase !== "place" || myCommit) return;
+	if (phase !== "place" || myCommit || held) return;
 	const cell = ev.target.closest(".bs-cell");
 	const next = cell ? [+cell.dataset.r, +cell.dataset.c] : null;
 	if (JSON.stringify(next) === JSON.stringify(hover)) return;
@@ -844,9 +917,217 @@ myGrid.addEventListener("pointermove", (ev) => {
 	paintMine();
 });
 myGrid.addEventListener("pointerleave", () => {
+	if (held) return;
 	hover = null;
 	paintMine();
 });
+
+
+// ---------------------------------------------------------- picking ships up
+//
+// Lokesh, 2026-12-06: "make all interactions feel real using drag and drop".
+// A ship is picked up from the rack, or from where it lies on your waters,
+// and carried: a ghost of it follows the finger, snapping to the squares it
+// would take, which light up as the tap's preview does (green where it fits,
+// red where it hangs off or overlaps). Let go over the board and it is placed
+// there; anywhere else, or where it does not fit, it flies back. A second
+// finger, or R, turns it in the air. A press that does not move is a tap:
+// the rack picks the ship, a square places it, a ship on the board turns.
+
+const MOVE_PX = 6;
+const cellPx = () => myCells[0].getBoundingClientRect().width;
+/** The square under (x, y) on your waters, or null. */
+function squareAt(x, y) {
+	const box = myGrid.getBoundingClientRect();
+	if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+	const n = myCells.length ? Math.sqrt(myCells.length) : SIZE;
+	const c = Math.floor(((x - box.left) / box.width) * n);
+	const r = Math.floor(((y - box.top) / box.height) * n);
+	return inBounds(r, c) ? [r, c] : null;
+}
+function drawHeld() {
+	const h = held;
+	const s = cellPx();
+	const spec = FLEET.find((f) => f.id === h.id);
+	h.ghost.style.gridTemplateColumns = dir === "h" ? `repeat(${spec.len}, ${s}px)` : `${s}px`;
+	h.ghost.style.gridAutoRows = `${s}px`;
+	if (h.ghost.childElementCount !== spec.len) h.ghost.replaceChildren(...Array.from({ length: spec.len }, () => document.createElement("i")));
+	// On a touch screen the ship rides a little above the finger, so it can be
+	// seen; the square it is over is square k of the ship, the bow k back.
+	const lift = h.touch ? s * 0.6 : 0;
+	const sq = squareAt(h.x, h.y - lift);
+	const [dr, dc] = dir === "h" ? [0, 1] : [1, 0];
+	hover = sq ? [sq[0] - dr * h.k, sq[1] - dc * h.k] : null;
+	const p = hover ? previewCells() : null;
+	h.ok = !!p?.ok;
+	h.ghost.classList.toggle("bad", !!hover && !h.ok);
+	const step = s + 2;
+	const ox = (dir === "h" ? h.k : 0) * step + s / 2;
+	const oy = (dir === "h" ? 0 : h.k) * step + s / 2;
+	h.ghost.style.transform = `translate(${h.x - ox}px, ${h.y - oy - lift}px) rotate(${h.tilt}deg) scale(1.04)`;
+	paintMine();
+}
+function grabShip(e, id, k, from) {
+	held = { id, k, from, pid: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType === "touch", tilt: 0, lastX: e.clientX, ok: false };
+	placing = id;
+	held.ghost = el("div", "bs-held");
+	held.ghost.dataset.ship = id;
+	document.body.append(held.ghost);
+	from.classList.add("away");
+	feel.tap();
+	feel.buzz(6);
+	drawHeld();
+}
+function dropShip(cancel) {
+	const h = held;
+	held = null;
+	h.from.classList.remove("away");
+	dragged = true;
+	setTimeout(() => (dragged = false), 0);
+	const placed = !cancel && h.ok && hover && placeAt(hover[0], hover[1]);
+	const to = placed ? myCells[hover[0] * SIZE + hover[1]].getBoundingClientRect() : h.from.getBoundingClientRect();
+	if (!placed && !cancel && hover) setNotice(previewCells()?.cells.length < FLEET.find((f) => f.id === h.id).len ? "That hangs off the edge." : "That overlaps another ship.");
+	hover = null;
+	const end = () => h.ghost.remove();
+	if (feel.reduced()) end();
+	else {
+		const g = h.ghost.getBoundingClientRect();
+		const tx = placed ? to.left : to.left + to.width / 2 - g.width / 2;
+		const ty = placed ? to.top : to.top + to.height / 2 - g.height / 2;
+		h.ghost.animate([{ transform: h.ghost.style.transform }, { transform: `translate(${tx}px, ${ty}px) rotate(0deg) scale(1)` }], {
+			duration: placed ? 110 + Math.random() * 40 : 220,
+			easing: placed ? "ease-in" : "cubic-bezier(0.2, 0.8, 0.3, 1.1)",
+			fill: "forwards",
+		}).onfinish = end;
+	}
+	if (lateControls) lateControls = false;
+	render();
+}
+let press = null;
+function startPress(e, id, k, from) {
+	if (phase !== "place" || myCommit || isSpectator() || held || e.button > 0) return;
+	press = { id, k, from, pid: e.pointerId, x0: e.clientX, y0: e.clientY };
+}
+ships.addEventListener("pointerdown", (e) => {
+	const b = e.target.closest(".bs-ship");
+	if (!b || b.disabled) return;
+	const spec = FLEET.find((f) => f.id === b.dataset.ship);
+	startPress(e, spec.id, Math.floor((spec.len - 1) / 2), b);
+});
+myGrid.addEventListener("pointerdown", (e) => {
+	const cell = e.target.closest(".bs-cell");
+	if (!cell) return;
+	const ship = shipAt(myFleet, +cell.dataset.r, +cell.dataset.c);
+	if (!ship) return;
+	const k = ship.dir === "h" ? +cell.dataset.c - ship.c : +cell.dataset.r - ship.r;
+	startPress(e, ship.id, k, cell);
+});
+document.addEventListener("pointerdown", (e) => {
+	// A second finger turns the ship in the air.
+	if (!held || e.pointerId === held.pid) return;
+	e.preventDefault();
+	dir = dir === "h" ? "v" : "h";
+	feel.tap();
+	drawHeld();
+}, true);
+document.addEventListener("pointermove", (e) => {
+	if (held && e.pointerId === held.pid) {
+		held.tilt = feel.reduced() ? 0 : Math.max(-8, Math.min(8, (e.clientX - held.lastX) * 1.5));
+		held.lastX = e.clientX;
+		held.x = e.clientX;
+		held.y = e.clientY;
+		return drawHeld();
+	}
+	if (!press || e.pointerId !== press.pid || Math.hypot(e.clientX - press.x0, e.clientY - press.y0) < MOVE_PX) return;
+	const p = press;
+	press = null;
+	if (p.from.closest(".bs-grid") && myFleet.find((s) => s.id === p.id)) dir = myFleet.find((s) => s.id === p.id).dir;
+	try {
+		p.from.setPointerCapture?.(e.pointerId);
+	} catch {}
+	grabShip(e, p.id, p.k, p.from);
+});
+const letGo = (e) => {
+	if (press && e.pointerId === press.pid) press = null;
+	if (held && e.pointerId === held.pid) dropShip(e.type === "pointercancel");
+};
+document.addEventListener("pointerup", letGo);
+document.addEventListener("pointercancel", letGo);
+addEventListener("keydown", (e) => {
+	if ((e.key !== "r" && e.key !== "R") || phase !== "place" || myCommit) return;
+	dir = dir === "h" ? "v" : "h";
+	if (held) drawHeld();
+	else render();
+});
+
+// --------------------------------------------------------------- shots land
+//
+// A splash on a miss and a burst on a hit, with a sound for each and a buzz
+// for a hit (a longer one when it sinks a ship, or when it is your ship).
+// Each is drawn over the square for half a second, never quite the same.
+// The first look at a board (a reload) shows what is there without a splash.
+
+const seenShots = {};
+function shotFx(cell, hit, sunk, mine, delay) {
+	setTimeout(() => {
+		if (hit) {
+			feel.boom();
+			feel.buzz(sunk ? 90 : mine ? 60 : 35);
+		} else feel.splash();
+		if (feel.reduced() || !cell.isConnected) return;
+		const r = cell.getBoundingClientRect();
+		const fx = el("div", "bs-fx");
+		fx.style.left = `${r.left + r.width / 2}px`;
+		fx.style.top = `${r.top + r.height / 2}px`;
+		const s = r.width;
+		const part = (cls, vars) => {
+			const i = document.createElement("i");
+			i.className = cls;
+			for (const [k, v] of Object.entries(vars)) i.style.setProperty(k, v);
+			fx.append(i);
+		};
+		if (hit) {
+			part("flash", { "--s": `${s * 2.2}px` });
+			const n = 8 + Math.floor(Math.random() * 4);
+			for (let k = 0; k < n; k++) part("spark", { "--a": `${(360 / n) * k + Math.random() * 20}deg`, "--l": `${s * (0.3 + Math.random() * 0.3)}px`, "--r": `${s * (0.6 + Math.random() * 0.5)}px`, "--t": `${380 + Math.random() * 160}ms` });
+			cell.closest(".bs-grid")?.classList.remove("shake");
+			void cell.offsetWidth;
+			cell.closest(".bs-grid")?.classList.add("shake");
+		} else {
+			for (let k = 0; k < 2; k++) part("ring", { "--s": `${s * (1.6 + k * 0.7)}px`, "--d": `${k * 90}ms`, "--t": `${480 + Math.random() * 120}ms` });
+			const n = 5 + Math.floor(Math.random() * 3);
+			for (let k = 0; k < n; k++) {
+				const a = Math.random() * Math.PI * 2;
+				const d = s * (0.5 + Math.random() * 0.6);
+				part("drop", { "--x": `${Math.cos(a) * d}px`, "--y": `${Math.sin(a) * d - s * 0.3}px`, "--t": `${380 + Math.random() * 180}ms` });
+			}
+		}
+		document.body.append(fx);
+		setTimeout(() => fx.remove(), 800);
+	}, delay);
+}
+/** New shots on either board since the last look: a splash or a burst each. */
+function landShots() {
+	const them = opponent();
+	const boardsNow = [
+		[self(), myCells, true],
+		[them, theirCells, false],
+	];
+	let delay = 0;
+	for (const [id, cells, mine] of boardsNow) {
+		if (!id) continue;
+		const list = shotsAt(id);
+		const k = `${matchNo}:${id}`;
+		const seen = seenShots[k];
+		seenShots[k] = list.length;
+		if (seen === undefined) continue;
+		for (const s of list.slice(seen)) {
+			shotFx(cells[s.at[0] * SIZE + s.at[1]], s.hit, !!s.sunk, mine, delay);
+			delay += 220;
+		}
+	}
+}
+let cheered = null;
 
 // -------------------------------------------------------------------- start
 
@@ -942,4 +1223,8 @@ arcade.debug = () => ({
 	over: over ? { ...over } : null,
 	audits: { ...audits },
 	fleetsRevealed: Object.keys(reveals).length,
+	fleet: myFleet.map((s) => ({ ...s })),
+	placing,
+	dir,
+	holding: held ? { id: held.id, hover, ok: held.ok } : null,
 });

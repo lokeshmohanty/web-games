@@ -80,6 +80,16 @@ style.textContent = `
 	.su-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.su-go .neon-btn { min-height: 48px; width: 100%; }
 	.su-hint { font-size: 0.76rem; color: var(--ink-2); text-align: center; line-height: 1.45; }
+	/* A digit carried from the pad (grabDigit), and the cell it would go in. */
+	.su-pad button[data-digit] { touch-action: none; }
+	.su-held { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; display: grid; place-items: center;
+		width: var(--hs); height: var(--hs); border-radius: 50%; background: var(--surface); color: var(--accent);
+		border: 2px solid var(--accent); font-size: calc(var(--hs) * 0.55); box-shadow: 0 8px 16px color-mix(in oklch, var(--ink) 35%, transparent); will-change: transform; }
+	.su-cell.drop { background: color-mix(in oklch, var(--accent) 45%, transparent); box-shadow: inset 0 0 0 2px var(--accent); }
+	.su-cell.write { animation: su-write var(--wt, 260ms) ease-out; }
+	@keyframes su-write { 0% { clip-path: inset(0 100% 0 0); transform: rotate(var(--wr, -6deg)) scale(1.25); }
+		60% { clip-path: inset(0 0 0 0); } 100% { transform: none; } }
+	@media (prefers-reduced-motion: reduce) { .su-cell.write { animation: none; } }
 `;
 document.head.append(style);
 
@@ -212,16 +222,19 @@ function report() {
 	});
 }
 
-function place(digit) {
+/** Write `digit` in the selected cell (0 erases). A tap of the digit already there takes it out; a drop (`keep`) leaves it. */
+function place(digit, { keep = false } = {}) {
 	if (!board || state.phase !== "play" || !playing() || selected < 0 || board.given[selected]) return;
 	if (board.solvedMs != null) return;
 	if (notesMode && digit) {
 		if (board.entries[selected]) return;
 		board.notes[selected] ^= 1 << digit;
 		if (board.notes[selected] & (1 << digit)) board.notesUsed++;
+		feel.tap();
 	} else {
 		const was = board.entries[selected];
-		board.entries[selected] = was === digit ? 0 : digit;
+		board.entries[selected] = was === digit && !keep ? 0 : digit;
+		if (board.entries[selected] && board.entries[selected] !== was) writeIn(selected);
 		if (board.entries[selected] && board.entries[selected] !== board.solution[selected]) board.mistakes++;
 		if (board.entries[selected]) board.notes = clearNotes(board.notes, selected, digit);
 		else board.notes[selected] = 0;
@@ -381,7 +394,9 @@ function buildPlay() {
 	for (let d = 1; d <= 9; d++) {
 		const b = el("button", null, String(d));
 		b.type = "button";
-		b.addEventListener("click", () => place(d));
+		b.dataset.digit = String(d);
+		b.setAttribute("aria-label", `${d}: tap to write it in the selected cell, or drag it onto a cell`);
+		b.addEventListener("click", () => !dragged && place(d));
 		pad.append(b);
 		padButtons.push(b);
 	}
@@ -448,6 +463,9 @@ function renderPlay() {
 		if (i === sel) cls += " sel";
 		else if (selDigit && d === selDigit) cls += " same";
 		else if (sel >= 0 && PEERS[sel].includes(i)) cls += " near";
+		// A digit still writing itself in, or a carried one over this cell, outlasts a re-render.
+		if (c.classList.contains("write")) cls += " write";
+		if (held?.at === i) cls += " drop";
 		if (c.className !== cls) c.className = cls;
 		if (d) {
 			if (c.textContent !== String(d) || c.firstChild?.nodeType !== 3) c.textContent = String(d);
@@ -488,6 +506,114 @@ function render() {
 	}
 	renderHud();
 }
+
+
+// ------------------------------------------------------- carrying a digit
+//
+// Lokesh, 2026-12-06: "make all interactions feel real using drag and drop".
+// A digit is picked off the pad and carried to a cell: it rides a little
+// above the finger so it can be seen, the cell under it lights up, and let
+// go there it writes itself in. Let go anywhere else (or on a given) and it
+// flies back to the pad. A tap on a cell then a digit, and the keys, still
+// work as they did.
+
+let held = null;
+let dragged = false;
+const canWrite = (i) => !!board && i >= 0 && !board.given[i] && board.solvedMs == null && playing() && state.phase === "play";
+/** The cell under (x, y), or -1. */
+function cellAt(x, y) {
+	const grid = wrap.querySelector(".su-grid");
+	if (!grid) return -1;
+	const b = grid.getBoundingClientRect();
+	if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) return -1;
+	return Math.floor(((y - b.top) / b.height) * 9) * 9 + Math.floor(((x - b.left) / b.width) * 9);
+}
+/** The digit just written goes in like a pen stroke, never quite the same. */
+function writeIn(i) {
+	feel.place(0.6);
+	feel.buzz(6);
+	const c = cells[i];
+	if (!c || feel.reduced()) return;
+	c.style.setProperty("--wr", `${(Math.random() * 10 - 5).toFixed(1)}deg`);
+	c.style.setProperty("--wt", `${220 + Math.round(Math.random() * 80)}ms`);
+	c.classList.remove("write");
+	requestAnimationFrame(() => {
+		void c.offsetWidth;
+		c.classList.add("write");
+		c.addEventListener("animationend", () => c.classList.remove("write"), { once: true });
+	});
+}
+function moveHeld(x, y) {
+	const h = held;
+	h.x = x;
+	h.y = y;
+	const lift = h.touch ? h.size * 0.9 : 0;
+	const i = cellAt(x, y - lift);
+	const at = canWrite(i) ? i : -1;
+	if (at !== h.at) {
+		cells[h.at]?.classList.remove("drop");
+		cells[at]?.classList.add("drop");
+		h.at = at;
+	}
+	h.ghost.style.transform = `translate(${x - h.size / 2}px, ${y - h.size / 2 - lift}px) rotate(${h.tilt}deg)`;
+}
+function letGoDigit(cancel) {
+	const h = held;
+	held = null;
+	dragged = true;
+	setTimeout(() => (dragged = false), 0);
+	cells[h.at]?.classList.remove("drop");
+	const ok = !cancel && h.at >= 0;
+	const to = (ok ? cells[h.at] : h.from).getBoundingClientRect();
+	const end = () => h.ghost.remove();
+	if (feel.reduced()) end();
+	else {
+		const tx = to.left + to.width / 2 - h.size / 2;
+		const ty = to.top + to.height / 2 - h.size / 2;
+		h.ghost.animate([{ transform: h.ghost.style.transform, opacity: 1 }, { transform: `translate(${tx}px, ${ty}px) scale(${ok ? 0.7 : 1})`, opacity: ok ? 0 : 1 }], {
+			duration: ok ? 120 : 220,
+			easing: ok ? "ease-in" : "cubic-bezier(0.2, 0.8, 0.3, 1.1)",
+			fill: "forwards",
+		}).onfinish = end;
+	}
+	if (ok) {
+		selected = h.at;
+		place(h.digit, { keep: true });
+		render();
+	}
+}
+let press = null;
+wrap.addEventListener("pointerdown", (e) => {
+	const b = e.target.closest(".su-pad button[data-digit]");
+	if (!b || b.disabled || held || e.button > 0) return;
+	press = { pid: e.pointerId, x0: e.clientX, y0: e.clientY, from: b, digit: Number(b.dataset.digit), touch: e.pointerType === "touch" };
+});
+document.addEventListener("pointermove", (e) => {
+	if (held && e.pointerId === held.pid) {
+		held.tilt = feel.reduced() ? 0 : Math.max(-12, Math.min(12, (e.clientX - held.x) * 2));
+		return moveHeld(e.clientX, e.clientY);
+	}
+	if (!press || e.pointerId !== press.pid || Math.hypot(e.clientX - press.x0, e.clientY - press.y0) < 6) return;
+	const p = press;
+	press = null;
+	try {
+		p.from.setPointerCapture?.(e.pointerId);
+	} catch {}
+	const size = Math.max(44, Math.round((wrap.querySelector(".su-grid")?.clientWidth ?? 360) / 9 * 1.15));
+	const ghost = el("div", "su-held", String(p.digit));
+	ghost.style.setProperty("--hs", `${size}px`);
+	document.body.append(ghost);
+	held = { pid: p.pid, digit: p.digit, from: p.from, ghost, size, touch: p.touch, at: -1, tilt: 0, x: e.clientX, y: e.clientY };
+	feel.tap();
+	feel.buzz(5);
+	moveHeld(e.clientX, e.clientY);
+});
+const upDigit = (e) => {
+	if (press && e.pointerId === press.pid) press = null;
+	if (held && e.pointerId === held.pid) letGoDigit(e.type === "pointercancel");
+};
+document.addEventListener("pointerup", upDigit);
+document.addEventListener("pointercancel", upDigit);
 
 // ------------------------------------------------------------------ the input
 

@@ -24,6 +24,7 @@ Row 1 reads 5, 3, blank, blank, 7, then four blanks. The first blank's column ho
 
 ## Controls
 - Tap a cell, then a digit. Tap the same digit again, or **ERASE**, to clear it.
+- Or **drag a digit** from the pad onto a cell: the cell lights up under it, and let go it is written in (with **NOTES** on, it pencils a note).
 - **NOTES** toggles pencil marks. Placing a digit clears that note from its row, column and box.
 - **Keyboard:** 1 to 9 to place, Backspace or 0 to erase, N for notes, arrows to move.
 - Alone, **CONTINUE** picks up an unfinished puzzle.

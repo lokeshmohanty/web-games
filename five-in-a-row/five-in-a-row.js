@@ -15,6 +15,16 @@
 // moves the ghost. Every cell a mark may go on is dotted on your turn, and a
 // tap on any other is answered here, at once, without asking the host.
 //
+// ## Aiming a stone (Lokesh, 2026-12-06: "make all interactions feel real")
+//
+// A drag that moves at once looks around the board, as before; two fingers
+// pinch. A press held still for AIM_MS on your turn picks a stone up: it
+// rides a little above the finger (so the finger does not hide it), the cell
+// it is over is outlined (accent where it may go), and letting go puts it
+// there. Holding and letting go without moving places it under the finger,
+// as a tap does, so a slow tap is still a tap. The click is heard when the
+// host's view brings the mark: the host still decides.
+//
 // Seats wear the theme's player colours, each its player's pick (the
 // platform's seat colours, as on the end card; seat order on an older shell),
 // each with its own shape too — ring, cross, triangle, diamond — so the
@@ -37,7 +47,8 @@ style.textContent = `
 	.fr-seat.out { opacity: 0.55; text-decoration: line-through; }
 	.fr-board { position: relative; flex: 1 1 auto; min-height: 0; border: 2px solid var(--rule); border-radius: 12px;
 		overflow: hidden; background: var(--surface); box-shadow: 0 0 24px var(--glow); }
-	.fr-board canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+	.fr-board canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair;
+		-webkit-touch-callout: none; user-select: none; }
 	.fr-board canvas.dragging { cursor: grabbing; }
 	.fr-board canvas:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 	.fr-tools { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 8px; }
@@ -65,7 +76,7 @@ const seatsEl = el("div", "fr-seats");
 hud.append(statusEl, seatsEl);
 const board = el("div", "fr-board");
 const canvas = el("canvas");
-canvas.setAttribute("aria-label", "The board: drag or pinch to look around, tap to place. Arrow keys move the cursor, Enter places.");
+canvas.setAttribute("aria-label", "The board: drag or pinch to look around, tap to place, or hold to pick up a stone and aim it. Arrow keys move the cursor, Enter places.");
 canvas.tabIndex = 0;
 const tools = el("div", "fr-tools");
 const zoomOut = el("button", "", "−");
@@ -89,6 +100,7 @@ const MIN_PX = 14;
 const MAX_PX = 96;
 const CONFIRM_PX = 32; // under this, a tap shows the mark and a second places it
 const POP_MS = 170; // a new mark grows in
+const AIM_MS = 250; // a press held this long, still, on your turn picks a stone up
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
 let view = null;
@@ -100,6 +112,8 @@ let pending = null; // [x, y]: the ghost waiting for a second tap
 let hover = null; // [x, y] under the mouse
 let cursor = null; // [x, y]: the keyboard's cell
 let pop = null; // { x, y, t0 } while a new mark grows
+let aim = null; // { id, x, y, x0, y0, lift } while a stone is held up to aim
+let holdTimer = 0;
 let glide = null; // { from, to, t0, ms } while the camera follows a move
 // The camera is the player's while they move it: no following a new mark
 // while a finger is down, nor for HANDS_OFF_MS after a pan or a zoom. A win
@@ -264,6 +278,23 @@ function frame(now) {
 	if (myTurn()) {
 		const ghost = pending ?? hover;
 		if (ghost && !marks.has(R.key(ghost[0], ghost[1]))) drawMark(ghost[0], ghost[1], me, 1, pending ? 0.55 + 0.25 * Math.sin(now / 160) : 0.35);
+	}
+	if (aim) {
+		const [ax, ay] = aimCell();
+		const [sx, sy] = toScreen(ax, ay);
+		c2d.strokeStyle = R.legal(marks, ax, ay) ? tokens.accent : alpha(tokens.ink3, 0.8);
+		c2d.lineWidth = 2;
+		c2d.setLineDash([4, 3]);
+		c2d.strokeRect(sx - z / 2 + 2, sy - z / 2 + 2, z - 4, z - 4);
+		c2d.setLineDash([]);
+		// The stone itself, held up: a shadow under it, a touch larger.
+		c2d.save();
+		c2d.shadowColor = "rgba(0, 0, 0, 0.35)"; // theme-exempt: a shadow
+		c2d.shadowBlur = 10 * dpr;
+		c2d.shadowOffsetY = 6 * dpr;
+		c2d.globalAlpha = 0.95;
+		paintMark(c2d, me, aim.x, aim.y - aim.lift, z * 0.38, dpr);
+		c2d.restore();
 	}
 	if (cursor) {
 		const [sx, sy] = toScreen(cursor[0], cursor[1]);
@@ -439,7 +470,7 @@ function say(text) {
 
 // ---------------------------------------------------------------- placing
 
-function place(x, y) {
+function place(x, y, { sure = false } = {}) {
 	if (!view || view.winner !== null) return;
 	if (!myTurn()) return say(view.you >= 0 ? "Not your turn yet" : "You are watching");
 	const b = marks;
@@ -448,7 +479,7 @@ function place(x, y) {
 		paint();
 		return say(!b.size ? "The first mark goes in the centre" : b.has(R.key(x, y)) ? "That cell is taken" : "Place it next to a mark");
 	}
-	if (cam.z < CONFIRM_PX && !(pending && pending[0] === x && pending[1] === y)) {
+	if (cam.z < CONFIRM_PX && !sure && !(pending && pending[0] === x && pending[1] === y)) {
 		pending = [x, y];
 		paint();
 		return say("Tap again to place it there");
@@ -471,8 +502,27 @@ canvas.addEventListener("pointerdown", (e) => {
 	} catch {}
 	const [x, y] = local(e.clientX, e.clientY);
 	pointers.set(e.pointerId, { x, y, x0: x, y0: y, t0: performance.now() });
-	if (pointers.size === 1) dragged = false;
+	if (pointers.size === 1) {
+		dragged = false;
+		clearTimeout(holdTimer);
+		const id = e.pointerId;
+		const touch = e.pointerType !== "mouse";
+		if (myTurn()) {
+			holdTimer = setTimeout(() => {
+				const p = pointers.get(id);
+				if (!p || dragged || pointers.size !== 1) return;
+				aim = { id, x: p.x, y: p.y, x0: p.x, y0: p.y, lift: touch ? Math.max(30, cam.z * 0.9) : 0 };
+				pending = null;
+				feel.tap();
+				feel.buzz(8);
+				paint();
+			}, AIM_MS);
+		}
+	}
 	if (pointers.size === 2) {
+		// A second finger: a pinch, not a stone.
+		clearTimeout(holdTimer);
+		aim = null;
 		const [a, b] = [...pointers.values()];
 		pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
 		dragged = true;
@@ -495,8 +545,14 @@ canvas.addEventListener("pointermove", (e) => {
 	const [dx, dy] = [x - p.x, y - p.y];
 	p.x = x;
 	p.y = y;
+	if (aim && aim.id === e.pointerId) {
+		aim.x = x;
+		aim.y = y;
+		return paint();
+	}
 	if (pointers.size === 1) {
 		if (!dragged && Math.hypot(x - p.x0, y - p.y0) > SLOP) {
+			clearTimeout(holdTimer);
 			dragged = true;
 			canvas.classList.add("dragging");
 		}
@@ -515,9 +571,23 @@ canvas.addEventListener("pointermove", (e) => {
 		pinch = { d, mx, my };
 	}
 });
+/** The cell under the held stone: under the finger until it moves, then under the stone. */
+function aimCell() {
+	const moved = Math.hypot(aim.x - aim.x0, aim.y - aim.y0) > SLOP;
+	return toCell(aim.x, aim.y - (moved ? aim.lift : 0));
+}
 function lift(e, cancelled) {
 	const p = pointers.get(e.pointerId);
 	if (!p) return;
+	clearTimeout(holdTimer);
+	if (aim && aim.id === e.pointerId) {
+		const [ax, ay] = aimCell();
+		aim = null;
+		pointers.delete(e.pointerId);
+		paint();
+		if (!cancelled) place(ax, ay, { sure: true });
+		return;
+	}
 	pointers.delete(e.pointerId);
 	if (pointers.size < 2) pinch = null;
 	if (!pointers.size) canvas.classList.remove("dragging");
@@ -526,6 +596,8 @@ function lift(e, cancelled) {
 	const [x, y] = toCell(p.x, p.y);
 	place(x, y);
 }
+// A held press is a stone being picked up, not a long-press menu.
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("pointerup", (e) => lift(e, false));
 canvas.addEventListener("pointercancel", (e) => lift(e, true));
 canvas.addEventListener("pointerleave", (e) => {
@@ -616,7 +688,14 @@ function onView({ state }) {
 		follow(x, y);
 		const seat = marks.get(R.key(x, y));
 		say(seat === state.you ? "" : `${nameOf(state.seats[seat], seat)} placed a mark`);
+		// The stone lands: a click (yours a little louder, with a buzz).
+		feel.place(seat === state.you ? 1 : 0.6);
+		if (seat === state.you) feel.buzz(10);
 		if (!reduced.matches) pop = { x, y, t0: performance.now() };
+	}
+	if (state.winner !== null && before?.winner === null && state.winner === state.you && state.you >= 0) {
+		feel.win();
+		feel.buzz(40);
 	}
 	if (state.winner !== null && before?.winner === null && state.line && state.winner >= 0) {
 		// Show the whole winning line.
@@ -663,6 +742,7 @@ arcade.debug = () => {
 		legal: legalNow.map((c) => [...c]),
 		myTurn: myTurn(),
 		pending,
+		aim: aim ? { cell: aimCell(), lift: aim.lift } : null,
 		cursor,
 		drawn,
 		blurs,

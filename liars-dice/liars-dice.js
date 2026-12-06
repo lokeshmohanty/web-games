@@ -245,6 +245,14 @@ style.textContent = `
 		font-size: 0.78rem; color: var(--muted); }
 	.ld-reveal .row { display: flex; gap: 6px; align-items: center; }
 	.ld-reveal .dice { font-size: 1.15rem; color: var(--ink); letter-spacing: -0.05em; }
+	/* At a call every cup lifts together (liftCups): each row's dice sit under a cup until then. */
+	.ld-reveal .under { position: relative; display: inline-block; min-width: 4.5em; min-height: 1.5em; }
+	.ld-reveal .under > .lid { position: absolute; inset: -4px -6px 0; z-index: 1;
+		background: linear-gradient(160deg, var(--panel), color-mix(in oklch, var(--panel) 70%, var(--ink)));
+		border: 2px solid var(--border); border-radius: 12px 12px 5px 5px; clip-path: polygon(10% 0, 90% 0, 100% 100%, 0 100%);
+		transition: transform 300ms cubic-bezier(0.3, 0.6, 0.4, 1), opacity 300ms ease-in; }
+	.ld-reveal .under.up > .lid { transform: translateY(-30px) rotate(var(--tip, 6deg)); opacity: 0; }
+	@media (prefers-reduced-motion: reduce) { .ld-reveal .under > .lid { transition: none; } }
 	.ld-notice { font-size: 0.75rem; color: var(--warn); min-height: 1.2em; text-align: center; }
 `;
 document.head.append(style);
@@ -790,22 +798,74 @@ function renderMine() {
 	);
 }
 
+// The call (Lokesh, 2026-12-06: "every cup lifts together with a clatter").
+// When the cups open, each player's dice show under a cup of their own; a
+// beat later every cup lifts at once, each tipping its own way, to a clatter
+// of dice (die.js's clack, scattered) and a buzz. A hand that arrives late
+// lifts when it comes. The rows stay put while the reveal is on, so a
+// re-render does not lift them again.
+const LIFT_MS = 380;
+let opened = null; // { head, rows: Map(id → { row, under, dice, mark }), lifted } while the cups are open
+function clatter(n) {
+	for (let k = 0; k < n; k++) setTimeout(() => window.dieSound?.clack(0.2 + Math.random() * 0.55), Math.random() * 280);
+	window.dieSound?.buzz(30);
+}
+function liftRow(r) {
+	if (r.under.classList.contains("up")) return;
+	r.under.style.setProperty("--tip", `${Math.round((Math.random() - 0.5) * 36)}deg`);
+	r.under.classList.add("up");
+}
+function liftCups() {
+	if (!opened || opened.lifted) return;
+	opened.lifted = true;
+	let n = 0;
+	for (const r of opened.rows.values()) {
+		if (!r.dice.textContent) continue; // not opened yet: lifts when it is
+		liftRow(r);
+		n++;
+	}
+	if (n) clatter(3 + n * 2);
+}
+
 function renderBid() {
-	revealEl.replaceChildren();
 	if (phase === "reveal" || over) {
-		if (lastCall) {
-			revealEl.append(el("div", null, lastCall.cheat
+		if (!opened) {
+			opened = { head: el("div"), rows: new Map(), lifted: false };
+			revealEl.replaceChildren(opened.head);
+			setTimeout(liftCups, LIFT_MS);
+		}
+		opened.head.textContent = lastCall
+			? lastCall.cheat
 				? `${nameOf(lastCall.cheat)} was caught cheating`
-				: `${nameOf(lastCall.caller)} called ${lastCall.bid.count}×${PIPS[lastCall.bid.face]} — there were ${lastCall.actual}`));
-		}
+				: `${nameOf(lastCall.caller)} called ${lastCall.bid.count}×${PIPS[lastCall.bid.face]} — there were ${lastCall.actual}`
+			: "";
 		for (const s of seats) {
-			const opened = reveals[s.id];
-			if (!opened) continue;
-			const row = el("div", "row");
-			row.append(el("span", null, nameOf(s.id)), el("span", "dice", opened.hand.map((d) => PIPS[d]).join("")));
-			if (verdicts[s.id]) row.append(el("span", null, "⚠"));
-			revealEl.append(row);
+			const hand = reveals[s.id];
+			if (!hand && s.out) continue;
+			let r = opened.rows.get(s.id);
+			if (!r) {
+				const row = el("div", "row");
+				const under = el("span", "under");
+				const dice = el("span", "dice");
+				under.append(dice, el("i", "lid"));
+				const mark = el("span");
+				row.append(el("span", null, nameOf(s.id)), under, mark);
+				r = { row, under, dice, mark };
+				opened.rows.set(s.id, r);
+				revealEl.append(row);
+			}
+			const text = hand ? hand.hand.map((d) => PIPS[d]).join("") : "";
+			if (r.dice.textContent !== text) r.dice.textContent = text;
+			r.mark.textContent = verdicts[s.id] ? "⚠" : "";
+			// Opened after the others had lifted: up it comes, on its own.
+			if (text && opened.lifted && !r.under.classList.contains("up")) {
+				liftRow(r);
+				clatter(3);
+			}
 		}
+	} else if (opened) {
+		opened = null;
+		revealEl.replaceChildren();
 	}
 
 	if (over) {
@@ -1021,6 +1081,7 @@ arcade.debug = () => ({
 	committed: !!myCommit,
 	digests: Object.keys(digests).length,
 	revealed: Object.keys(reveals).length,
+	cups: opened ? [...opened.rows.values()].map((r) => ({ up: r.under.classList.contains("up"), dice: r.dice.textContent })) : null,
 	verdicts: { ...verdicts },
 	lastCall: lastCall ? { ...lastCall } : null,
 	totalDice: totalDice(),
