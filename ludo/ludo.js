@@ -92,7 +92,7 @@ style.textContent = `
 	/* A token picked up (grabToken): it follows the finger; where it may go is ringed. */
 	.lu-held { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none; z-index: 5;
 		display: grid; place-items: center; background: var(--surface); border: 3px solid var(--seat); color: var(--seat);
-		box-shadow: 0 8px 14px rgb(0 0 0 / 0.3); scale: 1.15; }
+		box-shadow: 0 8px 14px rgb(0 0 0 / 0.3); scale: 1.15; } /* theme-exempt: a shadow is dark in every theme */
 	.lu-held svg { width: 18px; height: 18px; }
 	.lu-dest { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; pointer-events: none;
 		border: 3px dashed var(--seat); box-shadow: 0 0 12px var(--accent-glow); animation: lu-ready 1.2s ease-in-out infinite; }
