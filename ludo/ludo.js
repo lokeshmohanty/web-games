@@ -157,11 +157,12 @@ fill.append(wrap, setup);
 const bar = el("div", "lu-bar");
 const die = el("button", "lu-die");
 die.type = "button";
-const cube = createDie({ size: 64 });
+// Flicked across the board (die.js grab), or tapped.
+const cube = createDie({ size: 64, arena: () => wrap });
 die.append(cube.el);
 const said = el("div", "lu-said");
 said.setAttribute("aria-live", "polite");
-bar.append(die, said);
+bar.append(die, said, dieSound.button());
 const nextEl = el("div", "lu-next");
 nextEl.hidden = true;
 stage.append(statusEl, playersEl, nextEl, fill, bar);
@@ -1022,6 +1023,7 @@ function pick(move) {
 	watchLost(shownN);
 }
 die.addEventListener("click", roll);
+cube.grab(die, { can: () => myTurn() && view.stage === "roll" && !tumbling && !busy(), onThrow: roll });
 addEventListener("keydown", (e) => {
 	if (e.target instanceof Element && e.target.closest("button") && (e.key === " " || e.key === "Enter")) return;
 	if ((e.key === "r" || e.key === "R" || e.key === " " || e.key === "Enter") && myTurn() && view.stage === "roll") {

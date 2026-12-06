@@ -83,11 +83,12 @@ fill.append(canvas);
 const bar = el("div", "sl-bar");
 const die = el("button", "sl-die");
 die.type = "button";
-const cube = createDie({ size: 68 });
+// Flicked across the board (die.js grab), or tapped.
+const cube = createDie({ size: 68, arena: () => canvas });
 die.append(cube.el);
 const said = el("div", "sl-said");
 said.setAttribute("aria-live", "polite");
-bar.append(die, said);
+bar.append(die, said, dieSound.button());
 stage.append(statusEl, playersEl, fill, bar);
 document.body.append(stage);
 const c2d = canvas.getContext("2d");
@@ -593,6 +594,7 @@ function roll() {
 	paint();
 }
 die.addEventListener("click", roll);
+cube.grab(die, { can: () => myTurn() && !tumbling && !busy(), onThrow: roll });
 addEventListener("keydown", (e) => {
 	if ((e.key === "r" || e.key === "R" || ((e.key === " " || e.key === "Enter") && e.target === document.body)) && myTurn()) {
 		e.preventDefault();
