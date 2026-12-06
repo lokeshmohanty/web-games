@@ -37,7 +37,12 @@ test-<game>.mjs    rules tests (not served)
 ```
 
 The one thing shared is the die: Ludo, Snakes & Ladders and Liar's Dice roll
-the same CSS 3D cube, `shared/die.js`. The arcade copies only a game's own
+the same CSS 3D cube, `shared/die.js`. In Ludo and Snakes & Ladders it is
+flicked across the board — it tumbles the way it was thrown, hops, bounces
+off the edges and comes to rest on the host's roll, a different path every
+time — and in Liar's Dice your hand is shaken in a cup and rolled when you let
+go. Its rattle and clack follow the player's sound setting in the arcade, and
+its buzz their vibration setting. The arcade copies only a game's own
 folder, so each of the three carries a checked-in copy, `die.js`, written by
 `node shared/sync.mjs` — edit `shared/die.js`, never a copy, then run it.
 
