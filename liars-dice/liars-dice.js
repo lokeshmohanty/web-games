@@ -207,7 +207,7 @@ style.textContent = `
 	.ld-bid small { display: block; font-size: max(0.75rem, 0.42em); letter-spacing: 0.14em;
 		color: var(--muted); text-shadow: none; }
 	.ld-mine { --ld-die: clamp(34px, 10vw, 46px); display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
-		min-height: var(--ld-die); }
+		min-height: var(--ld-die); padding: 8px 0; /* room for the scatter (renderMine) */ }
 	.ld-mine > span { display: block; --die-border: 2px; --die-radius: 20%; }
 	/* The cup (shakeCup): held, it shakes harder the longer and harder it is shaken (--amp, 0–1). */
 	.ld-cupwrap { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
