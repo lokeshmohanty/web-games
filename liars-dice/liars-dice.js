@@ -496,6 +496,7 @@ function shakeCup() {
 			cup.classList.remove("shaking");
 			cup.style.setProperty("--tip", `${Math.round((Math.random() - 0.5) * 30)}deg`);
 			cup.classList.add("lift");
+			window.dieSound?.buzz(15);
 			resolve(Math.min(1, shake));
 		}
 		const amount = () => (shaking ? Math.min(1, (performance.now() - shaking.t0) / 1800 + shaking.moved / 900) : 0);
@@ -504,6 +505,7 @@ function shakeCup() {
 			const a = amount();
 			cup.style.setProperty("--amp", a.toFixed(2));
 			window.dieSound?.rattle(0.4 + 0.6 * a);
+			if (Math.random() < 0.35) window.dieSound?.buzz(Math.round(4 + 8 * a));
 			// Uneven, like dice hitting the cup's walls, and quicker as it is shaken harder.
 			shaking.timer = setTimeout(rattle, 150 - 80 * a + Math.random() * 60);
 		}

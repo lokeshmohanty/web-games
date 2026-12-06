@@ -35,9 +35,12 @@
 // the box). Without an arena it rolls in its box, as before.
 //
 // Sound (window.dieSound): a rattle while it is shaken and a clack at each
-// bounce, made with Web Audio (no files), on unless muted —
-// dieSound.button() is a 44px speaker toggle for the game's bar. A game's
-// frame has no storage, so the choice lasts the visit.
+// bounce, made with Web Audio (no files), and a short buzz at a pick-up, an
+// edge and the landing (arcade.haptic). Both follow the player's switches in
+// the arcade's Settings (arcade.settings, docs/sdk-v2.md "Sound and
+// vibration"); dieSound.button() is a 44px speaker toggle for the game's bar
+// that changes that setting, so it lasts. Outside the arcade it lasts the
+// visit.
 //
 // die.el carries data-state (idle | held | tumbling | landing) and, once at
 // rest, data-face — what a test reads to check the die landed on the roll.
@@ -114,8 +117,10 @@
 		let ctx = null;
 		let muted = false;
 		const buttons = new Set();
+		// Off by the page's switch (an arcade frame) or this page's own.
+		const off = () => muted || window.arcade?.settings?.sound === false;
 		function audio() {
-			if (muted) return null;
+			if (off()) return null;
 			try {
 				ctx ??= new (window.AudioContext || window.webkitAudioContext)();
 				if (ctx.state === "suspended") ctx.resume();
@@ -143,16 +148,19 @@
 			src.start();
 		}
 		const paint = (b) => {
-			b.textContent = muted ? "🔇" : "🔊";
-			b.setAttribute("aria-pressed", String(muted));
+			b.textContent = off() ? "🔇" : "🔊";
+			b.setAttribute("aria-pressed", String(off()));
 		};
+		let following = false;
 		return {
 			wake: audio,
 			rattle: (k = 1) => burst(2600 + Math.random() * 1800, 3, 18, 0.22 * k),
 			clack: (k = 1) => burst(800 + Math.random() * 700, 2, 45, Math.min(0.9, 0.25 + 0.55 * k)),
 			get muted() {
-				return muted;
+				return off();
 			},
+			/** A buzz, if the phone has one and the player wants it (through the page: a frame may not vibrate). */
+			buzz: (ms) => window.arcade?.haptic?.(ms),
 			set muted(v) {
 				muted = !!v;
 				buttons.forEach(paint);
@@ -164,9 +172,21 @@
 				b.className = "die3d-mute";
 				b.setAttribute("aria-label", "Dice sound");
 				b.onclick = () => {
-					sound.muted = !muted;
-					if (!muted) audio();
+					const on = off();
+					if (window.arcade?.setSettings) {
+						// The arcade's setting: remembered, and every game hears of it.
+						window.arcade.setSettings({ sound: on });
+						window.arcade.settings = { ...window.arcade.settings, sound: on };
+						muted = false;
+						buttons.forEach(paint);
+					} else sound.muted = !on;
+					if (!off()) audio();
 				};
+				if (!following && window.arcade?.on) {
+					following = true;
+					window.arcade.on("settings.set", () => buttons.forEach(paint));
+					window.arcade.on("init", () => buttons.forEach(paint));
+				}
 				buttons.add(b);
 				injectCss();
 				paint(b);
@@ -396,11 +416,16 @@
 				const hop = f.hops.find(([a, b]) => s >= a && s < b);
 				place(at(f.path, s), hop ? hop[2] * Math.sin((Math.PI * (s - hop[0])) / (hop[1] - hop[0])) : 0);
 				// A clack at each edge and each hop's end since the last frame.
-				for (const [t, sp] of f.path.hits) if (t > f.heard && t <= s) sound.clack(sp / THROW.max);
+				for (const [t, sp] of f.path.hits) {
+					if (t <= f.heard || t > s) continue;
+					sound.clack(sp / THROW.max);
+					sound.buzz(Math.round(6 + 14 * Math.min(1, sp / THROW.max)));
+				}
 				for (const [, b, h] of f.hops) if (b > f.heard && b <= s) sound.clack(h * 3);
 				f.heard = s;
 				if (f.landAt && now >= f.landAt + f.ms) {
 					place(at(f.path, f.path.T));
+					sound.buzz(12);
 					fly = null;
 					restTimer = setTimeout(() => goHome(true), REST_MS);
 					return;
@@ -540,6 +565,7 @@
 					if (!held.moved) {
 						if (Math.hypot(dx, dy) < GRAB_PX) return;
 						held.moved = true;
+						sound.buzz(6);
 						goHome(false);
 						halt();
 						el.dataset.state = "held";
