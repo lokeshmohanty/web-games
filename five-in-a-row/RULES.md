@@ -20,6 +20,7 @@ You have four marks in a row with both ends empty: an **open four**. Whoever mov
 
 ## Controls
 - **Tap** a cell to place your mark. On your turn every cell you may use has a small dot.
+- **Hold** a finger still on your turn to pick up a mark: it rides just above your finger, the cell under it is outlined, and letting go places it there.
 - **Drag** to look around. **Pinch**, the mouse wheel, or **+** and **−** zoom; **◎** shows every mark.
 - Zoomed far out, the first tap shows your mark and a second tap on the same cell places it.
 - Keyboard: arrow keys move a cursor, **Enter** places, **+** / **−** zoom, **0** shows every mark.

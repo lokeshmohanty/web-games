@@ -1,36 +1,43 @@
 #!/usr/bin/env node
 /**
- * shared/sync.mjs — copy shared/die.js into each game that rolls a die.
+ * shared/sync.mjs — copy the shared scripts into the games that use them:
+ * shared/die.js (the thrown die) and shared/feel.js (sounds and buzzes).
  *
  *   node shared/sync.mjs           write the copies
- *   node shared/sync.mjs --check   exit 1 if any copy differs from shared/die.js
+ *   node shared/sync.mjs --check   exit 1 if any copy differs from its source
  *
  * The arcade copies only a game's own folder, so a game cannot load
- * ../shared/die.js: each carries a copy, checked in, with a first line saying
- * where it comes from. Edit shared/die.js, then run this.
+ * ../shared/*.js: each carries a copy, checked in, with a first line saying
+ * where it comes from. Edit the file in shared/, then run this.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
-const GAMES = ["ludo", "snakes-and-ladders", "liars-dice"];
-const HEADER = "// generated from shared/die.js — edit there, then: node shared/sync.mjs\n";
+const SHARED = {
+	"die.js": ["ludo", "snakes-and-ladders", "liars-dice"],
+	"feel.js": ["battleship", "sudoku", "five-in-a-row", "light-cycles", "bubble-rush"],
+};
 
-const source = HEADER + readFileSync(new URL("./die.js", import.meta.url), "utf8");
 const check = process.argv.includes("--check");
 let drift = 0;
-for (const game of GAMES) {
-	const file = new URL(`../${game}/die.js`, import.meta.url);
-	let now = null;
-	try {
-		now = readFileSync(file, "utf8");
-	} catch {}
-	if (now === source) continue;
-	if (check) {
-		console.error(`${game}/die.js ${now == null ? "is missing" : "differs from shared/die.js"} — run: node shared/sync.mjs`);
-		drift++;
-	} else {
-		writeFileSync(file, source);
-		console.log(`wrote ${game}/die.js`);
+let copies = 0;
+for (const [name, games] of Object.entries(SHARED)) {
+	const source = `// generated from shared/${name} — edit there, then: node shared/sync.mjs\n` + readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+	for (const game of games) {
+		copies++;
+		const file = new URL(`../${game}/${name}`, import.meta.url);
+		let now = null;
+		try {
+			now = readFileSync(file, "utf8");
+		} catch {}
+		if (now === source) continue;
+		if (check) {
+			console.error(`${game}/${name} ${now == null ? "is missing" : `differs from shared/${name}`} — run: node shared/sync.mjs`);
+			drift++;
+		} else {
+			writeFileSync(file, source);
+			console.log(`wrote ${game}/${name}`);
+		}
 	}
 }
-if (check && !drift) console.log(`die.js: ${GAMES.length} copies match shared/die.js`);
+if (check && !drift) console.log(`${copies} copies match shared/`);
 process.exit(drift ? 1 : 0);

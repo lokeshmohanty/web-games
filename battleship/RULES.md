@@ -23,6 +23,8 @@ Sink every ship in your opponent's fleet before they sink yours. It is always tw
 You fire at the fourth column, fourth row, while your opponent fires at your sea. Yours is a hit. Next volley you try the square to its right: another hit. Two more along that row and their Carrier is likely gone. Reach 12/12 and you win, unless their shot on that same volley finished your fleet too, which is a draw.
 
 ## Controls
-- **Placing:** tap a ship's name, tap **ACROSS** or **DOWN** to turn it, then tap a square on your sea. The ship starts there and runs right or down.
+- **Placing:** drag a ship from the row of names, or from your sea, to where you want it. Its squares light up green where it fits and red where it does not; let go to put it there (where it does not fit, it goes back). A second finger, or **R**, turns it while you hold it.
+- Or tap a ship's name, tap **ACROSS** or **DOWN** to turn it, then tap a square on your sea. The ship starts there and runs right or down.
+- **Tap a ship** on your sea to turn it, if there is room.
 - **RANDOMISE** lays out a new random fleet.
-- **Firing:** tap a square on their sea. One tap fires and locks it in.
+- **Firing:** tap a square on their sea. One tap fires and locks it in. A miss splashes; a hit bursts, with a buzz.
