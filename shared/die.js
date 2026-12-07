@@ -497,6 +497,20 @@
 			throwOn([0, 0], [Math.cos(a) * speed, Math.sin(a) * speed], Math.random() * 0.4);
 		}
 
+		// The layout changed under a throw (a turned phone, a resized window):
+		// its path was worked out for the old one and could leave the board.
+		// Home at once; a roll still to land throws again from there (land).
+		addEventListener("resize", () => {
+			if (!fly && !pos[0] && !pos[1]) return;
+			const pending = fly && !fly.landAt;
+			endFly();
+			goHome(false);
+			if (!pending) {
+				halt();
+				rest(face);
+			}
+		});
+
 		function rest(n) {
 			face = n;
 			[ax, ay] = TURN[n];
