@@ -8,7 +8,7 @@ special: it is registered exactly as anyone's repository would be
 
 | Game | Folder | SDK | Shows how to… |
 |---|---|---|---|
-| Draw & Guess | [`draw-guess/`](draw-guess) | v2, managed | managed state with a stream beside it: the rules on the host, the strokes on a channel; a game with no bots |
+| Draw & Guess | [`draw-guess/`](draw-guess) | v2, managed | managed state with a stream beside it: the rules on the host, the drawing on a channel; a game with no bots. A paper sheet and a toolbar (inks, pens, eraser, fill, undo), the drawer picks one of three words, 522 words in seven sets the host picks |
 | Bubble Rush | [`bubble-rush/`](bubble-rush) | v2, managed, ticking | real time where a tap is judged on the phone that made it, at once, and the host takes its word (the same scoring rule on both); free-for-all or teams (a `"teams"` result), bots on every seat |
 | Sudoku | [`sudoku/`](sudoku) | v2, managed | play alone with `seats.min: 1`, or race: the host deals one puzzle, phones report only progress; a seeded daily puzzle |
 | Five in a Row | [`five-in-a-row/`](five-in-a-row) | v2, managed | a board with no edges (pan, pinch and wheel on a canvas), two to four seats with empty ones left empty, who opens taking turns (`first`), a bot that reads lines |
@@ -36,8 +36,8 @@ test-<game>.mjs    rules tests (not served)
 Two scripts are shared. Ludo and Snakes & Ladders roll the same CSS 3D
 cube, `shared/die.js`, flicked across the board — it tumbles the way it was
 thrown, hops, bounces off the edges and comes to rest on the host's roll, a
-different path every time. Sudoku, Five in a Row and Bubble Rush make their
-sounds and buzzes with `shared/feel.js`, a tiny Web Audio synth (no sound
+different path every time. Sudoku, Five in a Row, Bubble Rush and Draw & Guess
+make their sounds and buzzes with `shared/feel.js`, a tiny Web Audio synth (no sound
 files). Both follow the player's sound and vibration settings in the arcade.
 The arcade copies only a game's own folder, so each game carries a
 checked-in copy, written by `node shared/sync.mjs` — edit the file in

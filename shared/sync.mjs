@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const SHARED = {
 	"die.js": ["ludo", "snakes-and-ladders"],
-	"feel.js": ["sudoku", "five-in-a-row", "bubble-rush"],
+	"feel.js": ["sudoku", "five-in-a-row", "bubble-rush", "draw-guess"],
 };
 
 const check = process.argv.includes("--check");
