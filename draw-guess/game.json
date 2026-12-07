@@ -5,7 +5,7 @@
   "name": "DRAW & GUESS",
   "title": "Draw & Guess",
   "blurb": "Take turns drawing while everyone races to guess the word.",
-  "description": "One player draws, the rest race to guess the word. Real-time canvas and chat.",
+  "description": "One player picks a word and draws it on paper, the rest race to guess it. Inks, pens, an eraser, a fill bucket and undo; seven word sets the host picks.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",

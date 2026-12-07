@@ -2,15 +2,20 @@
 
 One player draws a secret word while everyone else races to guess it. Score the most points by guessing fast and drawing well. This game needs 2 to 8 people; there are no bots.
 
+## Before the first game
+- The host picks the word sets: Animals, Food & drink, Around the house, Nature & weather, Town & travel, Sports & play, Fantasy & fun. The first three are picked to start with.
+- A word does not come up again until every word in its set has come up.
+- **PLAY AGAIN** starts straight away with the same sets. At the end the host can tap **CHANGE** to pick the sets for the next game.
+
 ## How to play
 - Players take turns to draw. Everyone draws twice, so a game has two rounds per player.
 - A random player draws first in the first game. On each **PLAY AGAIN**, the next player in the party draws first.
-- At the start of each round the drawer is given a word. Only they can see it.
+- At the start of each round the drawer picks one of three words. Only they can see them. If they have not picked after 12 seconds, one is picked for them.
 - The drawer has **60 seconds** to draw it. Everyone else sees a blank for each letter of the word.
-- Guessers type guesses into the chat. A guess must be the exact word; capitals do not matter.
+- Guessers type guesses into the chat. A guess must be the word. Capitals, spaces and dashes do not matter, so "icecream" counts for *ice cream*.
 - Wrong guesses show in the chat for everyone. A right guess shows only as "guessed it".
 - Once you have guessed right you stop guessing for that round. The drawer cannot guess.
-- The round ends when the time runs out, or straight away once everyone has guessed. The word is then shown for five seconds.
+- The round ends when the time runs out, or straight away once everyone has guessed. The word is then shown over the drawing for six seconds, with the scores and what each player won that round.
 
 ## Scoring
 - A right guess scores **100 points plus 2 for every second left** on the clock.
@@ -24,5 +29,9 @@ One player draws a secret word while everyone else races to guess it. Score the 
 Three players means six rounds. Asha draws *rocket*, and the others see six blanks. Ben guesses "Rocket" with 45 seconds left and scores 100 + 90 = 190. Asha gets 50. Cara guesses it with 20 seconds left and scores 140, and Asha gets another 50. Everyone has guessed, so the round ends early. If Ben is still ahead after round six, he wins.
 
 ## Controls
-- **Drawing:** drag a finger or the mouse on the board. Tap a colour dot to change pen, a size dot to change thickness, and **CLEAR** to wipe the board.
+- **Picking a word:** tap one of the three words.
+- **Drawing:** drag a finger, a stylus or the mouse on the paper. A stylus draws thicker the harder you press.
+- Tap a colour to change ink, and one of the three dots to change the pen's size.
+- The eraser rubs out where you drag. The bucket fills the area you tap with the ink in hand.
+- Undo takes back the last thing you did (Ctrl+Z on a keyboard). The bin clears the paper, and undo brings it back.
 - **Guessing:** type in the box and tap **SEND**, or press Enter.

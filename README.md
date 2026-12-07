@@ -8,10 +8,7 @@ special: it is registered exactly as anyone's repository would be
 
 | Game | Folder | SDK | Shows how to… |
 |---|---|---|---|
-| Battleship | [`battleship/`](battleship) | v2, protocol | hide state from the host with commit-reveal (the shell's `commit` / `verify`) and run simultaneous turns on the shell's clock (`timer.*`) |
-| Draw & Guess | [`draw-guess/`](draw-guess) | v2, managed | managed state with a stream beside it: the rules on the host, the strokes on a channel; a game with no bots |
-| Liar's Dice | [`liars-dice/`](liars-dice) | v2, protocol | roll private dice, commit before the bidding, reveal on a challenge; the shell's turn-wait banner (`wait.turn`) |
-| Light Cycles | [`light-cycles/`](light-cycles) | v2, managed, ticking | a real-time game at a fixed tick (`"tick"`), with bots steering through `bot()`; spawns and obstacles dealt from the seed, an option asked only before the first round |
+| Draw & Guess | [`draw-guess/`](draw-guess) | v2, managed | managed state with a stream beside it: the rules on the host, the drawing on a channel; a game with no bots. A paper sheet and a toolbar (inks, pens, eraser, fill, undo), the drawer picks one of three words, 522 words in seven sets the host picks |
 | Bubble Rush | [`bubble-rush/`](bubble-rush) | v2, managed, ticking | real time where a tap is judged on the phone that made it, at once, and the host takes its word (the same scoring rule on both); free-for-all or teams (a `"teams"` result), bots on every seat |
 | Sudoku | [`sudoku/`](sudoku) | v2, managed | play alone with `seats.min: 1`, or race: the host deals one puzzle, phones report only progress; a seeded daily puzzle |
 | Five in a Row | [`five-in-a-row/`](five-in-a-row) | v2, managed | a board with no edges (pan, pinch and wheel on a canvas), two to four seats with empty ones left empty, who opens taking turns (`first`), a bot that reads lines |
@@ -36,13 +33,11 @@ preview.gif        the portal card
 test-<game>.mjs    rules tests (not served)
 ```
 
-Two scripts are shared. Ludo, Snakes & Ladders and Liar's Dice roll the same
-CSS 3D cube, `shared/die.js`. In Ludo and Snakes & Ladders it is flicked
-across the board — it tumbles the way it was thrown, hops, bounces off the
-edges and comes to rest on the host's roll, a different path every time —
-and in Liar's Dice your hand is shaken in a cup and rolled when you let go.
-Battleship, Sudoku, Five in a Row, Light Cycles and Bubble Rush make their
-sounds and buzzes with `shared/feel.js`, a tiny Web Audio synth (no sound
+Two scripts are shared. Ludo and Snakes & Ladders roll the same CSS 3D
+cube, `shared/die.js`, flicked across the board — it tumbles the way it was
+thrown, hops, bounces off the edges and comes to rest on the host's roll, a
+different path every time. Sudoku, Five in a Row, Bubble Rush and Draw & Guess
+make their sounds and buzzes with `shared/feel.js`, a tiny Web Audio synth (no sound
 files). Both follow the player's sound and vibration settings in the arcade.
 The arcade copies only a game's own folder, so each game carries a
 checked-in copy, written by `node shared/sync.mjs` — edit the file in
@@ -69,13 +64,11 @@ still the one in `shared/`:
 node shared/sync.mjs --check && for t in */test-*.mjs; do node "$t" || exit 1; done
 ```
 
-(Battleship's also checks its commitment against the platform's
-`lib/secrets.js` when a checkout of `lokeshmohanty/games` sits next to this
-one, or at `NEON_PLATFORM`.) And the arcade's own check, with a browser, from
-that checkout:
+And the arcade's own check, with a browser, from a checkout of
+`lokeshmohanty/games` next to this one:
 
 ```sh
-just validate-game ../web-games/battleship  # or every folder at once
+just validate-game ../web-games/ludo  # or every folder at once
 ```
 
 ## Shipping a change
