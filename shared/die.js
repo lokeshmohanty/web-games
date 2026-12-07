@@ -34,8 +34,8 @@
 // decides the path. Where it rests stays on the arena (or between it and
 // the box). Without an arena it rolls in its box, as before.
 //
-// Sound (window.dieSound): a rattle while it is shaken and a clack at each
-// bounce, made with Web Audio (no files), and a short buzz at a pick-up, an
+// Sound (window.dieSound): a rattle while it is shaken and a knock at each
+// bounce, as on a cardboard board, made with Web Audio (no files), and a short buzz at a pick-up, an
 // edge and the landing (arcade.haptic). Both follow the player's switches in
 // the arcade's Settings (arcade.settings, docs/sdk-v2.md "Sound and
 // vibration"); dieSound.button() is a 44px speaker toggle for the game's bar
@@ -147,6 +147,44 @@
 			src.connect(band).connect(g).connect(c.destination);
 			src.start();
 		}
+		/**
+		 * A die landing on cardboard (Lokesh, 2026-12-07: the clack "seems to be
+		 * thrown on a metal board, instead make it seem like thrown on a
+		 * cardboard"): a short knock of low-passed noise that dies at once, under
+		 * a soft low thump from the board itself — no ringing band, no high
+		 * partials. `k` (0–1) is how hard it lands.
+		 */
+		function knock(k) {
+			const c = audio();
+			if (!c || c.state !== "running") return;
+			const t = c.currentTime;
+			const len = Math.ceil(c.sampleRate * 0.03);
+			const buf = c.createBuffer(1, len, c.sampleRate);
+			const d = buf.getChannelData(0);
+			for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 5;
+			const src = c.createBufferSource();
+			src.buffer = buf;
+			const low = c.createBiquadFilter();
+			low.type = "lowpass";
+			low.frequency.value = 380 + 260 * k + Math.random() * 120;
+			low.Q.value = 0.5;
+			const g = c.createGain();
+			g.gain.value = Math.min(0.9, 0.35 + 0.6 * k);
+			src.connect(low).connect(g).connect(c.destination);
+			src.start(t);
+			// The board's thump: a low sine, gone in 60 ms.
+			const body = c.createOscillator();
+			body.type = "sine";
+			body.frequency.setValueAtTime(115 + Math.random() * 35, t);
+			body.frequency.exponentialRampToValueAtTime(70, t + 0.06);
+			const bg = c.createGain();
+			bg.gain.setValueAtTime(0.0001, t);
+			bg.gain.exponentialRampToValueAtTime(0.18 + 0.3 * k, t + 0.004);
+			bg.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+			body.connect(bg).connect(c.destination);
+			body.start(t);
+			body.stop(t + 0.07);
+		}
 		const paint = (b) => {
 			b.textContent = off() ? "🔇" : "🔊";
 			b.setAttribute("aria-pressed", String(off()));
@@ -155,7 +193,7 @@
 		return {
 			wake: audio,
 			rattle: (k = 1) => burst(2600 + Math.random() * 1800, 3, 18, 0.22 * k),
-			clack: (k = 1) => burst(800 + Math.random() * 700, 2, 45, Math.min(0.9, 0.25 + 0.55 * k)),
+			clack: (k = 1) => knock(Math.max(0, Math.min(1, k))),
 			get muted() {
 				return off();
 			},

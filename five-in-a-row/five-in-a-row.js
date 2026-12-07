@@ -303,17 +303,16 @@ function frame(now) {
 		c2d.strokeRect(sx - z / 2 + 2, sy - z / 2 + 2, z - 4, z - 4);
 	}
 
-	// The last mark: an accent ring round its cell.
+	// The last mark: its cell's edge, inset, in the mark's own colour, as Tic
+	// Tac Toe marks it (Lokesh, 2026-12-07: a ring over the stone felt
+	// intrusive, "just highlight the boundary"). No glow.
 	if (view?.last) {
 		const [sx, sy] = toScreen(view.last[0], view.last[1]);
-		c2d.strokeStyle = tokens.accent;
-		c2d.lineWidth = Math.max(1.5, z * 0.05);
-		c2d.shadowBlur = glows() ? 8 * dpr : 0;
-		c2d.shadowColor = tokens.accent;
-		c2d.beginPath();
-		c2d.arc(sx, sy, z * 0.48, 0, Math.PI * 2);
-		c2d.stroke();
-		c2d.shadowBlur = 0;
+		const seat = marks.get(R.key(view.last[0], view.last[1]));
+		c2d.strokeStyle = seat == null ? tokens.ink : colourOf(seat);
+		const w = Math.max(1.5, z * 0.05);
+		c2d.lineWidth = w;
+		c2d.strokeRect(sx - z / 2 + w / 2 + 1, sy - z / 2 + w / 2 + 1, z - w - 2, z - w - 2);
 	}
 
 	// The winning line, end to end.
