@@ -421,7 +421,28 @@ function renderNext() {
  * a view with the whole grid (every tenth step, and between races) replaces
  * them, which is how a phone that came in late catches up.
  */
+/**
+ * What changed since the last view, heard and felt (shared/feel.js): a crash
+ * for every rider newly down (a long buzz when it is you), and a win for
+ * the winner. A new round, or the first view, makes no sound.
+ */
+function feelChanges(prev, next) {
+	if (!prev || prev.round !== next.round) return;
+	const self = arcade.party?.self;
+	for (const rider of next.riders) {
+		const was = prev.riders.find((r) => r.id === rider.id);
+		if (!was?.alive || rider.alive) continue;
+		feel.crash();
+		feel.buzz(rider.id === self ? 120 : 25);
+	}
+	if (next.decided && !prev.decided && next.winner && next.winner === self) {
+		feel.win();
+		feel.buzz(40);
+	}
+}
+
 function onView(next) {
+	feelChanges(view, next);
 	if (next.round !== round) {
 		round = next.round;
 		lastStep = -1;

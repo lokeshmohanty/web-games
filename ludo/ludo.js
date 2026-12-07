@@ -88,6 +88,15 @@ style.textContent = `
 		animation: lu-pulse 1.1s ease-in-out infinite; -webkit-tap-highlight-color: transparent; }
 	/* A ring pushed off its token: see-through, so the board under it still reads. */
 	.lu-pick.away { border-style: solid; }
+	.lu-pick { touch-action: none; }
+	/* A token picked up (grabToken): it follows the finger; where it may go is ringed. */
+	.lu-held { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none; z-index: 5;
+		display: grid; place-items: center; background: var(--surface); border: 3px solid var(--seat); color: var(--seat);
+		box-shadow: 0 8px 14px rgb(0 0 0 / 0.3); scale: 1.15; } /* theme-exempt: a shadow is dark in every theme */
+	.lu-held svg { width: 18px; height: 18px; }
+	.lu-dest { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; pointer-events: none;
+		border: 3px dashed var(--seat); box-shadow: 0 0 12px var(--accent-glow); animation: lu-ready 1.2s ease-in-out infinite; }
+	.lu-dest.near { border-style: solid; background: color-mix(in oklch, var(--seat) 25%, transparent); }
 	.lu-pick svg { width: 20px; height: 20px; pointer-events: none; }
 	.lu-pick b { position: absolute; min-width: 18px; height: 18px; padding: 0 3px; box-sizing: border-box;
 		border-radius: 9px; background: var(--ink); color: var(--bg); font: 700 12px/18px var(--font-mono); text-align: center; pointer-events: none; }
@@ -157,11 +166,12 @@ fill.append(wrap, setup);
 const bar = el("div", "lu-bar");
 const die = el("button", "lu-die");
 die.type = "button";
-const cube = createDie({ size: 64 });
+// Flicked across the board (die.js grab), or tapped.
+const cube = createDie({ size: 64, arena: () => wrap });
 die.append(cube.el);
 const said = el("div", "lu-said");
 said.setAttribute("aria-live", "polite");
-bar.append(die, said);
+bar.append(die, said, dieSound.button());
 const nextEl = el("div", "lu-next");
 nextEl.hidden = true;
 stage.append(statusEl, playersEl, nextEl, fill, bar);
@@ -981,10 +991,83 @@ function placeTargets() {
 			btn.append(badge);
 			btn.dataset.stack = String(stack);
 		}
-		btn.addEventListener("click", () => pick(tg.move));
+		btn.addEventListener("click", () => {
+			if (dragged) return void (dragged = false);
+			pick(tg.move);
+		});
+		grabToken(btn, tg);
 		picks.append(btn);
 	});
 	paint();
+}
+
+// ------------------------------------------------------------ in hand
+//
+// Lokesh, 2026-12-06 ("make all interactions feel real"): a token can be
+// picked up off its ring and carried to its square. While it is held, the
+// square the roll takes it to is ringed; let go on or near it and the token
+// moves there (the same pick as a tap), anywhere else and it springs back.
+const NEAR_PX = 36; // let go this close to the square, and it goes there
+let dragged = false; // the click a carry ends in is not a tap
+function grabToken(btn, tg) {
+	let held = null;
+	btn.addEventListener("pointerdown", (e) => {
+		if (e.button > 0 || picking) return;
+		held = { id: e.pointerId, x0: e.clientX, y0: e.clientY, up: false };
+	});
+	btn.addEventListener("pointermove", (e) => {
+		if (!held || e.pointerId !== held.id) return;
+		const box = picks.getBoundingClientRect();
+		if (!held.up) {
+			if (Math.hypot(e.clientX - held.x0, e.clientY - held.y0) < 8) return;
+			try {
+				btn.setPointerCapture(e.pointerId);
+			} catch {}
+			held.up = true;
+			const colour = `var(--p${seatIdx(tg.move.owner) + 1})`;
+			held.token = el("div", "lu-held");
+			held.token.style.setProperty("--seat", colour);
+			held.token.append(tokenIcon(tg.move.owner));
+			const [dx, dy] = px(spotOf(tg.move.owner, tg.move.to, tg.move.token));
+			held.to = [dx, dy];
+			held.dest = el("div", "lu-dest");
+			held.dest.style.setProperty("--seat", colour);
+			held.dest.style.left = `${dx}px`;
+			held.dest.style.top = `${dy}px`;
+			picks.append(held.dest, held.token);
+			btn.style.opacity = "0.35";
+			arcade.haptic?.(6);
+		}
+		const [x, y] = [e.clientX - box.left, e.clientY - box.top];
+		held.token.style.left = `${x}px`;
+		held.token.style.top = `${y}px`;
+		held.near = Math.hypot(x - held.to[0], y - held.to[1]) <= NEAR_PX;
+		held.dest.classList.toggle("near", held.near);
+	});
+	const done = (e, ok) => {
+		if (!held || e.pointerId !== held.id) return;
+		const h = held;
+		held = null;
+		if (!h.up) return; // a tap: the click picks
+		dragged = true;
+		setTimeout(() => (dragged = false), 0);
+		const go = ok && h.near;
+		const [ex, ey] = go ? h.to : [tg.x, tg.y];
+		const from = [parseFloat(h.token.style.left), parseFloat(h.token.style.top)];
+		const end = () => {
+			h.token.remove();
+			h.dest.remove();
+			btn.style.opacity = "";
+		};
+		if (reduced.matches) end();
+		else h.token.animate([{ left: `${from[0]}px`, top: `${from[1]}px` }, { left: `${ex}px`, top: `${ey}px` }], { duration: go ? 120 : 200, easing: "ease-out" }).onfinish = end;
+		if (go) {
+			arcade.haptic?.(12);
+			pick(tg.move);
+		}
+	};
+	btn.addEventListener("pointerup", (e) => done(e, true));
+	btn.addEventListener("pointercancel", (e) => done(e, false));
 }
 
 let lostTimer = 0;
@@ -1022,6 +1105,7 @@ function pick(move) {
 	watchLost(shownN);
 }
 die.addEventListener("click", roll);
+cube.grab(die, { can: () => myTurn() && view.stage === "roll" && !tumbling && !busy(), onThrow: roll });
 addEventListener("keydown", (e) => {
 	if (e.target instanceof Element && e.target.closest("button") && (e.key === " " || e.key === "Enter")) return;
 	if ((e.key === "r" || e.key === "R" || e.key === " " || e.key === "Enter") && myTurn() && view.stage === "roll") {

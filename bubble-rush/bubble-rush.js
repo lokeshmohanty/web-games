@@ -568,6 +568,14 @@ canvas.addEventListener("pointerdown", (e) => {
 	own = got.me;
 	pending.push({ n, pts: got.pts });
 	if (hit) {
+		// Heard and felt in the same task as the tap (shared/feel.js): a pop, or a bomb's thud and a long buzz.
+		if (got.kind === "bomb") {
+			feel.boom();
+			feel.buzz(90);
+		} else {
+			feel.pop();
+			feel.buzz(8);
+		}
 		hidden.set(hit.id, n);
 		const p = R.position(hit, Math.max(hit.born, Math.min(hit.born + hit.dur, t)));
 		effectFor({ by: mine, kind: got.kind, k: hit.k, team: hit.team, pts: got.pts, mult: got.mult, x: p.x, y: p.y, r: hit.r });
@@ -627,6 +635,16 @@ function onView(next) {
 	// would be "settled" by an old acknowledgement and flicker back.
 	if ((next.ack ?? 0) > tapN) tapN = next.ack;
 	if (view && view.phase !== next.phase) clockT = next.t;
+	// The bell: a win heard and felt by the winners (a side's average in teams, the top score alone).
+	if (view?.phase === "play" && next.phase === "over" && next.you) {
+		const won = next.mode === "teams" && next.avg
+			? (next.avg[teamOf(next.you)] ?? 0) > Math.max(...Object.entries(next.avg).filter(([k]) => k !== teamOf(next.you)).map(([, v]) => v), 0)
+			: R.ranking?.(next.scores, Object.keys(next.scores))?.[0]?.includes(next.you) && Object.keys(next.scores).length > 0;
+		if (won) {
+			feel.win();
+			feel.buzz(40);
+		}
+	}
 	view = next;
 	recvAt = performance.now();
 	// Dropped by this view and not popped here: kept a second for a finger on an older frame.
@@ -636,7 +654,12 @@ function onView(next) {
 	const at = performance.now();
 	lately = [...lately.filter((g) => at - g.at < 1000), ...(fresh ? [] : was.filter((b) => !ids.has(b.id) && !hidden.has(b.id)).map((b) => ({ b, at })))];
 	// This player's own pops showed as they were tapped.
-	for (const ev of next.events) if (ev.seq > lastSeq && ev.by !== me()) effectFor(ev);
+	for (const ev of next.events) {
+		if (ev.seq <= lastSeq || ev.by === me()) continue;
+		effectFor(ev);
+		// Someone else's pop: heard, softer.
+		if (ev.kind !== "deny") feel.pop(0.35);
+	}
 	lastSeq = Math.max(lastSeq, next.seq);
 	// The host has taken these taps: its score holds them now. Once the round
 	// is over its score is final, whatever was still on the way.

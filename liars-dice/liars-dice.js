@@ -207,8 +207,26 @@ style.textContent = `
 	.ld-bid small { display: block; font-size: max(0.75rem, 0.42em); letter-spacing: 0.14em;
 		color: var(--muted); text-shadow: none; }
 	.ld-mine { --ld-die: clamp(34px, 10vw, 46px); display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
-		min-height: var(--ld-die); }
+		min-height: var(--ld-die); padding: 8px 0; /* room for the scatter (renderMine) */ }
 	.ld-mine > span { display: block; --die-border: 2px; --die-radius: 20%; }
+	/* The cup (shakeCup): held, it shakes harder the longer and harder it is shaken (--amp, 0–1). */
+	.ld-cupwrap { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
+	.ld-cup { --amp: 0; width: 132px; height: 96px; padding: 0; border: 0; cursor: grab; touch-action: none;
+		background: transparent; display: grid; place-items: end center; }
+	.ld-cup:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
+	.ld-cup i { display: block; width: 100%; height: 100%; background: linear-gradient(160deg, var(--panel), color-mix(in oklch, var(--panel) 70%, var(--ink)));
+		border: 2px solid var(--border); border-radius: 22px 22px 10px 10px; clip-path: polygon(14% 0, 86% 0, 100% 100%, 0 100%);
+		box-shadow: inset 0 -10px 18px color-mix(in oklch, var(--ink) 18%, transparent); }
+	.ld-cup.shaking { cursor: grabbing; }
+	.ld-cup.shaking i { animation: ld-shake calc(170ms - 70ms * var(--amp)) linear infinite; }
+	@keyframes ld-shake {
+		0%, 100% { transform: translate(0, 0) rotate(0); }
+		25% { transform: translate(calc(-3px - 6px * var(--amp)), calc(-2px * var(--amp))) rotate(calc(-3deg - 7deg * var(--amp))); }
+		75% { transform: translate(calc(3px + 6px * var(--amp)), calc(-3px * var(--amp))) rotate(calc(3deg + 7deg * var(--amp))); }
+	}
+	.ld-cup.lift i { transition: transform 260ms ease-in, opacity 260ms ease-in; transform: translateY(-70px) rotate(var(--tip, 8deg)); opacity: 0; }
+	.ld-cuphint { font-size: 0.8rem; color: var(--ink-2, var(--ink)); }
+	@media (prefers-reduced-motion: reduce) { .ld-cup.shaking i { animation: none; } .ld-cup.lift i { transition: none; } }
 	.ld-mine .wild { --die-edge: var(--warn); --die-pip: var(--warn); }
 	.ld-faces { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 	.ld-face { min-width: 46px; min-height: 46px; font-size: 1.5rem; line-height: 1;
@@ -227,6 +245,14 @@ style.textContent = `
 		font-size: 0.78rem; color: var(--muted); }
 	.ld-reveal .row { display: flex; gap: 6px; align-items: center; }
 	.ld-reveal .dice { font-size: 1.15rem; color: var(--ink); letter-spacing: -0.05em; }
+	/* At a call every cup lifts together (liftCups): each row's dice sit under a cup until then. */
+	.ld-reveal .under { position: relative; display: inline-block; min-width: 4.5em; min-height: 1.5em; }
+	.ld-reveal .under > .lid { position: absolute; inset: -4px -6px 0; z-index: 1;
+		background: linear-gradient(160deg, var(--panel), color-mix(in oklch, var(--panel) 70%, var(--ink)));
+		border: 2px solid var(--border); border-radius: 12px 12px 5px 5px; clip-path: polygon(10% 0, 90% 0, 100% 100%, 0 100%);
+		transition: transform 300ms cubic-bezier(0.3, 0.6, 0.4, 1), opacity 300ms ease-in; }
+	.ld-reveal .under.up > .lid { transform: translateY(-30px) rotate(var(--tip, 6deg)); opacity: 0; }
+	@media (prefers-reduced-motion: reduce) { .ld-reveal .under > .lid { transition: none; } }
 	.ld-notice { font-size: 0.75rem; color: var(--warn); min-height: 1.2em; text-align: center; }
 `;
 document.head.append(style);
@@ -390,6 +416,7 @@ const rounds = clock("ldRound", {
 	onPhase: (info) => {
 		if (over) return;
 		phase = info.phase;
+		if (info.phase !== "roll") cupWait?.done(0); // the clock ran out under it
 		if (info.phase === "roll") beginRoll();
 		else if (info.phase === "bid") beginBid();
 		render();
@@ -414,9 +441,16 @@ async function beginRoll() {
 	myHand = [];
 	setNotice("");
 
+	// The bots never wait on the host's cup.
+	if (isHost()) rollBots();
 	if (amPlaying()) {
 		// Rolled here, committed here. Nobody deals — see the note at the top
-		// of this file for why a sealed channel would not help.
+		// of this file for why a sealed channel would not help. The roll is
+		// the player's own: they shake the cup and let go (shakeCup).
+		const shake = await shakeCup();
+		await new Promise((r) => setTimeout(r, 200)); // the cup lifts first
+		if (phase !== "roll") return;
+		lastShake = shake;
 		const hand = rollDice(myDiceCount());
 		myHand = hand;
 		const c = await commit(hand);
@@ -426,21 +460,99 @@ async function beginRoll() {
 		rounds.submit(myCommit.digest);
 		render();
 	}
+}
 
-	if (isHost()) {
-		botHands = {};
-		for (const seat of alive()) {
-			if (!isBot(seat.id)) continue;
-			const hand = rollDice(seat.dice);
-			const c = await commit(hand);
-			if (!c) return;
-			botHands[seat.id] = { hand, commit: c };
-			// `submitFor` rather than a cached digest: the number of dice changes
-			// every round, so a bot's hand cannot be prepared before the phase
-			// opens the way Battleship's fleets can.
-			rounds.submitFor(seat.id, c.digest);
-		}
+async function rollBots() {
+	botHands = {};
+	for (const seat of alive()) {
+		if (!isBot(seat.id)) continue;
+		const hand = rollDice(seat.dice);
+		const c = await commit(hand);
+		if (!c) return;
+		botHands[seat.id] = { hand, commit: c };
+		// `submitFor` rather than a cached digest: the number of dice changes
+		// every round, so a bot's hand cannot be prepared before the phase
+		// opens the way Battleship's fleets can.
+		rounds.submitFor(seat.id, c.digest);
 	}
+}
+
+// --------------------------------------------------------------------- the cup
+//
+// Lokesh, 2026-12-06: "Shake your cup". Your dice are under a cup each roll:
+// hold it to shake (it shakes harder, and rattles, the longer and harder it
+// is shaken), let go to roll — the cup lifts and the dice land, scattered a
+// little differently each time (renderMine). A tap, Space or Enter rolls
+// too, and a cup left alone rolls itself after CUP_AUTO_MS, well inside the
+// roll phase's clock.
+const CUP_AUTO_MS = 6000;
+let cupWait = null; // { done(shake), cup } while the cup waits
+let lastShake = 0; // 0–1: how hard the last roll was shaken
+function shakeCup() {
+	return new Promise((resolve) => {
+		const cup = el("button", "ld-cup");
+		cup.type = "button";
+		cup.setAttribute("aria-label", "Your cup: hold to shake, let go to roll");
+		cup.append(el("i"));
+		let shaking = null; // { t0, moved, timer, last }
+		const auto = setTimeout(() => done(0.2), CUP_AUTO_MS);
+		function done(shake) {
+			if (cupWait?.cup !== cup) return;
+			clearTimeout(auto);
+			clearTimeout(shaking?.timer);
+			cupWait = null;
+			cup.classList.remove("shaking");
+			cup.style.setProperty("--tip", `${Math.round((Math.random() - 0.5) * 30)}deg`);
+			cup.classList.add("lift");
+			window.dieSound?.buzz(15);
+			resolve(Math.min(1, shake));
+		}
+		const amount = () => (shaking ? Math.min(1, (performance.now() - shaking.t0) / 1800 + shaking.moved / 900) : 0);
+		function rattle() {
+			if (!shaking) return;
+			const a = amount();
+			cup.style.setProperty("--amp", a.toFixed(2));
+			window.dieSound?.rattle(0.4 + 0.6 * a);
+			if (Math.random() < 0.35) window.dieSound?.buzz(Math.round(4 + 8 * a));
+			// Uneven, like dice hitting the cup's walls, and quicker as it is shaken harder.
+			shaking.timer = setTimeout(rattle, 150 - 80 * a + Math.random() * 60);
+		}
+		const start = () => {
+			if (shaking || cupWait?.cup !== cup) return;
+			window.dieSound?.wake();
+			shaking = { t0: performance.now(), moved: 0, timer: 0, last: null };
+			cup.classList.add("shaking");
+			rattle();
+		};
+		const release = () => {
+			if (!shaking) return;
+			const a = amount();
+			done(Math.max(0.1, a));
+		};
+		cup.addEventListener("pointerdown", (e) => {
+			try {
+				cup.setPointerCapture(e.pointerId);
+			} catch {}
+			start();
+		});
+		cup.addEventListener("pointermove", (e) => {
+			if (!shaking) return;
+			if (shaking.last) shaking.moved += Math.hypot(e.clientX - shaking.last[0], e.clientY - shaking.last[1]);
+			shaking.last = [e.clientX, e.clientY];
+		});
+		cup.addEventListener("pointerup", release);
+		cup.addEventListener("pointercancel", release);
+		cup.addEventListener("keydown", (e) => {
+			if (e.key !== " " && e.key !== "Enter") return;
+			e.preventDefault();
+			if (!e.repeat) start();
+		});
+		cup.addEventListener("keyup", (e) => {
+			if (e.key === " " || e.key === "Enter") release();
+		});
+		cupWait = { done, cup };
+		renderMine();
+	});
 }
 
 // ---------------------------------------------------------------------- bid
@@ -641,8 +753,18 @@ const LAND_MS = 800;
 const STAGGER_MS = 110;
 let mineShown = null; // the hand on show (myHand, the same array)
 function renderMine() {
-	if (!amPlaying() || !myHand.length || phase === "roll") {
-		mine.replaceChildren();
+	if (cupWait && phase === "roll" && amPlaying()) {
+		if (mine.firstChild?.firstChild !== cupWait.cup) {
+			const wrap = el("div", "ld-cupwrap");
+			wrap.append(cupWait.cup, el("div", "ld-cuphint", "Hold to shake · let go to roll"));
+			mine.replaceChildren(wrap);
+			mineShown = null;
+		}
+		return;
+	}
+	if (!amPlaying() || !myHand.length || (phase === "roll" && !myCommit)) {
+		// The lifting cup stays until the dice are there to show.
+		if (!mine.querySelector(".ld-cup.lift")) mine.replaceChildren();
 		mineShown = null;
 		return;
 	}
@@ -660,30 +782,90 @@ function renderMine() {
 			host.append(die.el);
 			if (still) die.showFace(d);
 			else {
+				// Out from under the cup, never the same way twice: a harder shake
+				// spreads them wider and tumbles them longer.
+				const k = lastShake;
+				host.style.translate = `${Math.round((Math.random() - 0.5) * 8 * (1 + k))}px ${Math.round((Math.random() - 0.5) * 10 * (1 + k))}px`;
+				host.style.rotate = `${Math.round((Math.random() - 0.5) * 24 * (0.5 + k))}deg`;
 				die.startTumble();
-				setTimeout(() => die.land(d, LAND_MS), i * STAGGER_MS);
+				setTimeout(() => {
+					die.land(d, LAND_MS * (0.8 + 0.5 * k + Math.random() * 0.3));
+					setTimeout(() => window.dieSound?.clack(0.3 + 0.4 * Math.random()), LAND_MS * 0.7);
+				}, i * STAGGER_MS * (0.6 + Math.random() * 0.9));
 			}
 			return host;
 		}),
 	);
 }
 
+// The call (Lokesh, 2026-12-06: "every cup lifts together with a clatter").
+// When the cups open, each player's dice show under a cup of their own; a
+// beat later every cup lifts at once, each tipping its own way, to a clatter
+// of dice (die.js's clack, scattered) and a buzz. A hand that arrives late
+// lifts when it comes. The rows stay put while the reveal is on, so a
+// re-render does not lift them again.
+const LIFT_MS = 380;
+let opened = null; // { head, rows: Map(id → { row, under, dice, mark }), lifted } while the cups are open
+function clatter(n) {
+	for (let k = 0; k < n; k++) setTimeout(() => window.dieSound?.clack(0.2 + Math.random() * 0.55), Math.random() * 280);
+	window.dieSound?.buzz(30);
+}
+function liftRow(r) {
+	if (r.under.classList.contains("up")) return;
+	r.under.style.setProperty("--tip", `${Math.round((Math.random() - 0.5) * 36)}deg`);
+	r.under.classList.add("up");
+}
+function liftCups() {
+	if (!opened || opened.lifted) return;
+	opened.lifted = true;
+	let n = 0;
+	for (const r of opened.rows.values()) {
+		if (!r.dice.textContent) continue; // not opened yet: lifts when it is
+		liftRow(r);
+		n++;
+	}
+	if (n) clatter(3 + n * 2);
+}
+
 function renderBid() {
-	revealEl.replaceChildren();
 	if (phase === "reveal" || over) {
-		if (lastCall) {
-			revealEl.append(el("div", null, lastCall.cheat
+		if (!opened) {
+			opened = { head: el("div"), rows: new Map(), lifted: false };
+			revealEl.replaceChildren(opened.head);
+			setTimeout(liftCups, LIFT_MS);
+		}
+		opened.head.textContent = lastCall
+			? lastCall.cheat
 				? `${nameOf(lastCall.cheat)} was caught cheating`
-				: `${nameOf(lastCall.caller)} called ${lastCall.bid.count}×${PIPS[lastCall.bid.face]} — there were ${lastCall.actual}`));
-		}
+				: `${nameOf(lastCall.caller)} called ${lastCall.bid.count}×${PIPS[lastCall.bid.face]} — there were ${lastCall.actual}`
+			: "";
 		for (const s of seats) {
-			const opened = reveals[s.id];
-			if (!opened) continue;
-			const row = el("div", "row");
-			row.append(el("span", null, nameOf(s.id)), el("span", "dice", opened.hand.map((d) => PIPS[d]).join("")));
-			if (verdicts[s.id]) row.append(el("span", null, "⚠"));
-			revealEl.append(row);
+			const hand = reveals[s.id];
+			if (!hand && s.out) continue;
+			let r = opened.rows.get(s.id);
+			if (!r) {
+				const row = el("div", "row");
+				const under = el("span", "under");
+				const dice = el("span", "dice");
+				under.append(dice, el("i", "lid"));
+				const mark = el("span");
+				row.append(el("span", null, nameOf(s.id)), under, mark);
+				r = { row, under, dice, mark };
+				opened.rows.set(s.id, r);
+				revealEl.append(row);
+			}
+			const text = hand ? hand.hand.map((d) => PIPS[d]).join("") : "";
+			if (r.dice.textContent !== text) r.dice.textContent = text;
+			r.mark.textContent = verdicts[s.id] ? "⚠" : "";
+			// Opened after the others had lifted: up it comes, on its own.
+			if (text && opened.lifted && !r.under.classList.contains("up")) {
+				liftRow(r);
+				clatter(3);
+			}
 		}
+	} else if (opened) {
+		opened = null;
+		revealEl.replaceChildren();
 	}
 
 	if (over) {
@@ -899,6 +1081,7 @@ arcade.debug = () => ({
 	committed: !!myCommit,
 	digests: Object.keys(digests).length,
 	revealed: Object.keys(reveals).length,
+	cups: opened ? [...opened.rows.values()].map((r) => ({ up: r.under.classList.contains("up"), dice: r.dice.textContent })) : null,
 	verdicts: { ...verdicts },
 	lastCall: lastCall ? { ...lastCall } : null,
 	totalDice: totalDice(),

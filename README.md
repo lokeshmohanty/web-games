@@ -36,10 +36,17 @@ preview.gif        the portal card
 test-<game>.mjs    rules tests (not served)
 ```
 
-The one thing shared is the die: Ludo, Snakes & Ladders and Liar's Dice roll
-the same CSS 3D cube, `shared/die.js`. The arcade copies only a game's own
-folder, so each of the three carries a checked-in copy, `die.js`, written by
-`node shared/sync.mjs` — edit `shared/die.js`, never a copy, then run it.
+Two scripts are shared. Ludo, Snakes & Ladders and Liar's Dice roll the same
+CSS 3D cube, `shared/die.js`. In Ludo and Snakes & Ladders it is flicked
+across the board — it tumbles the way it was thrown, hops, bounces off the
+edges and comes to rest on the host's roll, a different path every time —
+and in Liar's Dice your hand is shaken in a cup and rolled when you let go.
+Battleship, Sudoku, Five in a Row, Light Cycles and Bubble Rush make their
+sounds and buzzes with `shared/feel.js`, a tiny Web Audio synth (no sound
+files). Both follow the player's sound and vibration settings in the arcade.
+The arcade copies only a game's own folder, so each game carries a
+checked-in copy, written by `node shared/sync.mjs` — edit the file in
+`shared/`, never a copy, then run it.
 
 ## Play one from your machine
 
@@ -55,7 +62,8 @@ open the invite in a second tab to play yourself.
 ## Test
 
 The rules tests need nothing but Node — each loads its game's `-rules.js` —
-and so does the check that every game's `die.js` is still `shared/die.js`:
+and so does the check that every game's copy of `die.js` and `feel.js` is
+still the one in `shared/`:
 
 ```sh
 node shared/sync.mjs --check && for t in */test-*.mjs; do node "$t" || exit 1; done
