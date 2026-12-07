@@ -386,7 +386,11 @@
 		function boxOf() {
 			const a = arena?.()?.getBoundingClientRect();
 			const [hx, hy] = homeAt();
-			const half = el.offsetWidth / 2;
+			// Not half the die but its reach: in the air it hops up to 1.35×
+			// (hopsOf) and tumbles, its corners out to the diagonal (√2). With
+			// only half, a throw near the edge widened a 354px page to 375
+			// (test-taps, Ludo, 2026-12-07).
+			const half = (el.offsetWidth / 2) * 1.35 * Math.SQRT2;
 			if (!a || !a.width) return { l: 0, r: 0, t: 0, b: 0 };
 			return {
 				l: Math.min(0, a.left + half - hx),
