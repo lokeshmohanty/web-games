@@ -138,6 +138,11 @@ const nameOf = (id, seat) => {
 	return m?.name || `Player ${seat + 1}`;
 };
 const myTurn = () => !!view && view.winner === null && view.you >= 0 && view.turn === view.you && !view.out[view.you];
+// One phone passed between people (the quick table's PERSON seats, manifest
+// "sameDevice": "open"): the platform shows the view of the seat on turn
+// here, so "you" changes hands with the phone. The line names the seat then,
+// in its colour.
+const shared = () => (arcade.shared?.length ?? 0) > 1;
 const SHAPES = ["ring", "cross", "triangle", "diamond"];
 
 // --------------------------------------------------------------- the camera
@@ -446,14 +451,18 @@ function shapeIcon(seat) {
 
 function renderHud() {
 	if (!view) return;
-	const me = view.you;
+	// "You" only for this phone's one player, never on a shared phone.
+	const me = shared() ? -1 : view.you;
 	let text;
 	if (view.winner !== null) {
 		if (view.winner < 0) text = "A DRAW";
 		else text = view.winner === me ? "YOU WIN!" : `${nameOf(view.seats[view.winner], view.winner)} WINS`;
-	} else if (myTurn()) text = view.marks.length ? "YOUR TURN" : "YOUR TURN — the centre first";
+	} else if (myTurn() && shared()) text = `${nameOf(view.seats[view.you], view.you).toUpperCase()}'S TURN${view.marks.length ? "" : " — the centre first"}`;
+	else if (myTurn()) text = view.marks.length ? "YOUR TURN" : "YOUR TURN — the centre first";
 	else text = `${nameOf(view.seats[view.turn], view.turn)}'s turn`;
 	if (statusEl.textContent !== text) statusEl.textContent = text;
+	const tint = shared() && view.winner === null ? colourOf(view.turn) : "";
+	if (statusEl.style.color !== tint) statusEl.style.color = tint;
 	seatsEl.replaceChildren(
 		...view.seats.map((id, i) => {
 			const chip = el("span", `fr-seat${i === view.turn && view.winner === null ? " on" : ""}${view.out[i] ? " out" : ""}`);

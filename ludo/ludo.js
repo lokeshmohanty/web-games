@@ -73,7 +73,7 @@ style.textContent = `
 	.lu-player { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 	.lu-player svg { width: 16px; height: 16px; flex: none; }
 	.lu-player b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-	.lu-player i { font-style: normal; font-size: 0.75rem; padding: 0 4px; border-radius: 4px; border: 1px solid var(--rule); color: var(--ink-2); }
+	.lu-player i { font-style: normal; font-size: 0.75rem; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--rule); color: var(--ink-2); }
 	.lu-player.on { color: var(--ink); }
 	.lu-player.on svg { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 50%; }
 	.lu-player.out { opacity: 0.55; text-decoration: line-through; }
@@ -220,7 +220,14 @@ const nameOf = (seat) => {
 	const id = view?.seats[seat];
 	return arcade.party?.members?.find((p) => p.id === id)?.name || `Player ${seat + 1}`;
 };
-const who = (seat) => (seat === view?.you ? "You" : nameOf(seat));
+// One phone passed between people (the quick table's PERSON seats, manifest
+// "sameDevice": "open"): the platform shows the view of the seat on turn
+// here, so "you" changes hands with the phone. Every line names the seat
+// then, in its colour, and the board keeps the host's corner at the bottom.
+const shared = () => (arcade.shared?.length ?? 0) > 1;
+/** "You", or on a shared phone the seat's name. */
+const isYou = (seat) => seat === view?.you && !shared();
+const who = (seat) => (isYou(seat) ? "You" : nameOf(seat));
 const teamsOn = () => view && view.mode !== "ffa";
 const playing = () => view?.phase === "play" && !view.over;
 const myTurn = () => playing() && view.you >= 0 && view.turn === view.you && !view.out[view.you];
@@ -278,7 +285,9 @@ function squares() {
 /** The turn that puts this phone's yard (a watcher: the first) bottom left. */
 function turnFor() {
 	if (!view) return 0;
-	const seat = view.you >= 0 ? view.you : 0;
+	// A shared phone keeps the host's yard there whoever holds it.
+	const own = shared() ? view.seats.indexOf(arcade.party?.self) : view.you;
+	const seat = own >= 0 ? own : 0;
 	const arm = view.arms[seat] ?? 0;
 	const step = 360 / geo.n;
 	const yardAngle = geo.theta0 + arm * step + step / 2;
@@ -699,13 +708,18 @@ function drawToken({ seat, x, y, r, count = 1, cx = x, cy = y, shared = false },
 			marks.push([x1, y1]);
 		}
 	} else if (count > 1) {
-		// The count, at 12px: a plate up and to the right.
+		// The count, at 12px: a plate up and to the right, with room round the
+		// digit and a rim of the surface to part it from the token (Lokesh,
+		// 2026-12-08: more padding round the numbers).
 		const bx = x + r * 0.95;
 		const by = y - r * 0.95;
 		c2d.beginPath();
-		c2d.arc(bx, by, 8, 0, Math.PI * 2);
+		c2d.arc(bx, by, 10.5, 0, Math.PI * 2);
 		c2d.fillStyle = tokens.ink;
 		c2d.fill();
+		c2d.lineWidth = 1.5;
+		c2d.strokeStyle = tokens.bg;
+		c2d.stroke();
 		c2d.font = `700 12px ${t.fonts?.mono || "monospace"}`;
 		c2d.textAlign = "center";
 		c2d.textBaseline = "middle";
@@ -775,11 +789,11 @@ function tell(ev, early = false) {
 	else if (ev.pass) more = ev.roll === 6 ? "Nothing can move — but a 6 rolls again." : `Nothing can move with a ${ev.roll}.`;
 	else if (ev.choose) more = ev.seat === view?.you ? "Tap a token to move." : `${name === "You" ? "You are" : `${name} is`} choosing a token.`;
 	else if (m && !early) {
-		const tok = m.owner === ev.seat ? "a token" : m.owner === view?.you ? "your token" : `${nameOf(m.owner)}'s token`;
+		const tok = m.owner === ev.seat ? "a token" : isYou(m.owner) ? "your token" : `${nameOf(m.owner)}'s token`;
 		if (m.from < 0) more = `Brought ${tok} out of the yard.`;
 		else if (m.to === view?.home) more = `Took ${tok} home!`;
 		else more = `Moved ${tok} ${m.to - m.from}.`;
-		if (m.caps?.length) more += ` Sent ${m.caps.map(([s]) => (s === view?.you ? "your" : `${nameOf(s)}'s`)).join(" and ")} token${m.caps.length > 1 ? "s" : ""} home!`;
+		if (m.caps?.length) more += ` Sent ${m.caps.map(([s]) => (isYou(s) ? "your" : `${nameOf(s)}'s`)).join(" and ")} token${m.caps.length > 1 ? "s" : ""} home!`;
 		if (!view?.over) {
 			if (m.caps?.length) more += " A capture: roll again.";
 			else if (ev.roll === 6) more += " A 6: roll again.";
@@ -810,22 +824,31 @@ function renderStatus() {
 	else if (busy()) {
 		// The status follows the board, not the host: the moves before still playing.
 		const seat = shownTurn();
-		text = seat === view.you ? "YOUR ROLL" : `${nameOf(seat)} to roll`;
+		text = isYou(seat) ? "YOUR ROLL" : `${nameOf(seat)} to roll`;
 	} else if (view.over) {
 		if (teamsOn()) {
-			const mine = view.you >= 0 && view.teams[view.you] === view.winners;
+			const mine = view.you >= 0 && view.teams[view.you] === view.winners && !shared();
 			text = mine ? "YOUR TEAM WINS!" : view.winners != null ? `TEAM ${TEAM_NAMES[view.winners]} WINS` : "GAME OVER";
-		} else text = view.winner === view.you ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
+		} else text = isYou(view.winner) ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
+	} else if (myTurn() && shared()) {
+		// Passed round one phone: whose roll it is, by name.
+		const name = nameOf(view.you).toUpperCase();
+		const forMate = view.tokens[view.you].every((p) => p === view.home);
+		if (view.stage === "move") text = `${name} ROLLED ${view.roll} — tap a token`;
+		else text = forMate ? `${name}'S ROLL — for the partner` : `${name}'S ROLL — tap the die`;
 	} else if (myTurn()) {
 		const forMate = view.tokens[view.you].every((p) => p === view.home);
 		if (view.stage === "move") text = `YOU ROLLED ${view.roll} — tap a token`;
 		else text = forMate ? "YOUR ROLL — for your partner" : "YOUR ROLL — tap the die";
 	} else {
 		const place = view.done.indexOf(view.you);
-		if (!teamsOn() && place >= 0) text = `You came ${ordinal(place + 1)} — the rest play on`;
+		if (!teamsOn() && place >= 0 && !shared()) text = `You came ${ordinal(place + 1)} — the rest play on`;
 		else text = view.stage === "move" ? `${nameOf(view.turn)} is choosing a token` : `${nameOf(view.turn)} to roll`;
 	}
 	if (statusEl.textContent !== text) statusEl.textContent = text;
+	// A shared phone: the line in the colour of the seat it names.
+	const tint = shared() && view && playing() ? colourOf(busy() ? shownTurn() : view.turn) : "";
+	if (statusEl.style.color !== tint) statusEl.style.color = tint;
 }
 
 function renderPlayers() {
@@ -908,7 +931,7 @@ function placeTargets() {
 		btn.style.top = `${tg.y}px`;
 		btn.dataset.owner = String(tg.move.owner);
 		btn.dataset.token = String(tg.move.token);
-		const whose = tg.move.owner === view.you ? "your" : `${nameOf(tg.move.owner)}'s`;
+		const whose = isYou(tg.move.owner) ? "your" : `${nameOf(tg.move.owner)}'s`;
 		const many = tg.move.from >= 0 && view.tokens[tg.move.owner].filter((p) => p === tg.move.from).length > 1 ? " (one of a stack)" : "";
 		const what = tg.move.from < 0 ? `Bring ${whose} token out of the yard` : tg.move.to === view.home ? `Move ${whose} token home` : `Move ${whose} token ${view.roll}, to square ${tg.move.to + 1}`;
 		btn.setAttribute("aria-label", `${what}${many} (${k + 1})`);
