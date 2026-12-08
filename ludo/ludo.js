@@ -73,7 +73,7 @@ style.textContent = `
 	.lu-player { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 	.lu-player svg { width: 16px; height: 16px; flex: none; }
 	.lu-player b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-	.lu-player i { font-style: normal; font-size: 0.75rem; padding: 0 4px; border-radius: 4px; border: 1px solid var(--rule); color: var(--ink-2); }
+	.lu-player i { font-style: normal; font-size: 0.75rem; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--rule); color: var(--ink-2); }
 	.lu-player.on { color: var(--ink); }
 	.lu-player.on svg { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 50%; }
 	.lu-player.out { opacity: 0.55; text-decoration: line-through; }
@@ -699,13 +699,18 @@ function drawToken({ seat, x, y, r, count = 1, cx = x, cy = y, shared = false },
 			marks.push([x1, y1]);
 		}
 	} else if (count > 1) {
-		// The count, at 12px: a plate up and to the right.
+		// The count, at 12px: a plate up and to the right, with room round the
+		// digit and a rim of the surface to part it from the token (Lokesh,
+		// 2026-12-08: more padding round the numbers).
 		const bx = x + r * 0.95;
 		const by = y - r * 0.95;
 		c2d.beginPath();
-		c2d.arc(bx, by, 8, 0, Math.PI * 2);
+		c2d.arc(bx, by, 10.5, 0, Math.PI * 2);
 		c2d.fillStyle = tokens.ink;
 		c2d.fill();
+		c2d.lineWidth = 1.5;
+		c2d.strokeStyle = tokens.bg;
+		c2d.stroke();
 		c2d.font = `700 12px ${t.fonts?.mono || "monospace"}`;
 		c2d.textAlign = "center";
 		c2d.textBaseline = "middle";

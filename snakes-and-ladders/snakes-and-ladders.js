@@ -325,9 +325,15 @@ function numbers(g, t) {
 	g.textBaseline = "top";
 	g.textAlign = "left";
 	for (let sq = 1; sq <= 100; sq++) {
-		const [x, y] = [SL.colOf(sq) * cell + 2, (9 - SL.rowOf(sq)) * cell + 2];
+		// The plate keeps a little room round the number (2026-12-08).
+		const pad = Math.max(2, Math.round(fontPx * 0.2));
+		const [x, y] = [SL.colOf(sq) * cell + 1 + pad, (9 - SL.rowOf(sq)) * cell + 1 + pad];
 		g.fillStyle = alpha((SL.colOf(sq) + SL.rowOf(sq)) % 2 ? tokens.surface2 : tokens.surface, 0.8);
-		g.fillRect(x - 1, y - 1, g.measureText(String(sq)).width + 3, fontPx + 1);
+		const w = g.measureText(String(sq)).width + pad * 2;
+		g.beginPath();
+		if (g.roundRect) g.roundRect(x - pad, y - pad, w, fontPx + pad * 2, 3);
+		else g.rect(x - pad, y - pad, w, fontPx + pad * 2);
+		g.fill();
 		g.fillStyle = sq === 100 ? tokens.accent : tokens.ink3;
 		g.fillText(String(sq), x, y);
 	}
