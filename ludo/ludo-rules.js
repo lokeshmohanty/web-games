@@ -27,7 +27,7 @@
 //
 // ## The rules (Lokesh, 2026-11-21: classic)
 //
-// - A 6 to leave the yard; a 6 rolls again; a third 6 in a row loses the turn.
+// - A 6 to leave the yard; a 6 or a capture rolls again; a third 6 in a row loses the turn.
 // - Landing on another player's token sends it back to its yard — never on a
 //   safe square: every start, and the star a few squares on from each.
 // - An exact roll to go home: a roll that would go past it cannot be played.
@@ -292,13 +292,17 @@
 				}
 			}
 		}
-		/** After a move with `roll`: a 6 rolls again (with anything left to move), else the turn passes. */
-		function after(roll) {
+		/**
+		 * After `move` with `roll`: a 6 or a capture rolls again (with anything
+		 * left to move), else the turn passes (Lokesh, 2026-12-08: "a capture
+		 * earns another roll"). Only 6s count towards three 6s.
+		 */
+		function after(roll, move) {
 			settle();
 			if (s.over) return;
 			s.stage = "roll";
 			s.roll = 0;
-			if (roll === 6 && owners(s.turn).length) return;
+			if ((roll === 6 || move.caps.length) && owners(s.turn).length) return;
 			next();
 		}
 		/** A roll or a move happened: the newest event, and the log every phone plays through. */
@@ -329,8 +333,9 @@
 				return next();
 			}
 			if (moves.length === 1) {
-				event({ roll, move: play(moves[0]) });
-				return after(roll);
+				const move = play(moves[0]);
+				event({ roll, move });
+				return after(roll, move);
 			}
 			s.stage = "move";
 			s.roll = roll;
@@ -339,8 +344,9 @@
 		/** Seat `me` plays `move` (with that owner's token `token`, any of those sharing its square). */
 		function moveFor(me, move, token) {
 			const roll = s.roll;
-			event({ roll, picked: true, move: play({ ...move, token }) });
-			after(roll);
+			const played = play({ ...move, token });
+			event({ roll, picked: true, move: played });
+			after(roll, played);
 		}
 		const defaultArms = () => [...(ARMS[s.board][count()] ?? s.seats.map((_, i) => i))];
 

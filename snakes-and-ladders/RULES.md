@@ -27,4 +27,4 @@ You are on 94 and roll a 4: you land on 98, a snake's head, and slide down to 78
 
 ## Controls
 - Tap the die (or press **R**) when it glows: it is your roll.
-- Each token has its colour and its own mark (ring, cross, triangle, diamond, square, star), the same as beside its name.
+- Each token is its player's colour, the same as beside its name.

@@ -128,63 +128,21 @@ const nameOf = (seat) => {
 const myTurn = () => !!view && !view.over && view.you >= 0 && view.turn === view.you && !view.out[view.you];
 const ordinal = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
-// Each seat's token carries a mark as well as its colour (Five in a Row's
-// four, and two more), the same mark beside its name, so tokens read without
-// colour and apart from the snakes, which share the hues.
-const GLYPHS = ["ring", "cross", "triangle", "diamond", "square", "star"];
-const glyphOf = (seat) => GLYPHS[seat % GLYPHS.length];
-/** The mark's path, centred on (x, y), r its half size; `stroke` draws it as lines. */
-function glyphPath(g, glyph, x, y, r) {
-	g.beginPath();
-	if (glyph === "ring") g.arc(x, y, r * 0.8, 0, Math.PI * 2);
-	else if (glyph === "cross") {
-		g.moveTo(x - r * 0.7, y - r * 0.7);
-		g.lineTo(x + r * 0.7, y + r * 0.7);
-		g.moveTo(x + r * 0.7, y - r * 0.7);
-		g.lineTo(x - r * 0.7, y + r * 0.7);
-	} else if (glyph === "triangle") {
-		g.moveTo(x, y - r);
-		g.lineTo(x + r * 0.95, y + r * 0.7);
-		g.lineTo(x - r * 0.95, y + r * 0.7);
-		g.closePath();
-	} else if (glyph === "diamond") {
-		g.moveTo(x, y - r);
-		g.lineTo(x + r, y);
-		g.lineTo(x, y + r);
-		g.lineTo(x - r, y);
-		g.closePath();
-	} else if (glyph === "square") g.rect(x - r * 0.72, y - r * 0.72, r * 1.44, r * 1.44);
-	else
-		for (let i = 0; i < 10; i++) {
-			const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-			const k = i % 2 ? r * 0.45 : r;
-			g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * k, y + Math.sin(a) * k);
-		}
-	if (glyph === "star") g.closePath();
-}
+// Each seat's token is a disc in its colour, the same colour beside its name,
+// and no marks on it (Lokesh, 2026-12-08: "colours only, no shapes"); its
+// halo keeps it apart from a snake of its own hue.
 /** A seat's token as a small SVG, for its chip. */
 function tokenIcon(seat) {
 	const ns = "http://www.w3.org/2000/svg";
 	const svg = document.createElementNS(ns, "svg");
 	svg.setAttribute("viewBox", "0 0 16 16");
 	svg.setAttribute("aria-hidden", "true");
-	svg.dataset.glyph = glyphOf(seat);
 	const disc = document.createElementNS(ns, "circle");
 	disc.setAttribute("cx", "8");
 	disc.setAttribute("cy", "8");
 	disc.setAttribute("r", "7.5");
 	disc.setAttribute("fill", colourOf(seat));
-	const mark = document.createElementNS(ns, "path");
-	const d = [];
-	const pen = { beginPath() {}, closePath: () => d.push("Z"), moveTo: (x, y) => d.push(`M${x.toFixed(2)} ${y.toFixed(2)}`), lineTo: (x, y) => d.push(`L${x.toFixed(2)} ${y.toFixed(2)}`), rect: (x, y, w, h) => d.push(`M${x} ${y}h${w}v${h}h${-w}Z`), arc: (x, y, r) => d.push(`M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`) };
-	glyphPath(pen, glyphOf(seat), 8, 8, 4.4);
-	mark.setAttribute("d", d.join(""));
-	mark.setAttribute("fill", "none");
-	mark.setAttribute("stroke", theme()?.tokens.bg ?? "black"); // theme-exempt: before the theme arrives
-	mark.setAttribute("stroke-width", "1.8");
-	mark.setAttribute("stroke-linejoin", "round");
-	mark.setAttribute("stroke-linecap", "round");
-	svg.append(disc, mark);
+	svg.append(disc);
 	return svg;
 }
 const busy = () => !!anim || queue.length > 0;
@@ -452,8 +410,8 @@ function frame(now) {
 
 /**
  * A token (after its `halo` of the background colour, so it stands off a
- * snake of its own hue): the disc in its colour, its mark cut in the
- * background colour, and a rim (ink for this phone's own token).
+ * snake of its own hue): the disc in its colour and a rim (ink for this
+ * phone's own token).
  */
 function halo(x, y, r, t) {
 	c2d.fillStyle = t.tokens.bg;
@@ -472,12 +430,6 @@ function drawToken(seat, x, y, r, t) {
 	c2d.shadowBlur = 0;
 	c2d.lineWidth = Math.max(1.5, cell * 0.045);
 	c2d.strokeStyle = seat === view.you ? tokens.ink : tokens.bg;
-	c2d.stroke();
-	c2d.lineWidth = Math.max(1.4, r * 0.2);
-	c2d.lineJoin = "round";
-	c2d.lineCap = "round";
-	c2d.strokeStyle = tokens.bg;
-	glyphPath(c2d, glyphOf(seat), x, y, r * 0.55);
 	c2d.stroke();
 }
 
