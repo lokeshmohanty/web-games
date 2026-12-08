@@ -16,9 +16,9 @@ Race your four tokens from your yard, once round the board and up your home colu
 - A **6 rolls again**. Three 6s in a row, though, **lose the turn**: the third 6 moves nothing.
 - Tokens move clockwise round the board, then turn up their own home column (the arrow at the tip of your arm) to the middle.
 - If only one move is possible (or all of them come to the same thing, like bringing out any token on a 6), it is made for you. Otherwise every token that can move gets a ring: **tap a ring** to move that token. Where it would land is marked.
-- Land on another player's token and it goes **back to its yard**.
+- Land on another player's token and it goes **back to its yard** — and you **roll again**, as on a 6.
 - **Star squares are safe**, and so is every start square: nobody is sent home from them, and any number of tokens may share them.
-- Your own tokens may share a square: a stack, with its count beside it (as notches on its rim when other players share the square too). When several players crowd one safe square, their tokens stand around it, threaded back to it, so every mark stays readable. There are no blocks: anyone may pass anyone.
+- Your own tokens may share a square: a stack, with its count beside it (as notches on its rim when other players share the square too). When several players crowd one safe square, their tokens stand around it, threaded back to it, so every token stays readable. There are no blocks: anyone may pass anyone.
 
 ## Getting home
 - You need the **exact roll** to reach the middle: on the square before it you need a 1. A roll that would go past it cannot be played.
@@ -30,9 +30,9 @@ Race your four tokens from your yard, once round the board and up your home colu
 - If a player leaves: in free-for-all their tokens come off and they are placed last; in a team their tokens stay, and their partners move them on their own turns.
 
 ## Example
-You roll a 6 with every token in the yard: one comes out onto your start, and you roll again — a 4. That token is the only one out, so it moves 4 by itself. Next turn you roll a 3 and land on a rival's token: back to its yard it goes.
+You roll a 6 with every token in the yard: one comes out onto your start, and you roll again — a 4. That token is the only one out, so it moves 4 by itself. Next turn you roll a 3 and land on a rival's token: back to its yard it goes, and you roll again.
 
 ## Controls
 - Tap the die (or press **R** or Space) when it glows: it is your roll.
 - Tap a ring (or press **1**–**4**) to choose a token.
-- Each player's tokens have a colour and their own mark (ring, cross, triangle, diamond, square, star), the same as beside their name.
+- Each player's tokens are their colour, the same as beside their name.

@@ -21,11 +21,10 @@
 //
 // ## Telling players apart
 //
-// Every seat's tokens carry a mark as well as a colour (ring, cross,
-// triangle, diamond, square, star: the marks Snakes & Ladders and Five in a
-// Row use), the same mark as on the seat's chip, so the board reads without
-// colour. Tokens of one player on one square stand as a little stack with a
-// count; several players' on a safe square stand side by side.
+// Colour alone: every seat's tokens are discs in its colour, the same colour
+// as on the seat's chip, and no marks on them (Lokesh, 2026-12-08: "colours
+// only, no shapes"). Tokens of one player on one square stand as a little
+// stack with a count; several players' on a safe square stand side by side.
 //
 // The art is drawn here from the theme: squares from the surfaces, each arm's
 // start, home column and yard in its seat's colour — its player's pick (the
@@ -187,7 +186,6 @@ const CAPTURE_MS = 340; // a token sent back flies to its yard
 const HOLD_MS = 450; // a roll with nothing to move (or a third 6) stays on show
 const LOST_MS = 4000; // a tap with no answer: the die (or the rings) come back
 const QUEUE_MAX = 8; // events waiting to be shown, past which the board jumps to the view
-const GLYPHS = ["ring", "cross", "triangle", "diamond", "square", "star"];
 const TEAM_NAMES = ["A", "B", "C"];
 
 let view = null;
@@ -218,7 +216,6 @@ const seatIdx = (seat) => seatCols[seat] ?? seat % 8;
 const colourOf = (seat) => theme()?.players[seatIdx(seat)] ?? "gray"; // theme-exempt: before the theme arrives
 const glows = () => !/,\s*0\)$/.test(theme()?.tokens.glow ?? ", 0)");
 const alpha = (rgba, a) => String(rgba).replace(/,\s*[\d.]+\)$/, `, ${a})`);
-const glyphOf = (seat) => GLYPHS[seat % GLYPHS.length];
 const nameOf = (seat) => {
 	const id = view?.seats[seat];
 	return arcade.party?.members?.find((p) => p.id === id)?.name || `Player ${seat + 1}`;
@@ -235,68 +232,20 @@ const ordinal = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" :
 const armOf = (seat) => view.arms[seat];
 const seatOfArm = (arm) => (view ? view.arms.indexOf(arm) : -1);
 
-// ----------------------------------------------------------- the marks
+// ---------------------------------------------------------- the tokens
 
-/** A seat's mark, centred on (x, y), r its half size, as a path on `g` (a canvas or a pen). */
-function glyphPath(g, glyph, x, y, r) {
-	g.beginPath();
-	if (glyph === "ring") g.arc(x, y, r * 0.8, 0, Math.PI * 2);
-	else if (glyph === "cross") {
-		g.moveTo(x - r * 0.7, y - r * 0.7);
-		g.lineTo(x + r * 0.7, y + r * 0.7);
-		g.moveTo(x + r * 0.7, y - r * 0.7);
-		g.lineTo(x - r * 0.7, y + r * 0.7);
-	} else if (glyph === "triangle") {
-		g.moveTo(x, y - r);
-		g.lineTo(x + r * 0.95, y + r * 0.7);
-		g.lineTo(x - r * 0.95, y + r * 0.7);
-		g.closePath();
-	} else if (glyph === "diamond") {
-		g.moveTo(x, y - r);
-		g.lineTo(x + r, y);
-		g.lineTo(x, y + r);
-		g.lineTo(x - r, y);
-		g.closePath();
-	} else if (glyph === "square") g.rect(x - r * 0.72, y - r * 0.72, r * 1.44, r * 1.44);
-	else {
-		for (let i = 0; i < 10; i++) {
-			const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-			const k = i % 2 ? r * 0.45 : r;
-			g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * k, y + Math.sin(a) * k);
-		}
-		g.closePath();
-	}
-}
-/** A seat's token as a small SVG: its chip, its ring when pushed away from it. */
+/** A seat's token as a small SVG disc in its colour: its chip, its ring when pushed away from it. */
 function tokenIcon(seat) {
 	const ns = "http://www.w3.org/2000/svg";
 	const svg = document.createElementNS(ns, "svg");
 	svg.setAttribute("viewBox", "0 0 16 16");
 	svg.setAttribute("aria-hidden", "true");
-	svg.dataset.glyph = glyphOf(seat);
 	const disc = document.createElementNS(ns, "circle");
 	disc.setAttribute("cx", "8");
 	disc.setAttribute("cy", "8");
 	disc.setAttribute("r", "7.5");
 	disc.setAttribute("fill", colourOf(seat));
-	const mark = document.createElementNS(ns, "path");
-	const d = [];
-	const pen = {
-		beginPath() {},
-		closePath: () => d.push("Z"),
-		moveTo: (x, y) => d.push(`M${x.toFixed(2)} ${y.toFixed(2)}`),
-		lineTo: (x, y) => d.push(`L${x.toFixed(2)} ${y.toFixed(2)}`),
-		rect: (x, y, w, h) => d.push(`M${x} ${y}h${w}v${h}h${-w}Z`),
-		arc: (x, y, r) => d.push(`M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`),
-	};
-	glyphPath(pen, glyphOf(seat), 8, 8, 4.4);
-	mark.setAttribute("d", d.join(""));
-	mark.setAttribute("fill", "none");
-	mark.setAttribute("stroke", theme()?.tokens.bg ?? "black"); // theme-exempt: before the theme arrives
-	mark.setAttribute("stroke-width", "1.8");
-	mark.setAttribute("stroke-linejoin", "round");
-	mark.setAttribute("stroke-linecap", "round");
-	svg.append(disc, mark);
+	svg.append(disc);
 	return svg;
 }
 
@@ -692,7 +641,7 @@ function frame(now) {
 
 /**
  * A token: a dark halo, so it stands off any square; the disc in its colour;
- * its mark cut in the background colour; a rim (ink for this phone's own).
+ * a rim (ink for this phone's own).
  * A stack alone on its square shows the discs below it, offset, and its
  * count on a plate; a stack beside other players' shows its count as notches
  * on its rim, pointing away from the others, so nothing covers a neighbour.
@@ -718,12 +667,6 @@ function drawToken({ seat, x, y, r, count = 1, cx = x, cy = y, shared = false },
 		c2d.strokeStyle = seat === view.you ? tokens.ink : tokens.bg;
 		c2d.stroke();
 	}
-	c2d.lineWidth = Math.max(1.3, r * 0.2);
-	c2d.lineJoin = "round";
-	c2d.lineCap = "round";
-	c2d.strokeStyle = tokens.bg;
-	glyphPath(c2d, glyphOf(seat), x, y, r * 0.56);
-	c2d.stroke();
 	const marks = [];
 	if (count > 1 && shared) {
 		// One notch per token, fanned round the direction most clear of the
@@ -737,6 +680,7 @@ function drawToken({ seat, x, y, r, count = 1, cx = x, cy = y, shared = false },
 			if (room > best + 0.5) [best, out] = [room, a];
 			if (k === 0 && room > 4) break; // straight out is clear: keep it
 		}
+		c2d.lineCap = "round";
 		for (let k = 0; k < count; k++) {
 			const a = out + (k - (count - 1) / 2) * 0.45;
 			const [ux, uy] = [Math.cos(a), Math.sin(a)];
@@ -836,7 +780,10 @@ function tell(ev, early = false) {
 		else if (m.to === view?.home) more = `Took ${tok} home!`;
 		else more = `Moved ${tok} ${m.to - m.from}.`;
 		if (m.caps?.length) more += ` Sent ${m.caps.map(([s]) => (s === view?.you ? "your" : `${nameOf(s)}'s`)).join(" and ")} token${m.caps.length > 1 ? "s" : ""} home!`;
-		if (ev.roll === 6 && !view?.over) more += " A 6: roll again.";
+		if (!view?.over) {
+			if (m.caps?.length) more += " A capture: roll again.";
+			else if (ev.roll === 6) more += " A 6: roll again.";
+		}
 	}
 	said.replaceChildren(document.createTextNode(main), el("small", "", more || " "));
 }
@@ -970,7 +917,7 @@ function placeTargets() {
 		/** How far a circle at (x, y), radius rad, keeps from every token drawn (negative: over one). */
 		const clear = (x, y, rad) => Math.min(Infinity, ...drawnNow.map((d) => Math.hypot(x - d.x, y - d.y) - d.r - rad));
 		// Far enough that the ring no longer sits over its token, and its middle
-		// over no other token: the token's mark in it.
+		// over no other token: the token's colour in it.
 		if (off >= 22 && clear(tg.x, tg.y, 10) >= 1) btn.append(tokenIcon(tg.move.owner));
 		// A stack: how many tokens stand there (any one of them moves), on the
 		// ring's rim where it covers no token (top right if it can).
@@ -1137,7 +1084,7 @@ function renderSetup() {
 	const boardLabel = `${view.board}-player board`;
 	const modeLabel = { ffa: "free-for-all", pairs: view.board === 4 ? "2 v 2" : "3 teams of 2", trios: "2 teams of 3" }[view.mode];
 	if (host) {
-		parts.push(el("p", null, "A 6 to leave the yard, a 6 rolls again. Land on a token to send it home; stars are safe."));
+		parts.push(el("p", null, "A 6 to leave the yard, a 6 rolls again. Land on a token to send it home and roll again; stars are safe."));
 		const boards = el("div", "lu-choice");
 		boards.setAttribute("role", "group");
 		boards.setAttribute("aria-label", "Board");

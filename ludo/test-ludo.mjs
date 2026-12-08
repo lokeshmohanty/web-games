@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * test-ludo.mjs — both boards' geometry, the classic rules (a 6 to leave the
- * yard, a 6 again, three 6s, captures, safe squares, the exact roll home),
- * teams (a team's win, a finished partner rolling for the other), empty
- * seats, the table's setup, who rolls first, bots finishing games and a
- * handover mid-game.
+ * yard, a 6 again, three 6s, captures and their roll again, safe squares,
+ * the exact roll home), teams (a team's win, a finished partner rolling for
+ * the other), empty seats, the table's setup, who rolls first, bots
+ * finishing games and a handover mid-game.
  *
  *   node ludo/test-ludo.mjs
  *
@@ -191,12 +191,27 @@ console.log("\ncaptures, and safe squares");
 	const r = table(["pA", "pB"], { tokens: [[26, 56, 56, 56], [3, -1, -1, -1]], rolls: [3] });
 	roll(r.g, "pA");
 	check("landing on another's token sends it to its yard", r.v().tokens[1][0] === -1 && r.v().tokens[0][0] === 29 && r.v().last.move.caps.length === 1);
+	check("…and the capture rolls again, though it was a 3", r.g.turn()[0] === "pA" && r.v().stage === "roll" && r.v().sixes === 0);
+	r.more(2);
+	roll(r.g, "pA");
+	check("…the bonus roll, a 2 that captures nothing, passes the turn", r.v().tokens[0][0] === 31 && r.g.turn()[0] === "pB");
+	// A capture made by a pick (two tokens could move) rolls again too.
+	const p = table(["pA", "pB"], { tokens: [[26, 10, 56, 56], [3, -1, -1, -1]], rolls: [3] });
+	roll(p.g, "pA");
+	p.g.apply({ action: { token: 0 }, by: "pA" });
+	check("a capture picked from a choice rolls again", p.v().tokens[1][0] === -1 && p.g.turn()[0] === "pA" && p.v().stage === "roll");
+	// A bot takes its bonus roll in the same turn.
+	const b = table(["botA", "pB"], { tokens: [[26, 56, 56, 56], [3, -1, -1, -1]], rolls: [3, 2] });
+	b.g.apply({ action: { turn: true }, by: "botA" });
+	const mine = b.v().log.filter((e) => e.seat === 0);
+	check("a bot that captures rolls again before the turn passes", mine.length === 2 && mine[0].move?.caps.length === 1 && b.v().tokens[0][0] === 31 && b.g.turn()[0] === "pB", mine);
 	// A star: arm 0's 8.
 	const star = G.stars[0];
 	const theirs = (star - G.globalOf(2, 0) + G.T) % G.T; // pB's progress on that square
 	const s2 = table(["pA", "pB"], { tokens: [[5, 56, 56, 56], [theirs, -1, -1, -1]], rolls: [3] });
 	roll(s2.g, "pA");
 	check("…but never on a star: both stay", s2.v().tokens[0][0] === 8 && s2.v().tokens[1][0] === theirs && !s2.v().last.move.caps.length);
+	check("…and with no capture, a 3 passes the turn", s2.g.turn()[0] === "pB");
 	// pB's start is arm 2's 0 = arm 0's 26.
 	const s3 = table(["pA", "pB"], { tokens: [[23, 56, 56, 56], [0, -1, -1, -1]], rolls: [3] });
 	roll(s3.g, "pA");
