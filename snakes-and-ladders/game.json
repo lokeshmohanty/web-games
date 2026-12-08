@@ -14,6 +14,7 @@
     "max": 6
   },
   "bots": true,
+  "sameDevice": "open",
   "kind": "ffa",
   "tags": [
     "alone",

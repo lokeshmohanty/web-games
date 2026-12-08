@@ -126,6 +126,14 @@ const nameOf = (seat) => {
 	return arcade.party?.members?.find((p) => p.id === id)?.name || `Player ${seat + 1}`;
 };
 const myTurn = () => !!view && !view.over && view.you >= 0 && view.turn === view.you && !view.out[view.you];
+// One phone passed between people (the quick table's PERSON seats, manifest
+// "sameDevice": "open"): the platform shows the view of the seat on turn
+// here, so "you" changes hands with the phone. Every line names the seat
+// then, in its colour.
+const shared = () => (arcade.shared?.length ?? 0) > 1;
+/** "You", or on a shared phone the seat's name. */
+const isYou = (seat) => seat === view?.you && !shared();
+const whoIs = (seat) => (isYou(seat) ? "You" : nameOf(seat));
 const ordinal = (n) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
 // Each seat's token is a disc in its colour, the same colour beside its name,
@@ -484,7 +492,7 @@ function finish() {
 
 /** The move in words, under the die. */
 function tell(move) {
-	const who = move.seat === view?.you ? "You" : nameOf(move.seat);
+	const who = whoIs(move.seat);
 	const main = `${who} rolled ${move.roll}.`;
 	let more = "";
 	if (move.via === "ladder") more = `Up the ladder from ${move.land} to ${move.to}!`;
@@ -511,18 +519,22 @@ function renderPlayers() {
 			const sq = shown[seat] ?? 0;
 			const place = view.home.indexOf(seat);
 			const where = place >= 0 && sq === 100 ? ordinal(place + 1) : sq ? String(sq) : "start";
-			chip.append(tokenIcon(seat), document.createTextNode(seat === view.you ? "You" : nameOf(seat)), el("b", "", where));
+			chip.append(tokenIcon(seat), document.createTextNode(whoIs(seat)), el("b", "", where));
 			return chip;
 		}),
 	);
 	let text;
 	const mine = view.home.indexOf(view.you);
-	if (view.over) text = view.winner === view.you ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
-	else if (mine >= 0) text = `You came ${ordinal(mine + 1)} — the rest play on`;
+	if (view.over) text = isYou(view.winner) ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
+	else if (mine >= 0 && !shared()) text = `You came ${ordinal(mine + 1)} — the rest play on`;
+	else if (myTurn() && shared()) text = `${nameOf(view.you).toUpperCase()}'S ROLL — ${busy() ? "in a moment" : "tap the die"}`;
 	else if (myTurn()) text = busy() ? "YOUR ROLL — in a moment" : "YOUR ROLL — tap the die";
 	else text = `${nameOf(view.turn)} to roll`;
 	if (statusEl.textContent !== text) statusEl.textContent = text;
-	canvas.setAttribute("aria-label", `Snakes and ladders board. ${view.seats.map((_, s) => `${s === view.you ? "You" : nameOf(s)} on ${shown[s] || "start"}`).join(", ")}.`);
+	// A shared phone: the line in the colour of the seat whose turn it is.
+	const tint = shared() && !view.over ? colourOf(view.turn) : "";
+	if (statusEl.style.color !== tint) statusEl.style.color = tint;
+	canvas.setAttribute("aria-label", `Snakes and ladders board. ${view.seats.map((_, s) => `${whoIs(s)} on ${shown[s] || "start"}`).join(", ")}.`);
 }
 
 // A roll lost on its way (a dropped link, a host changing hands) would leave

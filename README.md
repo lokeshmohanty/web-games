@@ -43,6 +43,14 @@ The arcade copies only a game's own folder, so each game carries a
 checked-in copy, written by `node shared/sync.mjs` — edit the file in
 `shared/`, never a copy, then run it.
 
+Five in a Row, Ludo and Snakes & Ladders also seat **people on one phone**
+(`"sameDevice": "open"` in game.json): at the arcade's table any bot seat can
+be a PERSON, someone beside you, and the platform passes the phone — it acts
+for whichever of the phone's seats is on turn and sends that seat's view.
+The games only name the seat on turn (in its colour) instead of saying
+"you" (`arcade.shared`; the arcade's docs/sdk-v2.md "People on the host's
+phone").
+
 ## Play one from your machine
 
 ```sh
