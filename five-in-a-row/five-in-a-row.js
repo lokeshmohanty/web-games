@@ -31,7 +31,15 @@
 // marks read without colour, whatever colours are picked.
 
 const R = fiveInARowRules;
-arcade.managed(R.game());
+// The host's last options ({ win, longer }), kept in the game's storage on
+// this device: a card's tap goes straight in on them.
+let lastOpts = null;
+arcade.init.then((m) => {
+	const o = m?.storage?.opts;
+	if (o && typeof o === "object") lastOpts = o;
+});
+const rules = R.game({ isHost: (id) => id === arcade.party?.host, last: () => lastOpts });
+arcade.managed(rules);
 
 const style = document.createElement("style");
 style.textContent = `
@@ -57,6 +65,22 @@ style.textContent = `
 		line-height: 1; cursor: pointer; display: grid; place-items: center; }
 	.fr-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 	.fr-hint { font-size: 0.8rem; color: var(--muted); text-align: center; min-height: 1.3em; }
+	/* The setup (the host's options, Lokesh 2026-12-10) over the board, and the next game's line at the end. */
+	.fr-setup { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+		gap: 10px; padding: 12px; box-sizing: border-box; text-align: center; z-index: 2;
+		background: color-mix(in oklch, var(--bg) 84%, transparent); overflow-y: auto; }
+	.fr-setup[hidden], .fr-next[hidden] { display: none; }
+	.fr-setup h2 { margin: 0; font-family: var(--font-display); font-size: 1.4rem; letter-spacing: 0.06em; color: var(--accent); }
+	.fr-setup p { margin: 0; max-width: 26em; color: var(--ink-2); line-height: 1.35; font-size: 0.85rem; }
+	.fr-setup p b, .fr-next b { color: var(--ink); font-weight: 600; }
+	.fr-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+	.fr-opt > span { font-size: 0.8rem; color: var(--ink-2); }
+	.fr-choice { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+	.fr-setup .neon-btn, .fr-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 12px; font-size: 0.8rem; }
+	.fr-choice .neon-btn { border: 2px solid var(--accent); }
+	.fr-choice .neon-btn[aria-pressed="false"] { background: transparent; color: var(--accent); }
+	.fr-next { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--ink-2); }
+	.fr-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 `;
 document.head.append(style);
 
@@ -73,7 +97,9 @@ const statusEl = el("div", "fr-status");
 statusEl.setAttribute("role", "status");
 statusEl.setAttribute("aria-live", "polite");
 const seatsEl = el("div", "fr-seats");
-hud.append(statusEl, seatsEl);
+const nextEl = el("div", "fr-next");
+nextEl.hidden = true;
+hud.append(statusEl, seatsEl, nextEl);
 const board = el("div", "fr-board");
 const canvas = el("canvas");
 canvas.setAttribute("aria-label", "The board: drag or pinch to look around, tap to place, or hold to pick up a stone and aim it. Arrow keys move the cursor, Enter places.");
@@ -86,7 +112,11 @@ zoomIn.setAttribute("aria-label", "Zoom in");
 const fitBtn = el("button", "", "◎");
 fitBtn.setAttribute("aria-label", "Show every mark");
 tools.append(zoomOut, zoomIn, fitBtn);
-board.append(canvas, tools);
+const setup = el("div", "fr-setup");
+setup.hidden = true;
+setup.setAttribute("role", "dialog");
+setup.setAttribute("aria-label", "Five in a Row: set up the game");
+board.append(canvas, tools, setup);
 const hint = el("div", "fr-hint");
 hint.setAttribute("aria-live", "polite");
 stage.append(hud, board, hint);
@@ -137,7 +167,7 @@ const nameOf = (id, seat) => {
 	const m = arcade.party?.members?.find((p) => p.id === id);
 	return m?.name || `Player ${seat + 1}`;
 };
-const myTurn = () => !!view && view.winner === null && view.you >= 0 && view.turn === view.you && !view.out[view.you];
+const myTurn = () => !!view && view.phase !== "setup" && view.winner === null && view.you >= 0 && view.turn === view.you && !view.out[view.you];
 // One phone passed between people (the quick table's PERSON seats, manifest
 // "sameDevice": "open"): the platform shows the view of the seat on turn
 // here, so "you" changes hands with the phone. The line names the seat then,
@@ -454,7 +484,8 @@ function renderHud() {
 	// "You" only for this phone's one player, never on a shared phone.
 	const me = shared() ? -1 : view.you;
 	let text;
-	if (view.winner !== null) {
+	if (view.phase === "setup") text = `${GAME_NAME[view.opts.win]} — setting up`;
+	else if (view.winner !== null) {
 		if (view.winner < 0) text = "A DRAW";
 		else text = view.winner === me ? "YOU WIN!" : `${nameOf(view.seats[view.winner], view.winner)} WINS`;
 	} else if (myTurn() && shared()) text = `${nameOf(view.seats[view.you], view.you).toUpperCase()}'S TURN${view.marks.length ? "" : " — the centre first"}`;
@@ -688,7 +719,7 @@ function onView({ state }) {
 		glide = null;
 		cursor = null;
 		pending = null;
-		say(state.you >= 0 ? "Drag to look around · pinch or use + − to zoom" : "");
+		say(state.you >= 0 ? `${goalWords(state.opts)} · drag to look around` : goalWords(state.opts));
 		if (state.marks.length > 1) fitAll(false);
 	}
 	if (fresh) {
@@ -717,14 +748,132 @@ function onView({ state }) {
 		// from the framed board.
 		moveTo({ ...mid, z: Math.min(cam.z, Math.max(MIN_PX, Math.min(size.w, size.h - 56) / need)) }, !pointers.size);
 	}
+	if (before?.phase === "setup" && state.phase !== "setup") say(state.you >= 0 ? `${goalWords(state.opts)} · drag to look around` : goalWords(state.opts));
+	// The options played, remembered on the host's device for its next card tap.
+	if (state.phase === "play" && arcade.isHost() && JSON.stringify(state.opts) !== JSON.stringify(lastOpts)) {
+		lastOpts = { ...state.opts };
+		arcade.send("store.set", { key: "opts", value: lastOpts });
+	}
 	if (!pop) arcade.idle?.();
 	renderHud();
+	renderSetup();
+	renderNext();
 	paint();
 }
 arcade.on("view", onView);
 
+// ------------------------------------------------- the host's options
+//
+// Lokesh, 2026-12-10: the line to win (five, four or six) and whether a
+// longer line counts (it does, or exactly that many), the classic the
+// default. The host picks them at the setup — before a party's first game
+// with friends — and at the end ("Next game: … · CHANGE"); every phone shows
+// the host's choices.
+
+const GAME_NAME = { 4: "FOUR IN A ROW", 5: "FIVE IN A ROW", 6: "SIX IN A ROW" };
+const NUMBER = { 4: "four", 5: "five", 6: "six" };
+const WIN_LABELS = [
+	[5, "FIVE"],
+	[4, "FOUR"],
+	[6, "SIX"],
+];
+const LONGER_LABELS = [
+	[true, "COUNTS"],
+	[false, "DOESN'T"],
+];
+const goalWords = (o) => (o?.longer === false ? `Exactly ${NUMBER[o.win]} in a row wins` : `${NUMBER[o?.win ?? 5][0].toUpperCase()}${NUMBER[o?.win ?? 5].slice(1)} or more in a row wins`);
+/** A labelled row of choices; `pick(value)` sends one. */
+function choices(label, key, list, current, pick) {
+	const box = el("div", "fr-opt");
+	const group = el("div", "fr-choice");
+	group.setAttribute("role", "group");
+	group.setAttribute("aria-label", label);
+	for (const [value, text] of list) {
+		const btn = el("button", "neon-btn", text);
+		btn.type = "button";
+		btn.dataset[key] = String(value);
+		btn.setAttribute("aria-pressed", String(current === value));
+		btn.onclick = () => pick(value);
+		group.append(btn);
+	}
+	box.append(el("span", null, label), group);
+	return box;
+}
+const optionRows = (o, pick) => [choices("In a row to win", "win", WIN_LABELS, o.win, (win) => pick({ win })), choices(`A line longer than ${NUMBER[o.win]}`, "longer", LONGER_LABELS, o.longer, (longer) => pick({ longer }))];
+
+let lastSetup = "";
+function renderSetup() {
+	const on = view?.phase === "setup";
+	setup.hidden = !on;
+	if (!on) {
+		lastSetup = "";
+		return;
+	}
+	const host = arcade.isHost();
+	const key = JSON.stringify([view.opts, host, arcade.party?.host]);
+	if (key === lastSetup) return;
+	lastSetup = key;
+	const parts = [el("h2", null, GAME_NAME[view.opts.win])];
+	if (host) {
+		parts.push(...optionRows(view.opts, (o) => arcade.act(o)));
+		const start = el("button", "neon-btn neon-btn--accent fr-start", "START");
+		start.type = "button";
+		start.onclick = () => arcade.act({ start: true });
+		parts.push(start);
+	} else {
+		const hostName = arcade.party?.members?.find((p) => p.id === arcade.party?.host)?.name || "The host";
+		const line = el("p");
+		line.append(document.createTextNode(`${hostName} is setting up: `), el("b", null, goalWords(view.opts)), document.createTextNode("."));
+		parts.push(line);
+	}
+	setup.replaceChildren(...parts);
+}
+
+let choosingNext = false;
+let lastNext = "";
+/** The next game's options, as the host's rules have them; null where there is none to change. */
+function nextGame() {
+	if (!view || view.phase === "setup" || view.winner === null || !arcade.isHost()) return null;
+	try {
+		return rules.nextGame();
+	} catch {
+		return null;
+	}
+}
+function pickNext(change) {
+	if (rules.setNext(change) !== undefined) return;
+	lastOpts = rules.nextGame();
+	arcade.send("store.set", { key: "opts", value: lastOpts });
+	renderNext();
+}
+function renderNext() {
+	const n = nextGame();
+	if (!n) choosingNext = false;
+	const key = JSON.stringify([n, choosingNext]);
+	if (key === lastNext) return;
+	lastNext = key;
+	nextEl.hidden = !n;
+	if (!n) return void nextEl.replaceChildren();
+	const change = el("button", "neon-btn fr-next-change", choosingNext ? "DONE" : "CHANGE");
+	change.type = "button";
+	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's line to win");
+	change.onclick = () => {
+		choosingNext = !choosingNext;
+		renderNext();
+	};
+	const what = el("span");
+	what.append(document.createTextNode("Next game: "), el("b", null, goalWords(n)));
+	const line = el("div", "fr-next-line");
+	line.append(what, change);
+	nextEl.replaceChildren(line, ...(choosingNext ? optionRows(n, pickNext) : []));
+}
+
 arcade.on("rejected", (m) => say(m.reason));
-arcade.on("roster", renderHud);
+arcade.on("roster", () => {
+	lastSetup = "";
+	renderHud();
+	renderSetup();
+});
 arcade.on("theme.set", () => {
 	sprites.clear();
 	renderHud();
@@ -755,5 +904,6 @@ arcade.debug = () => {
 		drawn,
 		blurs,
 		focused: document.activeElement === canvas,
+		setupOpen: !setup.hidden,
 	};
 };

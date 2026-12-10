@@ -10,7 +10,20 @@
 import { readFileSync } from "node:fs";
 
 new Function(readFileSync(new URL("./five-in-a-row-rules.js", import.meta.url), "utf8"))();
-const { WIN, MAX_MARKS, boardOf, legal, legalCells, botCell, game } = globalThis.fiveInARowRules;
+const { WIN, OPTS, MAX_MARKS, PATTERNS, boardOf, legal, legalCells, botCell, lineWorth, game: rules } = globalThis.fiveInARowRules;
+/** The rules, with friends' setup passed (the host's `opts`, then START): most checks are about play; "the host's options" tests the setup. */
+const game = (o, opts = null) => {
+	const g = rules(o);
+	const init = g.init;
+	g.init = (a) => {
+		init(a);
+		const v = g.view({ seat: null });
+		if (v.phase !== "setup") return;
+		if (opts) g.apply({ action: opts, by: v.seats[0] });
+		g.apply({ action: { start: true }, by: v.seats[0] });
+	};
+	return g;
+};
 
 let failures = 0;
 const check = (label, ok, detail = "") => {
@@ -20,8 +33,8 @@ const check = (label, ok, detail = "") => {
 const seatsOf = (...ids) => ids.map((id) => ({ id, bot: id.startsWith("bot") }));
 
 /** A fresh two-player game where pA opens. */
-function fresh(ids = ["pA", "pB"], first = ids[0]) {
-	const g = game();
+function fresh(ids = ["pA", "pB"], first = ids[0], opts = null) {
+	const g = game(undefined, opts);
 	g.init({ seats: seatsOf(...ids), opts: {}, seed: 1, match: 0, first });
 	return g;
 }
@@ -91,6 +104,83 @@ for (const [name, at] of Object.entries(lines)) {
 	check("filling the hole makes six, which wins (five or more)", v(g).winner === 0 && v(g).line.length === 6, JSON.stringify(v(g).line));
 	const r = g.result();
 	check("the end card says how long", r.details.some((d) => d.label === "Winning line" && d.value === "6 in a row"), JSON.stringify(r.details));
+}
+
+console.log("\nthe host's options: four, five or six; a longer line counts or not");
+{
+	// The bot's reading of lines, made for any length: for five with longer lines counting, exactly the patterns it always had.
+	let same = 0;
+	let all = 0;
+	for (let k = 0; k < 3 ** 8; k++) {
+		let t = k;
+		let side = "";
+		for (let i = 0; i < 8; i++, t = Math.floor(t / 3)) side += "012"[t % 3];
+		const line = `0${side.slice(0, 4)}1${side.slice(4)}0`;
+		const old = PATTERNS.find(([re]) => re.test(line.slice(1, 10)))?.[1] ?? 1;
+		all++;
+		if (lineWorth(line, 5, true) === old) same++;
+	}
+	check(`five, longer counting: every one of ${all} lines scores as the old patterns did`, same === all, `${all - same} differ`);
+	check("the default: five, a longer line counts", JSON.stringify(OPTS) === JSON.stringify({ win: 5, longer: true }));
+
+	const g = rules({ isHost: (id) => id === "pA" });
+	g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 1, match: 0, first: "pA" });
+	check("friends: the setup first, five and longer counting picked, nobody on turn", v(g).phase === "setup" && v(g).opts.win === 5 && v(g).opts.longer === true && !g.turn().length && g.bot({ seat: "pA" }) === null);
+	check("…a guest cannot pick", g.apply({ action: { win: 4 }, by: "pB" }) === "the host sets up the game");
+	check("…nor place", g.apply({ action: { x: 0, y: 0 }, by: "pA" }) === "the game has not started");
+	check("…nonsense is refused", g.apply({ action: { win: 7 }, by: "pA" }) === "four, five or six in a row" && g.apply({ action: { longer: "no" }, by: "pA" }) !== undefined);
+	check("the host picks four, exactly: every phone's view says so", g.apply({ action: { win: 4 }, by: "pA" }) === undefined && g.apply({ action: { longer: false }, by: "pA" }) === undefined && v(g, "pB").opts.win === 4 && v(g, "pB").opts.longer === false);
+	g.apply({ action: { start: true }, by: "pA" });
+	check("START: play, pA on turn", v(g).phase === "play" && g.turn()[0] === "pA");
+
+	// Four to win.
+	const four = fresh(["pA", "pB"], "pA", { win: 4 });
+	play(four, [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]]);
+	check("four to win: three in a row is not yet", v(four).winner === null);
+	play(four, [[3, 0]]);
+	check("…the fourth wins", v(four).winner === 0 && v(four).line.length === 4 && four.result()?.details.some((d) => d.value === "4 in a row"));
+	// Six to win.
+	const six = fresh(["pA", "pB"], "pA", { win: 6 });
+	play(six, [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [3, 1], [4, 0], [-1, 1]]);
+	check("six to win: five in a row is not a win", v(six).winner === null);
+	play(six, [[5, 0]]);
+	check("…the sixth is", v(six).winner === 0 && v(six).line.length === 6);
+	// Exactly five: six in a row does not win.
+	const exact = fresh(["pA", "pB"], "pA", { longer: false });
+	const a = play(exact, [[0, 0], [0, 1], [1, 0], [1, -1], [2, 0], [3, 1], [4, 0], [4, 1], [5, 0], [5, -1]]);
+	check("exactly five: A has 0-2 and 4-5 across, a hole at 3", a.every((x) => x === undefined) && v(exact).winner === null);
+	play(exact, [[3, 0]]);
+	check("…filling the hole makes six: no win, the game goes on", v(exact).winner === null && exact.turn()[0] === "pB");
+	const ex5 = fresh(["pA", "pB"], "pA", { longer: false });
+	play(ex5, [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [3, 1], [4, 0]]);
+	check("…but exactly five does", v(ex5).winner === 0 && v(ex5).line.length === 5);
+
+	// The bot under the options: it reads the line it needs.
+	check("four to win: the bot completes its four", JSON.stringify(botCell([[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 1], [1, 1, 1], [5, 5, 1]].slice(0, 5), 0, [0, 1], 0, { win: 4, longer: true })).match(/^\[(3|-1),0\]$/) !== null);
+	check("four to win: the bot blocks an open three (a four next)", JSON.stringify(botCell([[0, 0, 1], [1, 0, 1], [2, 0, 1], [0, 1, 0], [1, 1, 0]], 0, [0, 1], 0, { win: 4, longer: true })).match(/^\[(3|-1),0\]$/) !== null);
+	const ex = botCell([[0, 0, 0], [1, 0, 0], [3, 0, 0], [4, 0, 0], [5, 0, 0], [0, 2, 1], [1, 2, 1], [2, 2, 1], [9, 9, 1]].slice(0, 8), 0, [0, 1], 0, { win: 5, longer: false });
+	check(`exactly five: the bot does not fill a hole that makes six (it plays ${ex})`, !(ex[0] === 2 && ex[1] === 0));
+	const ex2 = botCell([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [0, 2, 1], [1, 2, 1], [2, 2, 1]], 0, [0, 1], 0, { win: 5, longer: false });
+	check(`exactly five: …and still takes a clean five (${ex2})`, (ex2[0] === 4 || ex2[0] === -1) && ex2[1] === 0);
+
+	// Kept: PLAY AGAIN, the phone's last options, the next game.
+	g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 2, match: 1, first: "pB" });
+	check("PLAY AGAIN: straight in on the same options", v(g).phase === "play" && v(g).opts.win === 4 && v(g).opts.longer === false);
+	const solo = rules({ last: () => ({ win: 6, longer: false }) });
+	solo.init({ seats: seatsOf("pA", "botB"), opts: {}, seed: 1, match: 0 });
+	check("one person with bots: straight in, on the options kept on the phone", v(solo).phase === "play" && v(solo).opts.win === 6 && v(solo).opts.longer === false);
+	const junk = rules({ last: () => ({ win: 9, longer: 1 }) });
+	junk.init({ seats: seatsOf("pA", "botB"), opts: {}, seed: 1, match: 0 });
+	check("…kept options that make no sense: the classic", JSON.stringify(v(junk).opts) === JSON.stringify(OPTS));
+	check("…at the end: six, exactly", four.setNext({ win: 6 }) === undefined && four.setNext({ longer: false }) === undefined && JSON.stringify(four.nextGame()) === JSON.stringify({ win: 6, longer: false }) && four.setNext({ win: 3 }) === "four, five or six in a row");
+	four.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 5, match: 1 });
+	check("…and PLAY AGAIN starts on it", v(four).phase === "play" && v(four).opts.win === 6 && v(four).opts.longer === false);
+	check("…not while a game is on", four.setNext({ win: 4 }) === "only once the game is over");
+	const l = rules();
+	l.init({ seats: seatsOf("pA", "pB", "pC"), opts: {}, seed: 1, match: 0, first: "pB" });
+	l.leave({ seat: "pB" });
+	l.apply({ action: { start: true }, by: "pA" });
+	check("a guest who leaves at the setup leaves the table", v(l).seats.join() === "pA,pC" && l.turn().length === 1);
 }
 
 console.log("\nthree and four players");
@@ -192,14 +282,28 @@ console.log("\nthe bot");
 	check("on an empty board it plays the centre", JSON.stringify(botCell([], 0, [0, 1])) === "[0,0]");
 
 	// Bots finish games, at two, three and four seats.
-	for (const n of [2, 3, 4]) {
+	for (const [n, opts] of [
+		[2, null],
+		[3, null],
+		[4, null],
+		[2, { win: 4 }],
+		[3, { win: 4 }],
+		[2, { win: 6 }],
+		[3, { win: 6 }],
+		[4, { win: 6 }],
+		[2, { longer: false }],
+		[3, { win: 4, longer: false }],
+		[4, { win: 6, longer: false }],
+	]) {
 		const ids = ["botA", "botB", "botC", "botD"].slice(0, n);
 		let done = 0;
 		let longest = 0;
 		let refused = 0;
+		let won = 0;
+		let wrong = 0;
 		const games = 6;
 		for (let m = 0; m < games; m++) {
-			const g = game();
+			const g = game({ last: () => opts });
 			g.init({ seats: seatsOf(...ids), opts: {}, seed: m, match: m });
 			for (let i = 0; i < MAX_MARKS + 5 && g.turn().length; i++) {
 				const who = g.turn()[0];
@@ -207,8 +311,13 @@ console.log("\nthe bot");
 			}
 			if (g.result()) done++;
 			longest = Math.max(longest, v(g).moves);
+			const want = { ...OPTS, ...(opts ?? {}) };
+			if (v(g).winner >= 0) {
+				won++;
+				if (want.longer ? v(g).line.length < want.win : v(g).line.length !== want.win) wrong++;
+			}
 		}
-		check(`${n} bots finish every game (${games}), every move legal; the longest took ${longest} marks`, done === games && refused === 0 && longest < MAX_MARKS, `${done}/${games}, ${refused} refused`);
+		check(`${n} bots${opts ? ` (${JSON.stringify(opts)})` : ""} finish every game (${games}), every move legal, every winning line the length asked; ${won} won, the longest took ${longest} marks`, done === games && refused === 0 && wrong === 0 && longest < MAX_MARKS, `${done}/${games}, ${refused} refused, ${wrong} wrong lines`);
 	}
 	// The bot beats a player who only ever plays the first legal cell.
 	let wins = 0;

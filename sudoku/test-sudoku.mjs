@@ -273,6 +273,90 @@ console.log("\nthe race, as the platform runs it");
 }
 
 // ---------------------------------------------------------------------------
+console.log("\nmistakes: three and you're out (the host's option)");
+
+{
+	let t = 0;
+	const seats = [{ id: "pA", bot: false }, { id: "pB", bot: false }, { id: "pC", bot: false }];
+	const rules = R.race({ host: () => "pA", now: () => t });
+	rules.init({ seats, opts: {}, seed: 4, match: 0 });
+	let v = rules.view({ seat: "pB" });
+	check("the default: unlimited mistakes, easy, shown to everyone", v.mistakes === "unlimited" && v.level === "easy" && JSON.stringify(v.out) === "{}");
+	check("only the host sets it", typeof rules.apply({ action: { mistakes: "three" }, by: "pB" }) === "string");
+	check("an unknown setting is refused", typeof rules.apply({ action: { mistakes: "seven" }, by: "pA" }) === "string");
+	check("the host picks three and out, and a level", rules.apply({ action: { mistakes: "three" }, by: "pA" }) == null && rules.apply({ action: { level: "medium" }, by: "pA" }) == null);
+	v = rules.view({ seat: "pC" });
+	check("every phone sees the choices", v.mistakes === "three" && v.level === "medium");
+	rules.apply({ action: { start: "new" }, by: "pA" });
+	v = rules.view({ seat: "pA" });
+	check("START deals at the level picked", v.phase === "play" && v.level === "medium" && v.mistakes === "three");
+	const total = R.empties(v.puzzle);
+	rules.apply({ action: { progress: { match: v.match, right: 5, mistakes: 2, notes: 0 } }, by: "pB" });
+	check("two mistakes: still in", !rules.view({ seat: null }).out.pB);
+	rules.apply({ action: { progress: { match: v.match, right: 6, mistakes: 3, notes: 0 } }, by: "pB" });
+	v = rules.view({ seat: null });
+	check("the third: out, the race goes on", v.out.pB === true && v.phase === "play" && v.progress.pB === 6);
+	check("an out player's progress is refused", typeof rules.apply({ action: { progress: { match: v.match, right: 9, mistakes: 3, notes: 0 } }, by: "pB" }) === "string" && rules.view({ seat: null }).progress.pB === 6);
+	const snap = rules.snapshot();
+	rules.apply({ action: { progress: { match: v.match, right: total, ms: 70_000, mistakes: 0, notes: 0 } }, by: "pC" });
+	let r = rules.result();
+	check("the rest race on: a winner, then those still in, then those out", JSON.stringify(r?.ranking) === '[["pC"],["pA"],["pB"]]', JSON.stringify(r?.ranking));
+	check("…and the result marks who went out", r?.seatFacts?.pB?.out === true && !r.seatFacts.pA.out);
+	// Everyone out: the race ends, nobody solved it.
+	rules.restore({ snapshot: snap });
+	rules.apply({ action: { progress: { match: v.match, right: 10, mistakes: 3, notes: 0 } }, by: "pA" });
+	check("two of three out: still on", rules.view({ seat: null }).phase === "play");
+	rules.apply({ action: { progress: { match: v.match, right: 2, mistakes: 3, notes: 0 } }, by: "pC" });
+	v = rules.view({ seat: null });
+	r = rules.result();
+	check("everyone out: the game ends, no winner, placed by cells right", v.phase === "over" && v.winner === null && JSON.stringify(r?.ranking) === '[["pA"],["pB"],["pC"]]', JSON.stringify(r?.ranking));
+	rules.init({ seats, opts: {}, seed: 5, match: 1 });
+	v = rules.view({ seat: null });
+	check("PLAY AGAIN keeps the host's choices", v.phase === "pick" && v.mistakes === "three" && v.level === "medium" && JSON.stringify(v.out) === "{}");
+}
+
+{
+	// Unlimited: mistakes never put anyone out.
+	const rules = R.race({ host: () => "pA", now: () => 0 });
+	rules.init({ seats: [{ id: "pA", bot: false }, { id: "pB", bot: false }], opts: {}, seed: 4, match: 0 });
+	rules.apply({ action: { start: "new", level: "easy" }, by: "pA" });
+	const v = rules.view({ seat: null });
+	rules.apply({ action: { progress: { match: v.match, right: 3, mistakes: 12, notes: 0 } }, by: "pB" });
+	check("unlimited: twelve mistakes, still racing", !rules.view({ seat: null }).out.pB && rules.apply({ action: { progress: { match: v.match, right: 4, mistakes: 13, notes: 0 } }, by: "pB" }) == null);
+}
+
+{
+	// Alone, three mistakes: the game ends, and says why.
+	const rules = R.race({ host: () => "me", now: () => 0, last: () => ({ level: "hard", mistakes: "three" }) });
+	rules.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
+	check("a first race takes the host's phone's last choices", rules.view({ seat: null }).mistakes === "three" && rules.view({ seat: null }).level === "hard");
+	rules.apply({ action: { start: "new" }, by: "me" });
+	const v = rules.view({ seat: null });
+	rules.apply({ action: { progress: { match: v.match, right: 20, mistakes: 3, notes: 0 } }, by: "me" });
+	const r = rules.result();
+	check("alone, out: over, THREE MISTAKES, no time", rules.view({ seat: null }).phase === "over" && r?.title === "THREE MISTAKES" && !r.scores && !r.proof, JSON.stringify(r));
+}
+
+{
+	// With a bot: people out, the bot (which never errs) races on and wins.
+	let t = 0;
+	const rules = R.race({ host: () => "me", now: () => t });
+	rules.init({ seats: [{ id: "me", bot: false }, { id: "bot_2", bot: true }], opts: {}, seed: 1, match: 0 });
+	rules.apply({ action: { mistakes: "three" }, by: "me" });
+	rules.apply({ action: { start: "new", level: "easy" }, by: "me" });
+	const v = rules.view({ seat: null });
+	rules.apply({ action: { progress: { match: v.match, right: 1, mistakes: 3, notes: 0 } }, by: "me" });
+	check("a person out against a bot: the race goes on", rules.view({ seat: null }).phase === "play");
+	let polls = 0;
+	while (rules.view({ seat: null }).phase === "play" && polls < 5000) {
+		t += 850;
+		rules.apply({ action: { bot: 1 }, by: "bot_2" });
+		polls++;
+	}
+	check("…and the bot finishes it", rules.view({ seat: null }).winner === "bot_2" && JSON.stringify(rules.result().ranking) === '[["bot_2"],["me"]]');
+}
+
+// ---------------------------------------------------------------------------
 console.log("\nthe clock");
 
 check("seconds", clock(4_000) === "0:04");

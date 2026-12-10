@@ -35,7 +35,21 @@
 // what is still on its way, so nothing jumps back when the host catches up.
 
 const R = bubbleRushRules;
-const { ROUND_MS, FRENZY_MS } = R;
+const { FRENZY_MS } = R;
+/** This round's length (the host's setting; an older host's view has none: the default). */
+const roundMs = () => view?.len ?? R.ROUND_MS;
+
+// The host's last settings ({ len, bombs }), kept on this device: the next
+// party's first round opens on them.
+let lastOpts = null;
+arcade.init.then((m) => {
+	const o = m?.storage?.opts;
+	if (o && typeof o === "object") lastOpts = o;
+});
+const keepOpts = (change) => {
+	lastOpts = { len: view?.len ?? R.ROUND_MS, bombs: view?.bombs !== false, ...change };
+	arcade.send("store.set", { key: "opts", value: lastOpts });
+};
 
 // The host and the sides are the party's, read from this frame's copy of it:
 // the rules only run live on the host's phone, where that copy is the host's.
@@ -43,6 +57,7 @@ arcade.managed(
 	R.game({
 		isHost: (id) => id === arcade.party?.host,
 		sideOf: (id) => arcade.party?.members.find((m) => m.id === id)?.team ?? null,
+		last: () => lastOpts,
 	}),
 );
 
@@ -97,6 +112,11 @@ style.textContent = `
 	.br-modes .neon-btn { border: 2px solid var(--accent); }
 	.br-modes .neon-btn[aria-pressed="false"]:not(:disabled) { background: transparent; color: var(--accent); }
 	.br-modes .neon-btn:disabled { border-color: var(--rule); }
+	/* The host's settings: the round's length and bombs, a compact row each. */
+	.br-opts { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; font-size: 0.8rem; color: var(--ink-2); }
+	.br-opts > span { text-align: right; letter-spacing: 0.06em; }
+	.br-opts .br-modes { justify-content: flex-start; gap: 6px; }
+	.br-opts .neon-btn { padding: 6px 10px; font-size: 0.8rem; }
 `;
 document.head.append(style);
 
@@ -216,7 +236,7 @@ function now() {
 	if (!live()) return view.t;
 	if (paused) return clockT;
 	// Never past the bell: the host holds the field frozen there a moment (rules GRACE_MS).
-	const target = Math.min(ROUND_MS, view.t + Math.min(EXTRA_MS, performance.now() - recvAt));
+	const target = Math.min(roundMs(), view.t + Math.min(EXTRA_MS, performance.now() - recvAt));
 	// Forward freely; backwards only for a real jump (a takeover, a long stall).
 	if (target >= clockT || clockT - target > 300) clockT = target;
 	return clockT;
@@ -365,7 +385,7 @@ function draw() {
 	if (!view || !arcade.theme) return;
 	const font = (px, weight = "bold") => `${weight} ${px}px ${arcade.theme.fonts?.display || "sans-serif"}`;
 
-	const frenzy = view.phase === "play" && t >= ROUND_MS - FRENZY_MS;
+	const frenzy = view.phase === "play" && t >= roundMs() - FRENZY_MS;
 	if (frenzy) {
 		c2d.strokeStyle = colour("danger", still ? 0.45 : 0.35 + 0.25 * Math.sin(at / 120));
 		c2d.lineWidth = 6;
@@ -443,14 +463,14 @@ let lastBoard = "";
 function renderHud() {
 	if (!view) return;
 	const t = now();
-	const left = view.phase === "play" ? Math.max(0, ROUND_MS - t) : view.phase === "over" ? 0 : ROUND_MS;
+	const left = view.phase === "play" ? Math.max(0, roundMs() - t) : view.phase === "over" ? 0 : roundMs();
 	const frenzy = view.phase === "play" && left <= FRENZY_MS;
 	// No mode until the host picks one (asked every round): never name one early.
 	const clockText = `${view.mode ? modeLabel(view.mode) : "PICK A MODE"} · ${Math.ceil(left / 1000)}s`;
 	if (hudClock.textContent !== clockText) hudClock.textContent = clockText;
 	hudClock.classList.toggle("is-frenzy", frenzy);
 	bar.classList.toggle("is-frenzy", frenzy);
-	barFill.style.width = `${(left / ROUND_MS) * 100}%`;
+	barFill.style.width = `${(left / roundMs()) * 100}%`;
 
 	const mine = me();
 	const meText = mine ? String(scoreOf(mine)) : "WATCHING";
@@ -496,11 +516,13 @@ function renderSetup() {
 		return;
 	}
 	const host = arcade.isHost();
-	const key = JSON.stringify([view.mode, view.teamsOk, host, arcade.party?.host, arcade.party?.members.length]);
+	const key = JSON.stringify([view.mode, view.teamsOk, view.len, view.bombs, host, arcade.party?.host, arcade.party?.members.length]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	const h = el("h2", null, "BUBBLE RUSH");
-	const p = el("p", null, "Pop bubbles. Small ones score most, gold more; dodge the spiky ones. A miss or a pause breaks your streak.");
+	const bombs = view.bombs !== false;
+	const p = el("p", null, `Pop bubbles. Small ones score most, gold more${bombs ? "; dodge the spiky ones" : ""}. A miss or a pause breaks your streak.`);
+	const secs = Math.round(roundMs() / 1000);
 	const parts = [h, p];
 	if (host) {
 		const modes = el("div", "br-modes");
@@ -519,6 +541,28 @@ function renderSetup() {
 			modes.append(btn);
 		}
 		parts.push(modes);
+		// The host's settings (Lokesh, 2026-12-10): the round's length and bombs.
+		const opts = el("div", "br-opts");
+		const choice = (label, items) => {
+			const g = el("div", "br-modes");
+			g.setAttribute("role", "group");
+			g.setAttribute("aria-label", label);
+			for (const [text, on, act, data] of items) {
+				const btn = el("button", "neon-btn", text);
+				btn.type = "button";
+				Object.assign(btn.dataset, data);
+				btn.setAttribute("aria-pressed", String(on));
+				btn.onclick = () => {
+					keepOpts(act);
+					arcade.act(act);
+				};
+				g.append(btn);
+			}
+			opts.append(el("span", null, label.toUpperCase()), g);
+		};
+		choice("Round", R.LENGTHS.map((ms) => [`${ms / 1000} S`, roundMs() === ms, { len: ms }, { len: String(ms) }]));
+		choice("Bombs", [["ON", bombs, { bombs: true }, { bombs: "on" }], ["OFF", !bombs, { bombs: false }, { bombs: "off" }]]);
+		parts.push(opts);
 		if (!view.teamsOk) parts.push(el("p", null, "For TEAMS, put players on Team A and Team B in the party."));
 		else if (!view.mode) parts.push(el("p", null, "Pick FREE-FOR-ALL or TEAMS to start."));
 		const start = el("button", "neon-btn neon-btn--accent br-start", "START");
@@ -527,6 +571,7 @@ function renderSetup() {
 		start.onclick = () => arcade.act({ start: true });
 		parts.push(start);
 	} else {
+		parts.push(el("p", null, `${secs} s round, the last 10 a frenzy · bombs ${bombs ? "on" : "off"}`));
 		parts.push(el("p", null, view.mode ? `${modeLabel(view.mode)} — waiting for ${nameOf(arcade.party?.host)} to start…` : `${nameOf(arcade.party?.host)} is picking FREE-FOR-ALL or TEAMS…`));
 	}
 	setup.replaceChildren(...parts);
@@ -546,8 +591,8 @@ canvas.addEventListener("pointerdown", (e) => {
 	const frame = seenAt(e.timeStamp);
 	// At the bell the field stands frozen a moment for taps already on their
 	// way; a touch on it now pops nothing.
-	if (frame.t >= ROUND_MS) return;
-	const t = R.tapTime(frame.t);
+	if (frame.t >= roundMs()) return;
+	const t = R.tapTime(frame.t, roundMs());
 	// The content box: the bounding rect includes the canvas's border.
 	const rect = canvas.getBoundingClientRect();
 	const f = size();
@@ -700,6 +745,8 @@ arcade.debug = () => {
 	return {
 		phase: view?.phase ?? null,
 		mode: view?.mode ?? null,
+		len: roundMs(),
+		bombs: view?.bombs !== false,
 		match: view?.match ?? null,
 		teamsOk: !!view?.teamsOk,
 		t,

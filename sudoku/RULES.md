@@ -6,7 +6,9 @@ Fill the grid so every row, column and 3 by 3 box holds 1 to 9 once each. Everyo
 - The host picks **Easy**, **Medium**, **Hard** or **Expert**. Harder puzzles give fewer digits, and Hard and Expert need more than spotting the only digit that fits.
 - The host deals **TODAY'S PUZZLE**, the same for everyone that day at that level, or a **NEW PUZZLE**.
 - Everyone solves on their own phone. The given digits cannot be changed.
-- Wrong digits are not marked. If the grid is full but something is wrong, you are told so.
+- The host also picks **mistakes**: **UNLIMITED** (the default) or **3 AND OUT**. Everyone sees the host's choices while they pick.
+- With unlimited mistakes, wrong digits are not marked. If the grid is full but something is wrong, you are told so.
+- With **3 AND OUT**, a wrong digit shows in red and counts ("Mistakes 1 of 3"). The third puts you **out**: you stop filling, and the race goes on for everyone else. Bots never make mistakes. If everyone is out, the game ends with no winner.
 - Bars at the top show how many cells each racer has right.
 - Bots fill in one correct cell every few seconds: faster on Easy, slower on Expert.
 
@@ -16,7 +18,8 @@ Fill the grid so every row, column and 3 by 3 box holds 1 to 9 once each. Everyo
 
 ## Winning
 - The first player to fill every empty cell correctly wins.
-- Everyone else is placed by cells right. Equal counts share a place.
+- Everyone else is placed by cells right. Equal counts share a place. With 3 AND OUT, those still racing are placed above those who went out, each group by cells right.
+- Alone, three mistakes end the game: **THREE MISTAKES**, and no time.
 - Alone, you finish when the grid is right, and you see your time.
 
 ## Example

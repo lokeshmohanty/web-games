@@ -31,7 +31,14 @@ const SL = snakesAndLaddersRules;
 // of its animation rather than racing ahead of it (a bot's move may be a
 // promise: docs/sdk-v2.md "Managed state").
 const BOT_PACE_MS = 1280; // 900 when the die took 420 ms; it grows with ROLL_MS
-const rules = SL.game();
+// The host's last options ({ finish, board }), kept in the game's storage on
+// this device: a card's tap goes straight in on them.
+let lastOpts = null;
+arcade.init.then((m) => {
+	const o = m?.storage?.opts;
+	if (o && typeof o === "object") lastOpts = o;
+});
+const rules = SL.game({ isHost: (id) => id === arcade.party?.host, last: () => lastOpts });
 arcade.managed({ ...rules, bot: (call) => new Promise((done) => setTimeout(() => done(rules.bot(call)), BOT_PACE_MS)) });
 
 const style = document.createElement("style");
@@ -62,6 +69,23 @@ style.textContent = `
 	@media (prefers-reduced-motion: reduce) { .sl-die.mine { animation: none; } }
 	.sl-said { flex: 1 1 auto; min-width: 0; font-size: 0.85rem; color: var(--ink); line-height: 1.35; }
 	.sl-said small { display: block; color: var(--muted); font-size: 0.8rem; }
+	/* The setup (the host's options, Lokesh 2026-12-10) over the board, and the next game's line at the end. */
+	.sl-fill { position: relative; }
+	.sl-setup { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+		gap: 10px; padding: 12px; box-sizing: border-box; text-align: center; border-radius: 10px;
+		background: color-mix(in oklch, var(--bg) 84%, transparent); overflow-y: auto; }
+	.sl-setup[hidden], .sl-next[hidden] { display: none; }
+	.sl-setup h2 { margin: 0; font-family: var(--font-display); font-size: 1.4rem; letter-spacing: 0.06em; color: var(--accent); }
+	.sl-setup p { margin: 0; max-width: 26em; color: var(--ink-2); line-height: 1.35; font-size: 0.85rem; }
+	.sl-setup p b, .sl-next b { color: var(--ink); font-weight: 600; }
+	.sl-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+	.sl-opt > span { font-size: 0.8rem; color: var(--ink-2); }
+	.sl-choice { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+	.sl-setup .neon-btn, .sl-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 12px; font-size: 0.8rem; }
+	.sl-choice .neon-btn { border: 2px solid var(--accent); }
+	.sl-choice .neon-btn[aria-pressed="false"] { background: transparent; color: var(--accent); }
+	.sl-next { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--ink-2); text-align: center; }
+	.sl-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 `;
 document.head.append(style);
 
@@ -79,7 +103,13 @@ const playersEl = el("div", "sl-players");
 const fill = el("div", "sl-fill");
 const canvas = el("canvas", "sl-board");
 canvas.setAttribute("role", "img");
-fill.append(canvas);
+const setup = el("div", "sl-setup");
+setup.hidden = true;
+setup.setAttribute("role", "dialog");
+setup.setAttribute("aria-label", "Snakes & Ladders: set up the game");
+fill.append(canvas, setup);
+const nextEl = el("div", "sl-next");
+nextEl.hidden = true;
 const bar = el("div", "sl-bar");
 const die = el("button", "sl-die");
 die.type = "button";
@@ -89,7 +119,7 @@ die.append(cube.el);
 const said = el("div", "sl-said");
 said.setAttribute("aria-live", "polite");
 bar.append(die, said, dieSound.button());
-stage.append(statusEl, playersEl, fill, bar);
+stage.append(statusEl, playersEl, nextEl, fill, bar);
 document.body.append(stage);
 const c2d = canvas.getContext("2d");
 
@@ -125,7 +155,7 @@ const nameOf = (seat) => {
 	const id = view?.seats[seat];
 	return arcade.party?.members?.find((p) => p.id === id)?.name || `Player ${seat + 1}`;
 };
-const myTurn = () => !!view && !view.over && view.you >= 0 && view.turn === view.you && !view.out[view.you];
+const myTurn = () => !!view && view.phase !== "setup" && !view.over && view.you >= 0 && view.turn === view.you && !view.out[view.you];
 // One phone passed between people (the quick table's PERSON seats, manifest
 // "sameDevice": "open"): the platform shows the view of the seat on turn
 // here, so "you" changes hands with the phone. Every line names the seat
@@ -186,7 +216,7 @@ function layout() {
 	const cs = getComputedStyle(stage);
 	const room = (k) => parseFloat(cs[k]) || 0;
 	const w = stage.clientWidth - room("paddingLeft") - room("paddingRight");
-	const h = stage.clientHeight - room("paddingTop") - room("paddingBottom") - statusEl.offsetHeight - playersEl.offsetHeight - bar.offsetHeight - 3 * 6;
+	const h = stage.clientHeight - room("paddingTop") - room("paddingBottom") - statusEl.offsetHeight - playersEl.offsetHeight - nextEl.offsetHeight - bar.offsetHeight - (nextEl.hidden ? 3 : 4) * 6;
 	const side = Math.max(200, Math.floor(Math.min(w, h, 640) - 4));
 	cell = side / 10;
 	dpr = Math.min(window.devicePixelRatio || 1, 3);
@@ -486,6 +516,7 @@ function finish() {
 	if (!queue.length) {
 		renderPlayers();
 		renderDie();
+		renderNext();
 		arcade.idle?.();
 	} else paint();
 }
@@ -498,6 +529,7 @@ function tell(move) {
 	if (move.via === "ladder") more = `Up the ladder from ${move.land} to ${move.to}!`;
 	else if (move.via === "snake") more = `Down the snake from ${move.land} to ${move.to}.`;
 	else if (move.via === "over") more = `${100 - move.from} needed exactly to finish: stays on ${move.from}.`;
+	else if (move.bounce) more = `Bounced back from 100 to ${move.land}${move.via === "snake" ? `, then down the snake to ${move.to}` : move.via === "ladder" ? `, then up the ladder to ${move.to}` : ""}.`;
 	else more = move.to === 100 ? `Home on 100: ${ordinal(move.place ?? 1)} place!` : `On to ${move.to}.`;
 	said.replaceChildren(document.createTextNode(main), el("small", "", more));
 }
@@ -525,7 +557,8 @@ function renderPlayers() {
 	);
 	let text;
 	const mine = view.home.indexOf(view.you);
-	if (view.over) text = isYou(view.winner) ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
+	if (view.phase === "setup") text = "SNAKES & LADDERS — setting up";
+	else if (view.over) text = isYou(view.winner) ? "YOU WIN!" : view.winner != null ? `${nameOf(view.winner)} WINS` : "GAME OVER";
 	else if (mine >= 0 && !shared()) text = `You came ${ordinal(mine + 1)} — the rest play on`;
 	else if (myTurn() && shared()) text = `${nameOf(view.you).toUpperCase()}'S ROLL — ${busy() ? "in a moment" : "tap the die"}`;
 	else if (myTurn()) text = busy() ? "YOUR ROLL — in a moment" : "YOUR ROLL — tap the die";
@@ -584,7 +617,7 @@ arcade.on("view", ({ state }) => {
 		shown = [...state.pos];
 		shownN = state.last?.n ?? 0;
 		showFace(state.last?.roll ?? 1);
-		if (!before || before.match !== state.match) said.replaceChildren(document.createTextNode(state.last ? "" : "Land on 100 exactly to finish."), el("small", "", "Ladders climb, snakes slide; the rest play on for places."));
+		if (!before || before.match !== state.match || before.phase !== state.phase) said.replaceChildren(document.createTextNode(state.last ? "" : state.opts?.finish === "bounce" ? "Past 100 bounces back." : "Land on 100 exactly to finish."), el("small", "", "Ladders climb, snakes slide; the rest play on for places."));
 	} else if (state.last.n > shownN) {
 		if (state.last.seat === state.you) clearTimeout(lostTimer); // ours arrived
 		if (state.last.n > shownN + 1 || reduced.matches) {
@@ -608,8 +641,15 @@ arcade.on("view", ({ state }) => {
 		}
 		arcade.idle?.();
 	}
+	// The options played, remembered on the host's device for its next card tap.
+	if (state.phase === "play" && arcade.isHost() && JSON.stringify(state.opts) !== JSON.stringify(lastOpts)) {
+		lastOpts = { ...state.opts };
+		arcade.send("store.set", { key: "opts", value: lastOpts });
+	}
 	renderPlayers();
 	renderDie();
+	renderSetup();
+	renderNext();
 	paint();
 });
 arcade.on("rejected", (m) => {
@@ -618,7 +658,11 @@ arcade.on("rejected", (m) => {
 	renderDie();
 	said.replaceChildren(document.createTextNode(m.reason));
 });
-arcade.on("roster", renderPlayers);
+arcade.on("roster", () => {
+	lastSetup = "";
+	renderPlayers();
+	renderSetup();
+});
 arcade.on("theme.set", () => {
 	layerKey = "";
 	renderPlayers();
@@ -629,6 +673,123 @@ const ro = new ResizeObserver(layout);
 ro.observe(stage);
 ro.observe(playersEl);
 arcade.init.then(layout);
+
+// ------------------------------------------------- the host's options
+//
+// Lokesh, 2026-12-10: finishing (exactly 100, or bounce back) and the board
+// (balanced, more snakes, more ladders), the classic the default. The host
+// picks them at the setup — before a party's first game with friends — and at
+// the end ("Next game: … · CHANGE"); every phone shows the host's choices.
+
+const FINISH_LABELS = [
+	["exact", "EXACTLY 100"],
+	["bounce", "BOUNCE BACK"],
+];
+const BOARD_LABELS = [
+	["balanced", "BALANCED"],
+	["snakes", "MORE SNAKES"],
+	["ladders", "MORE LADDERS"],
+];
+const optsWords = (o) => `${o.finish === "bounce" ? "bounce back from 100" : "exactly 100 to finish"}, ${{ balanced: "a balanced board", snakes: "more snakes", ladders: "more ladders" }[o.board]}`;
+/** A labelled row of choices; `pick(value)` sends one (none: shown, not offered). */
+function choices(label, key, list, current, pick) {
+	const box = el("div", "sl-opt");
+	const group = el("div", "sl-choice");
+	group.setAttribute("role", "group");
+	group.setAttribute("aria-label", label);
+	for (const [value, text] of list) {
+		const btn = el("button", "neon-btn", text);
+		btn.type = "button";
+		btn.dataset[key] = value;
+		btn.setAttribute("aria-pressed", String(current === value));
+		btn.onclick = () => pick(value);
+		group.append(btn);
+	}
+	box.append(el("span", null, label), group);
+	return box;
+}
+
+let lastSetup = "";
+function renderSetup() {
+	const on = view?.phase === "setup";
+	setup.hidden = !on;
+	if (!on) {
+		lastSetup = "";
+		return;
+	}
+	const host = arcade.isHost();
+	const key = JSON.stringify([view.opts, host, arcade.party?.host]);
+	if (key === lastSetup) return;
+	lastSetup = key;
+	const parts = [el("h2", null, "SNAKES & LADDERS")];
+	if (host) {
+		parts.push(
+			choices("Finishing", "finish", FINISH_LABELS, view.opts.finish, (finish) => arcade.act({ finish })),
+			choices("Board (new every game)", "board", BOARD_LABELS, view.opts.board, (board) => arcade.act({ board })),
+		);
+		const start = el("button", "neon-btn neon-btn--accent sl-start", "START");
+		start.type = "button";
+		start.onclick = () => arcade.act({ start: true });
+		parts.push(start);
+	} else {
+		const hostName = arcade.party?.members?.find((p) => p.id === arcade.party?.host)?.name || "The host";
+		const line = el("p");
+		line.append(document.createTextNode(`${hostName} is setting up: `), el("b", null, optsWords(view.opts)), document.createTextNode("."));
+		parts.push(line);
+	}
+	setup.replaceChildren(...parts);
+}
+
+let choosingNext = false;
+let lastNext = "";
+/** The next game's options, as the host's rules have them; null where there is none to change. */
+function nextGame() {
+	if (!view || view.phase !== "play" || !view.over || !arcade.isHost() || busy()) return null;
+	try {
+		return rules.nextGame();
+	} catch {
+		return null;
+	}
+}
+function pickNext(change) {
+	if (rules.setNext(change) !== undefined) return;
+	lastOpts = rules.nextGame();
+	arcade.send("store.set", { key: "opts", value: lastOpts });
+	renderNext();
+}
+function renderNext() {
+	const n = nextGame();
+	if (!n) choosingNext = false;
+	const key = JSON.stringify([n, choosingNext]);
+	if (key === lastNext) return;
+	lastNext = key;
+	const was = nextEl.hidden;
+	nextEl.hidden = !n;
+	if (!n) {
+		nextEl.replaceChildren();
+		if (!was) layout();
+		return;
+	}
+	const change = el("button", "neon-btn sl-next-change", choosingNext ? "DONE" : "CHANGE");
+	change.type = "button";
+	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's finishing or board");
+	change.onclick = () => {
+		choosingNext = !choosingNext;
+		renderNext();
+	};
+	const what = el("span");
+	what.append(document.createTextNode("Next game: "), el("b", null, optsWords(n)));
+	const line = el("div", "sl-next-line");
+	line.append(what, change);
+	if (!choosingNext) nextEl.replaceChildren(line);
+	else
+		nextEl.replaceChildren(
+			line,
+			choices("Finishing", "finish", FINISH_LABELS, n.finish, (finish) => pickNext({ finish })),
+			choices("Board", "board", BOARD_LABELS, n.board, (board) => pickNext({ board })),
+		);
+	layout();
+}
 
 /** For the tests: the view, what is drawn (`shown`, `moves`), whether a move is playing, the board's cell in CSS px. */
 arcade.debug = () => ({
@@ -641,4 +802,5 @@ arcade.debug = () => ({
 	tumbling,
 	myTurn: myTurn(),
 	cell,
+	setupOpen: !setup.hidden,
 });

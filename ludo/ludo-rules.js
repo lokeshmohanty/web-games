@@ -41,12 +41,22 @@
 //   home, and a player whose tokens are all home rolls on their turn and
 //   moves a partner's (Lokesh, 2026-11-23). A partner who leaves leaves
 //   their tokens too: the others on the team move them on their own turns.
+// - House rules (Lokesh, 2026-12-10), the host's on the setup screen, the
+//   classic the default: a capture rolls again (on / off), leave the yard on
+//   a 6 (or a 1 or a 6), three 6s in a row lose the turn (on / off), and four
+//   tokens each (or two, a quick game). A 1 that brings a token out does not
+//   roll again; only a 6 does.
 // - Free-for-all plays on for places, as Snakes & Ladders does: one place
 //   with two players, two with three, three with four or more; the rest are
 //   placed by how far round they got.
 
 (() => {
-	const TOKENS = 4;
+	const TOKENS = 4; // the most a player has: four, or two in a quick game (house rules)
+	/** The house rules (the host's, at the setup), the classic first: see the header. */
+	const HOUSE = { capture: true, leave: 6, three: true, tokens: 4 };
+	const HOUSE_CHOICES = { capture: [true, false], leave: [6, 1], three: [true, false], tokens: [4, 2] };
+	/** `h` made whole and sound: anything missing or unknown is the default. */
+	const houseOf = (h) => Object.fromEntries(Object.entries(HOUSE).map(([k, d]) => [k, HOUSE_CHOICES[k].includes(h?.[k]) ? h[k] : d]));
 	/** Each board: arms, how long each arm is, and the first arm's direction (degrees, screen: y down). */
 	const BOARDS = {
 		4: { n: 4, L: 6, theta0: 180 },
@@ -203,6 +213,7 @@
 		const teamOf = (i) => teamOfArm(s.board, s.mode, s.arms[i]);
 		const teams = () => s.mode !== "ffa";
 		const mates = (i, j) => i === j || (teams() && teamOf(i) === teamOf(j));
+		const H = () => s.house ?? HOUSE;
 		const allHome = (i) => s.tokens[i].every((p) => p === G().HOME);
 		/** Whose tokens seat i moves on its turn: its own, a partner's once its own are home, and a partner's who left. */
 		function owners(i) {
@@ -222,7 +233,7 @@
 					if (seen.has(p)) return;
 					seen.add(p);
 					if (p < 0) {
-						if (roll === 6) list.push({ owner, token, from: p, to: 0 });
+						if (roll === 6 || (roll === 1 && H().leave === 1)) list.push({ owner, token, from: p, to: 0 });
 					} else if (p < HOME && p + roll <= HOME) list.push({ owner, token, from: p, to: p + roll });
 				});
 			}
@@ -295,14 +306,15 @@
 		/**
 		 * After `move` with `roll`: a 6 or a capture rolls again (with anything
 		 * left to move), else the turn passes (Lokesh, 2026-12-08: "a capture
-		 * earns another roll"). Only 6s count towards three 6s.
+		 * earns another roll"; off by the house rules, 2026-12-10). Only 6s
+		 * count towards three 6s.
 		 */
 		function after(roll, move) {
 			settle();
 			if (s.over) return;
 			s.stage = "roll";
 			s.roll = 0;
-			if ((roll === 6 || move.caps.length) && owners(s.turn).length) return;
+			if ((roll === 6 || (H().capture && move.caps.length)) && owners(s.turn).length) return;
 			next();
 		}
 		/** A roll or a move happened: the newest event, and the log every phone plays through. */
@@ -322,7 +334,7 @@
 			}
 			s.rolls++;
 			s.sixes = roll === 6 ? s.sixes + 1 : 0;
-			if (s.sixes === 3) {
+			if (s.sixes === 3 && H().three) {
 				event({ roll, lost: true });
 				return next();
 			}
@@ -352,7 +364,7 @@
 
 		function startPlay() {
 			s.phase = "play";
-			s.tokens = s.seats.map(() => Array(TOKENS).fill(-1));
+			s.tokens = s.seats.map(() => Array(H().tokens).fill(-1));
 			s.stage = "roll";
 			s.turn = s.opener;
 			s.need = placesOf(count());
@@ -385,7 +397,7 @@
 				let saved = null;
 				try {
 					// PLAY AGAIN: the board and mode picked for the next game at the end, else this one's.
-					saved = prev ? { n: prev.seats.length, board: prev.next?.board ?? prev.board, mode: prev.next?.mode ?? prev.mode } : last();
+					saved = prev ? { n: prev.seats.length, board: prev.next?.board ?? prev.board, mode: prev.next?.mode ?? prev.mode, house: prev.next?.house ?? prev.house } : last();
 				} catch {}
 				const fits = (b, m) => boardsFor(n).includes(b) && modesFor(b, n).includes(m);
 				const board = boardsFor(n).includes(saved?.board) ? saved.board : n <= 4 ? 4 : 6;
@@ -397,8 +409,9 @@
 					seats: ids,
 					board,
 					mode,
+					house: houseOf(saved?.house),
 					arms: null,
-					tokens: ids.map(() => Array(TOKENS).fill(-1)),
+					tokens: ids.map(() => Array(houseOf(saved?.house).tokens).fill(-1)),
 					out: ids.map(() => false),
 					done: [], // free-for-all: seats in the order all their tokens got home
 					need: placesOf(ids.length),
@@ -458,6 +471,16 @@
 						s.mix = r.state();
 						return;
 					}
+					if (a.house && typeof a.house === "object") {
+						const h = { ...H() };
+						for (const [k, v] of Object.entries(a.house)) {
+							if (!HOUSE_CHOICES[k]?.includes(v)) return "no such house rule";
+							h[k] = v;
+						}
+						s.house = h;
+						s.tokens = s.seats.map(() => Array(h.tokens).fill(-1));
+						return;
+					}
 					if (a.start === true) return void startPlay();
 					return "the game has not started";
 				}
@@ -487,7 +510,7 @@
 				// stage "move": which token.
 				const owner = Number.isInteger(a.owner) ? a.owner : me;
 				const token = a.token;
-				if (!Number.isInteger(token) || token < 0 || token >= TOKENS || !s.tokens[owner]) return "tap one of your tokens";
+				if (!Number.isInteger(token) || token < 0 || !s.tokens[owner] || token >= s.tokens[owner].length) return "tap one of your tokens";
 				const from = s.tokens[owner][token];
 				const move = movesOf(me, s.roll).find((m) => m.owner === owner && m.from === from);
 				if (!move) return "that token cannot move";
@@ -501,6 +524,7 @@
 					phase: s.phase,
 					board: s.board,
 					mode: s.mode,
+					house: { ...H() },
 					boards: boardsFor(count()),
 					modes: modesFor(s.board, count()),
 					seats: [...s.seats],
@@ -604,8 +628,8 @@
 			 */
 			nextGame() {
 				const n = count();
-				const next = s.next ?? { board: s.board, mode: s.mode };
-				return { board: next.board, mode: next.mode, boards: boardsFor(n), modes: modesFor(next.board, n) };
+				const next = s.next ?? { board: s.board, mode: s.mode, house: H() };
+				return { board: next.board, mode: next.mode, house: { ...(next.house ?? H()) }, boards: boardsFor(n), modes: modesFor(next.board, n) };
 			},
 			/**
 			 * Not a rule: pick the next game's board or mode, once this one is
@@ -614,10 +638,18 @@
 			 * AGAIN starts with it. A board that leaves the mode unfit falls
 			 * back to free-for-all.
 			 */
-			setNext({ board, mode } = {}) {
+			setNext({ board, mode, house } = {}) {
 				if (s.phase !== "play" || !s.over) return "only once the game is over";
 				const n = count();
-				const next = { ...(s.next ?? { board: s.board, mode: s.mode }) };
+				const next = { ...(s.next ?? { board: s.board, mode: s.mode, house: H() }) };
+				if (house != null) {
+					const h = { ...(next.house ?? H()) };
+					for (const [k, v] of Object.entries(house)) {
+						if (!HOUSE_CHOICES[k]?.includes(v)) return "no such house rule";
+						h[k] = v;
+					}
+					next.house = h;
+				}
 				if (board != null) {
 					if (!boardsFor(n).includes(board)) return n > 4 ? "five or six players need the 6-player board" : "no such board";
 					next.board = board;
@@ -681,5 +713,5 @@
 		}
 	}
 
-	globalThis.ludoRules = { TOKENS, BOARDS, MODES, ARMS, geometry, rng, modesFor, boardsFor, teamOfArm, placesOf, game };
+	globalThis.ludoRules = { TOKENS, HOUSE, HOUSE_CHOICES, houseOf, BOARDS, MODES, ARMS, geometry, rng, modesFor, boardsFor, teamOfArm, placesOf, game };
 })();

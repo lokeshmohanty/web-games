@@ -136,6 +136,15 @@ style.textContent = `
 	.lu-next .lu-choice .neon-btn[aria-pressed="false"]:not(:disabled) { background: transparent; color: var(--accent); }
 	.lu-next .lu-choice .neon-btn:disabled { border-color: var(--rule); }
 	.lu-next b { color: var(--ink); font-weight: 600; }
+	/* House rules: one line of what is on, MORE OPTIONS opens a row per rule. */
+	.lu-house { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 26em; }
+	.lu-house-line { display: flex; align-items: center; justify-content: center; gap: 4px 8px; flex-wrap: wrap; font-size: 0.8rem; color: var(--ink-2); }
+	.lu-house-line b { color: var(--ink); font-weight: 600; }
+	.lu-house .lu-more { min-height: 44px; padding: 6px 10px; font-size: 0.8rem; background: transparent; color: var(--accent); border: 1px solid var(--rule); }
+	.lu-rule { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+	.lu-rule > span { font-size: 0.8rem; color: var(--ink-2); text-align: left; }
+	.lu-rule .lu-choice { flex-wrap: nowrap; gap: 4px; }
+	.lu-rule .neon-btn { min-height: 44px; padding: 6px 8px; font-size: 0.75rem; }
 	.lu-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
 `;
 document.head.append(style);
@@ -350,7 +359,7 @@ function star(g, x, y, r) {
 /** The board without tokens: yards, squares, starts, stars, home columns and the middle. */
 function drawLayer() {
 	const t = theme();
-	const key = `${canvas.width}:${view.board}:${view.arms.join()}:${rot}:${t.name}:${t.mode}:${t.tokens.surface}:${t.players.join()}:${view.seats.map((_, i) => seatIdx(i)).join()}`;
+	const key = `${canvas.width}:${view.board}:${view.arms.join()}:${tokensEach()}:${rot}:${t.name}:${t.mode}:${t.tokens.surface}:${t.players.join()}:${view.seats.map((_, i) => seatIdx(i)).join()}`;
 	if (layer && key === layerKey) return layer;
 	layerKey = key;
 	layer = layer ?? document.createElement("canvas");
@@ -376,8 +385,8 @@ function drawLayer() {
 		g.lineJoin = "round";
 		g.stroke();
 		g.shadowBlur = 0;
-		// The four spots the tokens rest on.
-		for (const p of y.spots) {
+		// The spots the tokens rest on: four, or two across the yard in a quick game.
+		for (const p of yardSpots(arm)) {
 			const [x0, y0] = px(p);
 			g.beginPath();
 			g.arc(x0, y0, cellPx * 0.42, 0, Math.PI * 2);
@@ -447,8 +456,16 @@ function paint() {
 	if (!raf) raf = requestAnimationFrame(frame);
 }
 
+/** Tokens each (house rules): four, or two in a quick game. */
+const tokensEach = () => view?.house?.tokens ?? 4;
+/** A yard's spot for token k: two tokens rest across the yard from each other. */
+const spotK = (k) => (tokensEach() === 2 ? [0, 3][k] ?? k : k);
+const yardSpots = (arm) => {
+	const all = geo.yard(arm).spots;
+	return tokensEach() === 2 ? [all[0], all[3]] : all;
+};
 /** Where a token at progress p is drawn, in board units. */
-const spotOf = (seat, p, k) => geo.spot(armOf(seat), p, k);
+const spotOf = (seat, p, k) => geo.spot(armOf(seat), p, spotK(k));
 
 /** Every token to draw now: { seat, k, at: [x, y] board units, moving } — the playing event's tokens between squares. */
 function tokenSpots(now) {
@@ -532,7 +549,7 @@ function groups(list) {
 	// still, and the yards' spots (a spot's ring is the yard's art).
 	const still = out.filter((g) => !g.members.some((m) => m.moving));
 	const spots = [];
-	for (let arm = 0; arm < geo.n; arm++) for (const s of geo.yard(arm).spots) spots.push({ x: px(s)[0], y: px(s)[1], r: cellPx * 0.42, count: 1 });
+	for (let arm = 0; arm < geo.n; arm++) for (const s of yardSpots(arm)) spots.push({ x: px(s)[0], y: px(s)[1], r: cellPx * 0.42, count: 1 });
 	const W = parseFloat(canvas.style.width) || 0;
 	const H = parseFloat(canvas.style.height) || 0;
 	for (const sq of crowded) {
@@ -795,8 +812,8 @@ function tell(ev, early = false) {
 		else more = `Moved ${tok} ${m.to - m.from}.`;
 		if (m.caps?.length) more += ` Sent ${m.caps.map(([s]) => (isYou(s) ? "your" : `${nameOf(s)}'s`)).join(" and ")} token${m.caps.length > 1 ? "s" : ""} home!`;
 		if (!view?.over) {
-			if (m.caps?.length) more += " A capture: roll again.";
-			else if (ev.roll === 6) more += " A 6: roll again.";
+			if (ev.roll === 6) more += " A 6: roll again.";
+			else if (m.caps?.length && view?.house?.capture !== false) more += " A capture: roll again.";
 		}
 	}
 	said.replaceChildren(document.createTextNode(main), el("small", "", more || " "));
@@ -1087,6 +1104,64 @@ addEventListener("keydown", (e) => {
 	}
 });
 
+// ---------------------------------------------------------- house rules
+//
+// Lokesh, 2026-12-10: the classic by default, the others the host's pick.
+// One line says what is on; MORE OPTIONS opens a row per rule, at the setup
+// and in the next game's CHANGE.
+
+const HOUSE_ROWS = [
+	["capture", "A capture", [[true, "ROLLS AGAIN"], [false, "DOESN'T"]]],
+	["leave", "Out of the yard on", [[6, "A 6"], [1, "A 1 OR 6"]]],
+	["three", "Three 6s in a row", [[true, "LOSE THE TURN"], [false, "PLAY ON"]]],
+	["tokens", "Tokens each", [[4, "4"], [2, "2 · QUICK"]]],
+];
+const houseOf = (h) => ({ ...LR.HOUSE, ...(h ?? {}) });
+/** The house rules in a few words. */
+function houseWords(h) {
+	h = houseOf(h);
+	return [h.capture ? "capture rolls again" : "no roll for a capture", h.leave === 1 ? "out on 1 or 6" : "out on 6", h.three ? "three 6s lose" : "6s roll on", `${h.tokens} tokens`].join(" · ");
+}
+let houseOpen = false;
+/** The line, and (open, the host's) a row per rule; `pick(change)` sends a choice. */
+function houseBlock(h, pick) {
+	h = houseOf(h);
+	const box = el("div", "lu-house");
+	const line = el("div", "lu-house-line");
+	const same = JSON.stringify(h) === JSON.stringify(LR.HOUSE);
+	line.append(el("span", null, same ? "Classic rules: " : "House rules: "), el("b", null, houseWords(h)));
+	box.append(line);
+	if (!pick) return box;
+	const more = el("button", "neon-btn lu-more", houseOpen ? "FEWER OPTIONS" : "MORE OPTIONS");
+	more.type = "button";
+	more.setAttribute("aria-expanded", String(houseOpen));
+	more.onclick = () => {
+		houseOpen = !houseOpen;
+		lastSetup = "";
+		lastNext = "";
+		render();
+	};
+	line.append(more);
+	if (!houseOpen) return box;
+	for (const [key, label, choices] of HOUSE_ROWS) {
+		const row = el("div", "lu-rule");
+		const group = el("div", "lu-choice");
+		group.setAttribute("role", "group");
+		group.setAttribute("aria-label", label);
+		for (const [value, text] of choices) {
+			const btn = el("button", "neon-btn", text);
+			btn.type = "button";
+			btn.dataset.house = `${key}:${value}`;
+			btn.setAttribute("aria-pressed", String(h[key] === value));
+			btn.onclick = () => pick({ [key]: value });
+			group.append(btn);
+		}
+		row.append(el("span", null, label), group);
+		box.append(row);
+	}
+	return box;
+}
+
 // ---------------------------------------------------------------- setup
 
 let lastSetup = "";
@@ -1100,14 +1175,14 @@ function renderSetup() {
 	const host = arcade.isHost();
 	const names = view.seats.map((_, i) => who(i));
 	// The seats' colours too: a pick while the setup is up redraws it.
-	const key = JSON.stringify([view.board, view.mode, view.arms, view.teams, host, arcade.party?.host, names, view.seats.map((_, i) => seatIdx(i))]);
+	const key = JSON.stringify([view.board, view.mode, view.house, houseOpen, view.arms, view.teams, host, arcade.party?.host, names, view.seats.map((_, i) => seatIdx(i))]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	const parts = [el("h2", null, "LUDO")];
 	const boardLabel = `${view.board}-player board`;
 	const modeLabel = { ffa: "free-for-all", pairs: view.board === 4 ? "2 v 2" : "3 teams of 2", trios: "2 teams of 3" }[view.mode];
 	if (host) {
-		parts.push(el("p", null, "A 6 to leave the yard, a 6 rolls again. Land on a token to send it home and roll again; stars are safe."));
+		parts.push(el("p", null, "Race your tokens home. Land on a token to send it to its yard; stars are safe."));
 		const boards = el("div", "lu-choice");
 		boards.setAttribute("role", "group");
 		boards.setAttribute("aria-label", "Board");
@@ -1135,9 +1210,10 @@ function renderSetup() {
 		}
 		parts.push(boards, modes);
 		if (view.modes.length === 1) parts.push(el("p", null, view.board === 4 ? "Teams: four players on the 4-player board." : "Teams: six players on the 6-player board."));
+		parts.push(houseBlock(view.house, (house) => arcade.act({ house })));
 	} else {
 		const hostName = arcade.party?.members?.find((p) => p.id === arcade.party?.host)?.name || "The host";
-		parts.push(el("p", null, `${hostName} is setting up: the ${boardLabel}, ${modeLabel}.`));
+		parts.push(el("p", null, `${hostName} is setting up: the ${boardLabel}, ${modeLabel}.`), houseBlock(view.house, null));
 	}
 	if (teamsOn()) {
 		const list = el("div", "lu-teams");
@@ -1207,7 +1283,7 @@ function nextGame() {
 function pickNext(change) {
 	if (rules.setNext(change) !== undefined) return;
 	const n = rules.nextGame();
-	lastTable = { n: view.seats.length, board: n.board, mode: n.mode };
+	lastTable = { n: view.seats.length, board: n.board, mode: n.mode, house: n.house };
 	arcade.send("store.set", { key: "table", value: lastTable });
 	render();
 }
@@ -1215,7 +1291,7 @@ let lastNext = "";
 function renderNext() {
 	const n = busy() ? null : nextGame();
 	if (!n) choosingNext = false;
-	const key = JSON.stringify([n, choosingNext]);
+	const key = JSON.stringify([n, choosingNext, houseOpen]);
 	if (key === lastNext) return;
 	lastNext = key;
 	nextEl.hidden = !n;
@@ -1229,7 +1305,8 @@ function renderNext() {
 		render();
 	};
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${n.board}-player board, ${modeName(n.board, n.mode)}`));
+	const changed = JSON.stringify(houseOf(n.house)) !== JSON.stringify(LR.HOUSE);
+	what.append(document.createTextNode("Next game: "), el("b", null, `${n.board}-player board, ${modeName(n.board, n.mode)}${changed ? ", house rules" : ""}`));
 	const line = el("div", "lu-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
@@ -1258,7 +1335,7 @@ function renderNext() {
 		btn.onclick = () => pickNext({ mode });
 		modes.append(btn);
 	}
-	nextEl.replaceChildren(line, boards, modes);
+	nextEl.replaceChildren(line, boards, modes, houseBlock(n.house, (house) => pickNext({ house })));
 }
 
 arcade.on("view", ({ state }) => {
@@ -1267,7 +1344,7 @@ arcade.on("view", ({ state }) => {
 	seatCols = arcade.seatColors?.(state.seats ?? []) ?? [];
 	// The table played, remembered on the host's device for its next card tap.
 	if (state.phase === "play" && arcade.isHost()) {
-		const table = { n: state.seats.length, board: state.board, mode: state.mode };
+		const table = { n: state.seats.length, board: state.board, mode: state.mode, house: state.house };
 		if (JSON.stringify(table) !== JSON.stringify(lastTable)) {
 			lastTable = table;
 			arcade.send("store.set", { key: "table", value: table });
@@ -1282,7 +1359,7 @@ arcade.on("view", ({ state }) => {
 		shown = clone(state.tokens);
 		shownN = state.last?.n ?? 0;
 		showFace(state.last?.roll || face);
-		if (state.phase === "play" && (!before || before.phase !== "play" || before.match !== state.match)) said.replaceChildren(document.createTextNode(state.last ? "" : "A 6 brings a token out."), el("small", "", "Land on a token to send it home. Stars are safe."));
+		if (state.phase === "play" && (!before || before.phase !== "play" || before.match !== state.match)) said.replaceChildren(document.createTextNode(state.last ? "" : state.house?.leave === 1 ? "A 1 or a 6 brings a token out." : "A 6 brings a token out."), el("small", "", "Land on a token to send it home. Stars are safe."));
 	} else if (state.last.n > shownN) {
 		if (state.last.seat === state.you) {
 			clearTimeout(lostTimer); // ours arrived

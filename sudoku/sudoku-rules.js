@@ -263,10 +263,14 @@
 	 * Places at the end of a race: the winner alone first, then everybody else
 	 * by how many cells they had right, ties sharing a place.
 	 */
-	function standings(players, progress, winner) {
+	function standings(players, progress, winner, out = {}) {
 		const rest = players.filter((id) => id !== winner);
-		const scores = [...new Set(rest.map((id) => progress[id] ?? 0))].sort((a, b) => b - a);
-		const places = scores.map((s) => rest.filter((id) => (progress[id] ?? 0) === s));
+		const by = (ids) => {
+			const scores = [...new Set(ids.map((id) => progress[id] ?? 0))].sort((a, b) => b - a);
+			return scores.map((s) => ids.filter((id) => (progress[id] ?? 0) === s));
+		};
+		// Three mistakes and out: those still in the race above those out.
+		const places = [...by(rest.filter((id) => !out[id])), ...by(rest.filter((id) => out[id]))];
 		return winner ? [[winner], ...places] : places;
 	}
 
@@ -297,6 +301,14 @@
 	// `turn()` names the bot due next and `apply` fills every bot whose time
 	// has come — one poll a second at most, however many bots there are.
 
+	/**
+	 * The host's setting (Lokesh, 2026-12-10): mistakes "unlimited" (the
+	 * default: wrong digits are not marked) or "three" (a wrong digit shows,
+	 * and the third puts that player out of the race).
+	 */
+	const MISTAKES = ["unlimited", "three"];
+	const MISTAKES_OUT = 3;
+
 	const empties = (puzzle) => (puzzle ? [...puzzle].filter((ch) => ch === "0").length : 0);
 	const isGrid = (text) => typeof text === "string" && /^[0-9]{81}$/.test(text);
 
@@ -304,20 +316,27 @@
 	 * The race as managed rules. `host()` names the party's host (the only one
 	 * who deals), `now()` is the host's clock in ms; tests pass their own.
 	 */
-	function race({ host = () => null, now = () => Date.now(), random = Math.random } = {}) {
+	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
 		let s = null;
 		const pace = () => LEVELS[s.level]?.botMs ?? LEVELS.easy.botMs;
 		const nextDue = (from) => from + pace() * (0.6 + random() * 0.8);
 
 		return {
 			init({ seats, seed }) {
+				// The host's choices: the last race's, else the host's phone's last (`last()`).
+				let saved = null;
+				try {
+					saved = s ? { level: s.level, mistakes: s.mistakes } : last();
+				} catch {}
 				s = {
 					match: s?.match ?? 0, // puzzles started in this run
 					phase: "pick", // "pick" | "play" | "over"
 					// A new puzzle is dealt from it (puzzleFor): the server's, in a ranked solo run.
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					start: null, // how the puzzle was dealt: "daily" | "new" | "resume"
-					level: null,
+					level: LEVELS[saved?.level] ? saved.level : "easy", // the host's pick, shown to everyone while picking
+					mistakes: MISTAKES.includes(saved?.mistakes) ? saved.mistakes : "unlimited",
+					out: {}, // id → true: three mistakes, out of this race
 					daily: null, // the date, when it is the daily puzzle
 					puzzle: null, // 81 characters, 0 for empty
 					solution: null,
@@ -336,12 +355,25 @@
 
 			apply({ action, by }) {
 				const a = action ?? {};
+				if (!a.start && ("level" in a || "mistakes" in a)) {
+					if (by !== host()) return "only the host sets up";
+					if (s.phase !== "pick") return "a race is on";
+					if ("level" in a) {
+						if (!LEVELS[a.level]) return "no such level";
+						s.level = a.level;
+					}
+					if ("mistakes" in a) {
+						if (!MISTAKES.includes(a.mistakes)) return "no such setting";
+						s.mistakes = a.mistakes;
+					}
+					return;
+				}
 				if (a.start) {
 					// `start`: "daily", "new", or "resume" (the unfinished one on the
 					// host's phone, which it sends: it is in the host's storage).
 					if (by !== host()) return "only the host deals";
 					if (s.phase !== "pick") return "a race is on";
-					const level = LEVELS[a.level] ? a.level : "easy";
+					const level = LEVELS[a.level] ? a.level : LEVELS[s.level] ? s.level : "easy";
 					let made;
 					let daily = null;
 					if (a.start === "resume") {
@@ -371,6 +403,7 @@
 						progress: Object.fromEntries(s.players.map((id) => [id, 0])),
 						times: {},
 						marks: {},
+						out: {},
 						grid: null,
 						winner: null,
 						startedAt: now(),
@@ -382,6 +415,7 @@
 					const { match, right, ms, grid, mistakes, notes } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
 					if (!s.players.includes(by) || s.bots.includes(by)) return "not racing";
+					if (s.out?.[by]) return "out of the race";
 					const total = empties(s.puzzle);
 					s.progress[by] = Math.max(0, Math.min(total, right | 0));
 					// The phone's own count (an older phone sends none): taken as said.
@@ -391,6 +425,12 @@
 						s.grid = isGrid(grid) ? grid : null;
 						s.winner = by;
 						s.phase = "over";
+						return;
+					}
+					if (s.mistakes === "three" && (mistakes | 0) >= MISTAKES_OUT) {
+						s.out = { ...(s.out ?? {}), [by]: true };
+						// Everyone out (bots never err, so a table with bots races on): the race ends, nobody solved it.
+						if (s.players.every((id) => s.out[id])) s.phase = "over";
 					}
 					return;
 				}
@@ -422,6 +462,8 @@
 				match: s.match,
 				phase: s.phase,
 				level: s.level,
+				mistakes: s.mistakes ?? "unlimited",
+				out: { ...(s.out ?? {}) },
 				daily: s.daily,
 				puzzle: s.puzzle,
 				solution: s.solution,
@@ -448,19 +490,19 @@
 			 */
 			result() {
 				if (s.phase !== "over") return null;
-				const ranking = standings(s.players, s.progress, s.winner);
+				const ranking = standings(s.players, s.progress, s.winner, s.out ?? {});
 				// What game.json's achievements and records read (the arcade's
 				// docs/platform.md): the puzzle's level and whether it was the
 				// daily one; each player's own solve, time, mistakes and notes.
 				const facts = { level: s.level, daily: !!s.daily };
 				const seatFacts = Object.fromEntries(
-					s.players.map((id) => [id, { solved: id === s.winner, ...(s.times[id] != null ? { ms: s.times[id] } : {}), ...(s.marks?.[id] ?? {}) }]),
+					s.players.map((id) => [id, { solved: id === s.winner, ...(s.out?.[id] ? { out: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}), ...(s.marks?.[id] ?? {}) }]),
 				);
 				if (s.players.length === 1) {
 					const ms = s.times[s.winner];
 					// The end card's heading, as v1's own said it (the derived one is "GAME OVER").
 					const proof = { start: s.start, level: s.level, daily: s.daily, attempt: s.attempt ?? null, grid: s.grid };
-					return { kind: "coop", ranking, facts, seatFacts, ...(ms != null ? { title: `SOLVED IN ${clock(ms)}`, scores: { [s.winner]: Math.round(ms / 1000) }, proof } : {}) };
+					return { kind: "coop", ranking, facts, seatFacts, ...(ms != null ? { title: `SOLVED IN ${clock(ms)}`, scores: { [s.winner]: Math.round(ms / 1000) }, proof } : s.out?.[s.players[0]] ? { title: "THREE MISTAKES" } : {}) };
 				}
 				return { kind: "ffa", ranking, scores: { ...s.progress }, facts, seatFacts };
 			},
@@ -478,7 +520,7 @@
 	}
 
 	globalThis.sudokuRules = {
-		CELLS, PEERS, UNITS, LEVELS, LEVEL_IDS, ATTEMPTS, candidates, countSolutions, solve, solvesWithSingles, generate, streamOf, fullGrid,
+		CELLS, PEERS, UNITS, MISTAKES, MISTAKES_OUT, LEVELS, LEVEL_IDS, ATTEMPTS, candidates, countSolutions, solve, solvesWithSingles, generate, streamOf, fullGrid,
 		seedKey, dailyKey, solutionFor,
 		dailyPuzzle, puzzleFor, rngFrom, hashString, toText, fromText, today, clock, standings, clearNotes, empties, race,
 	};
