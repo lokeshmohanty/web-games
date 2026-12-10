@@ -780,11 +780,13 @@ console.log("\nthe host's settings: the round's length and bombs (Lokesh, 2026-1
 	check("…the bot scored", (short.v.scores.bot_1 ?? 0) > 0);
 	check("…a tap after its bell is refused", typeof short.g.apply({ action: { tap: { b: null, t: 30_000, n: 99 } }, by: "host" }) === "string");
 	check("…and the end card says it", short.g.result().details.some((d) => d.label === "Round" && d.value === "30 s"));
+	check("…its bests are the 30 s round's (game.json records by facts.round)", short.g.result().facts.round === "30 s round" && short.g.result().facts.len === 30, JSON.stringify(short.g.result().facts));
 
 	const long = playOut([{ len: 90_000 }]);
 	check("90 s: 90 s of ticks and the grace, the frenzy the last 10", long.v.phase === "over" && long.ticks === (COUNT_MS + 90_000 + R.GRACE_MS) / 100 && spawnInterval(80_000, 2, 90_000) < spawnInterval(79_999, 2, 90_000) * 0.75, `${long.ticks} ticks`);
 
 	const withBombs = playOut([]);
+	check("a default round's bests are the 60 s round's, where the ones from before the option are kept (game.json ungrouped)", withBombs.g.result().facts.round === "60 s round");
 	const none = playOut([{ bombs: false }]);
 	check("bombs on: bombs rise", withBombs.bombs > 5, `${withBombs.bombs}`);
 	check("bombs off: not one bomb all round", none.v.bombs === false && none.bombs === 0 && none.g.snapshot().stats.golden + Object.values(none.g.snapshot().stats.popped).reduce((a, b) => a + b, 0) > 0);
