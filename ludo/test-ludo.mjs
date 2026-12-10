@@ -29,7 +29,7 @@ const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
  * die's faces in order (then the seeded die). `tokens` (by seat), when given,
  * replace where the tokens stand.
  */
-function table(ids, { board = 4, mode = "ffa", rolls = [], tokens = null, first = ids[0], seed = 7 } = {}) {
+function table(ids, { board = 4, mode = "ffa", house = null, rolls = [], tokens = null, first = ids[0], seed = 7 } = {}) {
 	const queue = [...rolls];
 	let seeded = null;
 	const g = game({
@@ -42,6 +42,7 @@ function table(ids, { board = 4, mode = "ffa", rolls = [], tokens = null, first 
 	g.init({ seats: seatsOf(...ids), opts: {}, seed, match: 0, first });
 	if (board !== g.view({ seat: null }).board) g.apply({ action: { board }, by: ids[0] });
 	if (mode !== "ffa") check(`(set up: ${mode} on the ${board}-player board)`, g.apply({ action: { mode }, by: ids[0] }) === undefined);
+	if (house) check(`(house rules: ${JSON.stringify(house)})`, g.apply({ action: { house }, by: ids[0] }) === undefined);
 	g.apply({ action: { start: true }, by: ids[0] });
 	if (tokens) {
 		const snap = g.snapshot();
@@ -415,6 +416,82 @@ console.log("\nthe next game: changed at the end, for the next game only");
 	})());
 }
 
+console.log("\nhouse rules: the classic by default, the host's choice at the setup");
+{
+	const H = geometry(4).HOME;
+	const g = game();
+	g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 3, match: 0, first: "pA" });
+	check("the default: a capture rolls again, a 6 to leave, three 6s lose the turn, four tokens", JSON.stringify(g.view({ seat: null }).house) === JSON.stringify({ capture: true, leave: 6, three: true, tokens: 4 }));
+	const gh = game({ isHost: (id) => id === "pA" });
+	gh.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 3, match: 0 });
+	check("…a guest's pick is refused", gh.apply({ action: { house: { tokens: 2 } }, by: "pB" }) === "the host sets up the game" && gh.view({ seat: null }).house.tokens === 4);
+	check("an unknown choice is refused", g.apply({ action: { house: { tokens: 3 } }, by: "pA" }) === "no such house rule" && g.apply({ action: { house: { fly: true } }, by: "pA" }) === "no such house rule");
+	g.apply({ action: { house: { tokens: 2 } }, by: "pA" });
+	check("two tokens: the view carries the choice, every phone sees it, two in each yard", g.view({ seat: "pB" }).house.tokens === 2 && g.view({ seat: null }).tokens.every((t) => t.length === 2));
+	g.apply({ action: { start: true }, by: "pA" });
+	check("…and the game starts with two each", g.view({ seat: null }).tokens.every((t) => t.length === 2 && t.every((p) => p === -1)));
+
+	// Two tokens: both home finishes, and the exact roll still counts.
+	const two = table(["pA", "pB"], { house: { tokens: 2 }, tokens: [[H, H - 3], [5, -1]], rolls: [3] });
+	roll(two.g, "pA");
+	check("two tokens: the second home finishes the game", two.v().over && two.v().winner === 0 && two.g.result()?.ranking[0][0] === "pA" && two.g.result().seatFacts.pA.finished === true);
+	const t2 = table(["pA", "pB"], { house: { tokens: 2 }, rolls: [6] });
+	roll(t2.g, "pA");
+	check("…a token number past the second is refused", t2.g.apply({ action: { token: 2 }, by: "pA" }) !== undefined);
+
+	// Leave on a 1 or a 6.
+	const one = table(["pA", "pB"], { house: { leave: 1 }, rolls: [1] });
+	roll(one.g, "pA");
+	check("leave on a 1: a 1 brings a token out to its start", one.v().tokens[0].filter((p) => p === 0).length === 1 && one.v().last.move?.from === -1);
+	check("…and does not roll again: the turn passes", one.g.turn()[0] === "pB");
+	const six = table(["pA", "pB"], { house: { leave: 1 }, rolls: [6] });
+	roll(six.g, "pA");
+	check("…a 6 still brings one out, and rolls again", six.v().tokens[0].includes(0) && six.g.turn()[0] === "pA");
+	const classic = table(["pA", "pB"], { rolls: [1] });
+	roll(classic.g, "pA");
+	check("the classic: a 1 cannot leave the yard", classic.v().last.pass && classic.v().tokens[0].every((p) => p === -1));
+	const pickOne = table(["pA", "pB"], { house: { leave: 1 }, tokens: [[10, -1, -1, -1], [-1, -1, -1, -1]], rolls: [1] });
+	roll(pickOne.g, "pA");
+	check("…with a token out too, a 1 is a choice: out of the yard, or on 1", pickOne.v().stage === "move" && pickOne.v().moves.length === 2 && pickOne.v().moves.some((m) => m.from === -1 && m.to === 0));
+
+	// A capture does not roll again.
+	const cap = table(["pA", "pB"], { house: { capture: false }, tokens: [[26, 56, 56, 56], [3, -1, -1, -1]], rolls: [3] });
+	roll(cap.g, "pA");
+	check("a capture without its roll again: the token goes home, the turn passes", cap.v().tokens[1][0] === -1 && cap.g.turn()[0] === "pB");
+	const cap6 = table(["pA", "pB"], { house: { capture: false }, tokens: [[23, 56, 56, 56], [3, -1, -1, -1]], rolls: [6] });
+	roll(cap6.g, "pA");
+	check("…a capture on a 6 still rolls again, for the 6", cap6.v().tokens[1][0] === -1 && cap6.g.turn()[0] === "pA");
+	const capBot = table(["botA", "botB"], { house: { capture: false }, tokens: [[26, 56, 56, 56], [3, -1, -1, -1]], rolls: [3] });
+	capBot.g.apply({ action: { turn: true }, by: "botA" });
+	check("…a bot's turn ends after its capture too", capBot.v().log.filter((e) => e.seat === 0).length === 1 && capBot.g.turn()[0] === "botB");
+
+	// Three 6s off.
+	const many = table(["pA", "pB"], { house: { three: false }, tokens: [[10, -1, -1, 56], [-1, -1, -1, -1]], rolls: [6] });
+	for (let k = 0; k < 4; k++) {
+		if (k) many.more(6);
+		roll(many.g, "pA");
+		many.g.apply({ action: { token: 0 }, by: "pA" });
+	}
+	check("three 6s off: four 6s in a row all move, and the player rolls again", many.v().tokens[0][0] === 34 && many.g.turn()[0] === "pA" && !many.v().log.some((e) => e.lost), many.v().tokens[0]);
+
+	// Kept: PLAY AGAIN, the device's last table, the next game.
+	g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 4, match: 1, first: "pB" });
+	check("PLAY AGAIN keeps the house rules", g.view({ seat: null }).house.tokens === 2 && g.view({ seat: null }).tokens.every((t) => t.length === 2));
+	const fresh = game({ last: () => ({ n: 2, board: 4, mode: "ffa", house: { capture: false, leave: 1, three: false, tokens: 2 } }) });
+	fresh.init({ seats: seatsOf("pA", "bot_1"), opts: {}, seed: 3, match: 0 });
+	check("one person and bots: straight in with the device's last house rules", fresh.view({ seat: null }).phase === "play" && JSON.stringify(fresh.view({ seat: null }).house) === JSON.stringify({ capture: false, leave: 1, three: false, tokens: 2 }));
+	const junk = game({ last: () => ({ n: 2, board: 4, mode: "ffa", house: { tokens: 9, leave: "x" } }) });
+	junk.init({ seats: seatsOf("pA", "bot_1"), opts: {}, seed: 3, match: 0 });
+	check("…a stored choice that makes no sense is the default", JSON.stringify(junk.view({ seat: null }).house) === JSON.stringify({ capture: true, leave: 6, three: true, tokens: 4 }));
+	const end = table(["pA", "pB"], { tokens: [[H, H, H, H - 1], [5, -1, -1, -1]], rolls: [1] });
+	roll(end.g, "pA");
+	check("(the game is over)", end.v().over);
+	check("the next game: house rules too", end.g.setNext({ house: { tokens: 2, three: false } }) === undefined && end.g.nextGame().house.tokens === 2 && end.g.nextGame().house.three === false && end.g.nextGame().house.capture === true);
+	check("…an unknown one is refused", end.g.setNext({ house: { tokens: 5 } }) === "no such house rule");
+	end.g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 9, match: 1, first: "pB" });
+	check("…and PLAY AGAIN starts on them", end.v().phase === "play" && end.v().house.tokens === 2 && end.v().house.three === false && end.v().tokens.every((t) => t.length === 2));
+}
+
 console.log("\nskipping a turn");
 {
 	const { g } = table(["pA", "pB", "bot_1"]);
@@ -459,11 +536,12 @@ console.log("\nwho rolls first goes round the table");
 // ------------------------------------------------------------------- bots
 
 /** Bots on every seat, played to the end: { over, steps, result, bad }. */
-function botGame(ids, { board, mode = "ffa", seed }) {
+function botGame(ids, { board, mode = "ffa", house = null, seed }) {
 	const g = game();
 	g.init({ seats: seatsOf(...ids), opts: {}, seed, match: 0 });
 	if (board !== g.view({ seat: null }).board) g.apply({ action: { board }, by: ids[0] });
 	if (mode !== "ffa") g.apply({ action: { mode }, by: ids[0] });
+	if (house) g.apply({ action: { house }, by: ids[0] });
 	g.apply({ action: { start: true }, by: ids[0] });
 	let steps = 0;
 	let bad = null;
@@ -517,6 +595,19 @@ console.log("\nbots finish games, every board and mode");
 		const places = mode === "ffa" ? runs.every((r) => r.view.done.length === placesOf(n)) : runs.every((r) => r.view.winners != null);
 		check(`${n} bots, ${board}-player board, ${mode}: every game ends, everyone ranked, each bot move a whole turn (${runs.map((r) => r.steps).join(", ")} turns)`, ok && kinds && places, runs.map((r) => r.bad || (r.over ? "" : "unfinished")).join("; "));
 	}
+	// Every house rule off the classic: bots still finish every game.
+	for (const house of [{ tokens: 2 }, { leave: 1 }, { capture: false }, { three: false }, { capture: false, leave: 1, three: false, tokens: 2 }])
+		for (const [n, board, mode] of [
+			[4, 4, "ffa"],
+			[4, 4, "pairs"],
+			[6, 6, "trios"],
+		]) {
+			const ids = Array.from({ length: n }, (_, i) => `bot_${i}`);
+			const runs = [11, 22].map((seed) => botGame(ids, { board, mode, house, seed }));
+			const ok = runs.every((r) => r.over && !r.bad && r.result && r.result.ranking.flat().sort().join() === [...ids].sort().join());
+			const count = runs.every((r) => r.view.tokens.every((t) => t.length === (house.tokens ?? 4)));
+			check(`house ${JSON.stringify(house)}, ${n} bots, ${board}-player board, ${mode}: every game ends, everyone ranked (${runs.map((r) => r.steps).join(", ")} turns)`, ok && count, runs.map((r) => r.bad || (r.over ? "" : "unfinished")).join("; "));
+		}
 	const p = table(["pA", "bot_1"]);
 	check("a person cannot have their turn played for them", p.g.apply({ action: { turn: true }, by: "pA" }) === "tap the die to roll");
 	// The bot plays better than chance: against a bot that picks its first legal move, it wins most games.
