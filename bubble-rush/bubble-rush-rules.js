@@ -677,7 +677,9 @@
 						{ popped: s.stats.popped[id] ?? 0, streak: s.stats.best[id] ?? 0, bombs: s.stats.bombs[id] ?? 0, misses: s.stats.misses[id] ?? 0, golden: s.stats.goldenBy?.[id] ?? 0 },
 					]),
 				);
-				const facts = { mode: s.mode, len: LEN() / 1000, bombs: s.bombs !== false };
+				// `round` groups the bests by the round's length (game.json's
+				// records "by"), worded as the arcade shows a group.
+				const facts = { mode: s.mode, len: LEN() / 1000, round: `${LEN() / 1000} s round`, bombs: s.bombs !== false };
 				const details = [
 					{ label: "Mode", value: modeName(s.mode) },
 					...(LEN() !== ROUND_MS || s.bombs === false ? [{ label: "Round", value: `${LEN() / 1000} s${s.bombs === false ? ", no bombs" : ""}` }] : []),

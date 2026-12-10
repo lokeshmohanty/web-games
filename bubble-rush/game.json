@@ -33,6 +33,8 @@
       "title": "Best score",
       "of": "score",
       "best": "max",
+      "by": "facts.round",
+      "ungrouped": "60 s round",
       "unit": "points"
     },
     {
@@ -40,6 +42,8 @@
       "title": "Best streak",
       "of": "facts.streak",
       "best": "max",
+      "by": "facts.round",
+      "ungrouped": "60 s round",
       "unit": "pops"
     },
     {
