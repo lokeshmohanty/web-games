@@ -43,6 +43,20 @@
 // prints each table's minutes. Up to TRIES boards are dealt and the one
 // nearest the target kept, so the deal always ends; it takes a few
 // milliseconds, once a match.
+//
+// ## The host's options (Lokesh, 2026-12-10)
+//
+// Picked at the setup, before a party's first game with friends (and at the
+// end, "Next game · CHANGE"); the classic is the default:
+//
+//   - **finishing**: exactly 100 (default), or bounce back — a roll past 100
+//     counts back down from it (97 + 6: 100, then back to 97), and a snake's
+//     head or a ladder's foot it lands on is taken;
+//   - **board**: balanced (default), more snakes, or more ladders. Each deals
+//     to the same fairness rules, tuned the same way to its own target
+//     (KINDS): more snakes about 48-56 rolls for one token, more ladders
+//     about 25-30, balanced the 37-43 above. The climb is measured with the
+//     finishing rule in play, so a bouncing board is tuned as it plays.
 
 // ## The moves
 //
@@ -50,7 +64,8 @@
 // heir rolls on from it). A roll moves the token that many squares; the
 // tokens start off the board, so a first roll of 4 lands on 4. A foot of a
 // ladder climbs it, a snake's head slides down it. **100 needs the exact
-// roll**: a roll that would pass it leaves the token where it is (no bounce).
+// roll**: a roll that would pass it leaves the token where it is (no bounce;
+// the host may pick bounce back, above).
 // No extra turn for a 6. Tokens share squares; nobody is knocked off. A
 // token home on 100 rolls no more. The places go in the order tokens reach
 // 100; everyone still on the board is placed by how far up they got; a
@@ -70,6 +85,21 @@
 	const LADDERS = [5, 9];
 	const SIMS = 240;
 	const TRIES = 30;
+	/**
+	 * Each board the host may pick: the counts it starts from, the ranges
+	 * the tuning moves them in, and the rolls it aims for (and holds the
+	 * measure to). Balanced is the classic above; the others lean one way.
+	 */
+	const KINDS = {
+		balanced: { snakes: 8, ladders: 7, SNAKES, LADDERS, ROLLS, MIN_ROLLS, MAX_ROLLS },
+		snakes: { snakes: 10, ladders: 6, SNAKES: [9, 12], LADDERS: [4, 7], ROLLS: [48, 56], MIN_ROLLS: 45, MAX_ROLLS: 60 },
+		ladders: { snakes: 5, ladders: 11, SNAKES: [4, 7], LADDERS: [9, 13], ROLLS: [25, 30], MIN_ROLLS: 23, MAX_ROLLS: 32 },
+	};
+	const FINISHES = ["exact", "bounce"];
+	/** The host's options, the classic first. */
+	const OPTS = { finish: "exact", board: "balanced" };
+	/** `o` made whole and sound: anything missing or unknown is the default. */
+	const optsOf = (o) => ({ finish: FINISHES.includes(o?.finish) ? o.finish : OPTS.finish, board: o?.board in KINDS ? o.board : OPTS.board });
 
 	/** A seeded generator: its state is one integer, so it can be kept in a snapshot. */
 	function rng(state) {
@@ -87,13 +117,21 @@
 	/** The square's column, 0 at the left: rows wind, so odd rows run right to left. */
 	const colOf = (sq) => (rowOf(sq) % 2 ? 9 - ((sq - 1) % 10) : (sq - 1) % 10);
 
-	/** Where a token on `pos` ends after rolling `roll` on `jumps` (Map from → to). */
-	function step(pos, roll, jumps) {
-		const land = pos + roll;
-		if (land > SIZE) return { land: pos, to: pos, via: "over" };
+	/**
+	 * Where a token on `pos` ends after rolling `roll` on `jumps` (Map from →
+	 * to). `finish` "bounce": past 100 counts back down from it, `bounce` set.
+	 */
+	function step(pos, roll, jumps, finish = "exact") {
+		let land = pos + roll;
+		let bounce = false;
+		if (land > SIZE) {
+			if (finish !== "bounce") return { land: pos, to: pos, via: "over" };
+			land = 2 * SIZE - land;
+			bounce = true;
+		}
 		const to = jumps.get(land);
-		if (to === undefined) return { land, to: land, via: null };
-		return { land, to, via: to > land ? "ladder" : "snake" };
+		const out = to === undefined ? { land, to: land, via: null } : { land, to, via: to > land ? "ladder" : "snake" };
+		return bounce ? { ...out, bounce } : out;
 	}
 	const jumpsOf = (layout) => new Map([...layout.ladders, ...layout.snakes]);
 	const leans = (a, b) => Math.abs(colOf(a) - colOf(b)) > MAX_LEAN;
@@ -124,7 +162,7 @@
 	const placesOf = (players) => Math.max(1, Math.min(players - 1, players >= 4 ? 3 : 2));
 
 	/** One token's average rolls from the start to 100 on `layout`, on dice from `r`. */
-	function climb(layout, r, sims = SIMS) {
+	function climb(layout, r, sims = SIMS, finish = "exact") {
 		const jumps = jumpsOf(layout);
 		let rolls = 0;
 		for (let g = 0; g < sims; g++) {
@@ -132,7 +170,7 @@
 			let n = 0;
 			while (at < SIZE && n < 5000) {
 				n++;
-				at = step(at, r.int(1, 6), jumps).to;
+				at = step(at, r.int(1, 6), jumps, finish).to;
 			}
 			rolls += n;
 		}
@@ -144,7 +182,7 @@
 	 * climb, and `turns`, the average turns of a whole game of `players`
 	 * played for its places (placesOf).
 	 */
-	function measure(layout, players, r, sims = SIMS) {
+	function measure(layout, players, r, sims = SIMS, finish = "exact") {
 		const jumps = jumpsOf(layout);
 		const need = placesOf(players);
 		let turns = 0;
@@ -156,13 +194,13 @@
 				for (let i = 0; i < players && home < need; i++) {
 					if (pos[i] === SIZE) continue;
 					t++;
-					pos[i] = step(pos[i], r.int(1, 6), jumps).to;
+					pos[i] = step(pos[i], r.int(1, 6), jumps, finish).to;
 					if (pos[i] === SIZE) home++;
 				}
 			}
 			turns += t;
 		}
-		return { turns: turns / sims, rolls: climb(layout, r, sims) };
+		return { turns: turns / sims, rolls: climb(layout, r, sims, finish) };
 	}
 
 	/** One candidate board: `snakes` and `ladders` of them, placed at random until they fit the rules. */
@@ -207,25 +245,37 @@
 	 * A fair board from `seed`: { snakes: [[head, tail]…], ladders:
 	 * [[foot, top]…], rolls } — rolls as measured. The same seed always deals
 	 * the same board. (The table's size no longer changes it: play goes on
-	 * for places instead.)
+	 * for places instead.) `opts`: the host's board and finishing (OPTS);
+	 * the classic deals as it always has.
 	 */
-	function layout(seed) {
+	function layout(seed, opts = OPTS) {
+		const { board: kind, finish } = optsOf(opts);
+		const K = KINDS[kind];
 		const r = rng(Math.floor(Number(seed) || 0) ^ 0x51ab1e);
-		let snakes = 8;
-		let ladders = 7;
+		let snakes = K.snakes;
+		let ladders = K.ladders;
 		let best = null;
-		const [lo, hi] = ROLLS;
+		const [lo, hi] = K.ROLLS;
 		const mid = (lo + hi) / 2;
 		for (let i = 0; i < TRIES; i++) {
 			const board = deal(r, snakes, ladders);
 			if (!board) {
-				[snakes, ladders] = [8, 7];
+				[snakes, ladders] = [K.snakes, K.ladders];
 				continue;
 			}
-			const rolls = climb(board, r);
+			const rolls = climb(board, r, SIMS, finish);
 			const off = rolls < lo ? lo - rolls : rolls > hi ? rolls - hi : 0;
 			if (!best || off < best.off || (off === best.off && Math.abs(rolls - mid) < Math.abs(best.rolls - mid))) best = { ...board, rolls, off };
 			if (off === 0) break;
+			if (kind !== "balanced") {
+				// A board that leans: one more of what lengthens it, or one fewer of what shortens it, in its ranges.
+				if (rolls < lo) {
+					if (snakes < K.SNAKES[1]) snakes++;
+					else if (ladders > K.LADDERS[0]) ladders--;
+				} else if (ladders < K.LADDERS[1]) ladders++;
+				else if (snakes > K.SNAKES[0]) snakes--;
+				continue;
+			}
 			// Too short: a snake more or a ladder fewer, keeping them near level; too long, the other way.
 			// Never more than 3 apart: past that, the next deal keeps the counts.
 			if (rolls < lo) {
@@ -240,9 +290,14 @@
 
 	// ----------------------------------------------------------- the rules
 
-	/** The managed rules (docs/sdk-v2.md, Layer 2). */
-	function game() {
-		let s = null; // { match, seats, out, pos, home, need, over, turn, opener, board, dice, last, rolls, snakes, ladders }
+	/**
+	 * The managed rules (docs/sdk-v2.md, Layer 2). `isHost(id)`: who may set
+	 * the game up (the page passes the party's host; tests leave it open).
+	 * `last()`: the host's device's last options, { finish, board } or null
+	 * (the page keeps them in the game's storage).
+	 */
+	function game({ isHost = () => true, last = () => null } = {}) {
+		let s = null; // { match, phase, opts, seed, seats, out, pos, home, need, over, turn, opener, board, dice, last, rolls, snakes, ladders }
 
 		const seatOf = (id) => s.seats.indexOf(id);
 		/** Still rolling: seated, not left, not home. */
@@ -273,8 +328,24 @@
 				}
 				const sd = Math.abs(Math.floor(Number(seed) || 0));
 				if (opener < 0) opener = sd % Math.max(1, ids.length);
+				// The setup only the first time (Lokesh, 2026-11-23): PLAY AGAIN
+				// goes straight in with the last options (or the next game's, picked
+				// at the end), and so does one person with bots, on the options
+				// kept on their phone; friends at a party's first game get the
+				// setup, the last options picked.
+				const prev = s;
+				let saved = null;
+				try {
+					saved = prev ? (prev.next ?? prev.opts) : last();
+				} catch {}
+				const opts = optsOf(saved);
+				const people = seats.filter((p) => !p.bot).length;
+				const straight = prev ? (match ?? 0) > 0 : people <= 1;
 				s = {
-					match: match + 1,
+					match: (match ?? 0) + 1,
+					phase: straight ? "play" : "setup", // "setup" | "play"
+					opts,
+					seed: sd,
 					seats: ids,
 					out: ids.map(() => false),
 					pos: ids.map(() => 0),
@@ -283,7 +354,7 @@
 					over: false,
 					turn: opener,
 					opener: ids[opener] ?? null,
-					board: layout(sd),
+					board: layout(sd, opts),
 					dice: rng(sd ^ 0xd1ce).state(),
 					last: null,
 					rolls: 0,
@@ -294,6 +365,22 @@
 			},
 
 			apply({ action, by }) {
+				const a = action ?? {};
+				if (s.phase === "setup") {
+					if (!isHost(by)) return "the host sets up the game";
+					if ("finish" in a || "board" in a) {
+						if ("finish" in a && !FINISHES.includes(a.finish)) return "no such finish";
+						if ("board" in a && !(a.board in KINDS)) return "no such board";
+						s.opts = { ...s.opts, ...("finish" in a ? { finish: a.finish } : {}), ...("board" in a ? { board: a.board } : {}) };
+						s.board = layout(s.seed, s.opts);
+						return;
+					}
+					if (a.start === true) {
+						s.phase = "play";
+						return;
+					}
+					return "the game has not started";
+				}
 				if (s.over) return "the game is over";
 				const me = seatOf(by);
 				if (me < 0 || s.out[me]) return "you are not playing";
@@ -304,7 +391,7 @@
 				const roll = r.int(1, 6);
 				s.dice = r.state();
 				const from = s.pos[me];
-				const move = step(from, roll, jumpsOf(s.board));
+				const move = step(from, roll, jumpsOf(s.board), s.opts?.finish);
 				s.pos[me] = move.to;
 				s.rolls++;
 				if (move.via === "snake") s.snakes++;
@@ -316,13 +403,15 @@
 					s.home.push(me);
 					place = s.home.length;
 				}
-				s.last = { seat: me, roll, from, land: move.land, to: move.to, via: move.via, n: s.rolls, place };
+				s.last = { seat: me, roll, from, land: move.land, to: move.to, via: move.via, n: s.rolls, place, ...(move.bounce ? { bounce: true } : {}) };
 				settle();
 				if (!s.over) s.turn = after(me);
 			},
 
 			view: ({ seat }) => ({
 				match: s.match,
+				phase: s.phase ?? "play",
+				opts: { ...optsOf(s.opts) },
 				seats: [...s.seats],
 				out: [...s.out],
 				pos: [...s.pos],
@@ -338,14 +427,14 @@
 				rolls: s.rolls,
 			}),
 
-			turn: () => (!s.over ? [s.seats[s.turn]] : []),
+			turn: () => (s.phase !== "setup" && !s.over ? [s.seats[s.turn]] : []),
 
 			// A bot has nothing to decide: it rolls.
-			bot: ({ seat }) => (seatOf(seat) === s.turn && !s.over ? { roll: true } : null),
+			bot: ({ seat }) => (s.phase !== "setup" && seatOf(seat) === s.turn && !s.over ? { roll: true } : null),
 
 			/** The places in the order they were taken, then the rest by how far up they got, then whoever left. */
 			result() {
-				if (!s.over) return null;
+				if (s.phase === "setup" || !s.over) return null;
 				const ids = (list) => list.map((i) => s.seats[i]);
 				const rest = rollers();
 				const levels = [...new Set(rest.map((i) => s.pos[i]))].sort((a, b) => b - a);
@@ -368,7 +457,7 @@
 
 			/** The host chose SKIP TURN for someone away: their roll is passed. */
 			skip() {
-				if (s.over) return false;
+				if (s.phase === "setup" || s.over) return false;
 				s.turn = after(s.turn);
 				return true;
 			},
@@ -381,10 +470,35 @@
 			leave({ seat }) {
 				const i = seatOf(seat);
 				if (i < 0 || s.out[i] || s.over) return false;
+				if (s.phase === "setup") {
+					// Before the start they simply leave the table; who opens stays who it was.
+					const opener = s.opener;
+					for (const k of ["seats", "out", "pos"]) s[k].splice(i, 1);
+					s.need = placesOf(s.seats.length);
+					const o = s.seats.indexOf(opener);
+					s.turn = o >= 0 ? o : i % Math.max(1, s.seats.length);
+					s.opener = s.seats[s.turn] ?? null;
+					return true;
+				}
 				s.out[i] = true;
 				settle();
 				if (!s.over && s.turn === i) s.turn = after(i);
 				return true;
+			},
+
+			/** Not a rule: the next game's options, for the host's page to offer at the end ("Next game: … · CHANGE"). */
+			nextGame: () => ({ ...optsOf(s.next ?? s.opts) }),
+			/**
+			 * Not a rule: pick the next game's finishing or board, once this one
+			 * is over (the platform takes no moves after the end, so the host's
+			 * page calls this on its own rules, which are the live ones). PLAY
+			 * AGAIN starts with it.
+			 */
+			setNext({ finish, board } = {}) {
+				if (s.phase === "setup" || !s.over) return "only once the game is over";
+				if (finish != null && !FINISHES.includes(finish)) return "no such finish";
+				if (board != null && !(board in KINDS)) return "no such board";
+				s.next = optsOf({ ...optsOf(s.next ?? s.opts), ...(finish != null ? { finish } : {}), ...(board != null ? { board } : {}) });
 			},
 
 			snapshot: () => JSON.parse(JSON.stringify(s)),
@@ -394,5 +508,5 @@
 		};
 	}
 
-	globalThis.snakesAndLaddersRules = { SIZE, MIN_SPAN, MAX_LADDER, MAX_SNAKE, MAX_LEAN, ROLLS, MIN_ROLLS, MAX_ROLLS, SNAKES, LADDERS, SECONDS_PER_TURN, rng, rowOf, colOf, step, jumpsOf, unfair, placesOf, climb, measure, deal, layout, game };
+	globalThis.snakesAndLaddersRules = { KINDS, FINISHES, OPTS, optsOf, SIZE, MIN_SPAN, MAX_LADDER, MAX_SNAKE, MAX_LEAN, ROLLS, MIN_ROLLS, MAX_ROLLS, SNAKES, LADDERS, SECONDS_PER_TURN, rng, rowOf, colOf, step, jumpsOf, unfair, placesOf, climb, measure, deal, layout, game };
 })();

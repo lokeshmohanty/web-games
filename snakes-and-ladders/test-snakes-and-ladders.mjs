@@ -10,7 +10,18 @@
 import { readFileSync } from "node:fs";
 
 new Function(readFileSync(new URL("./snakes-and-ladders-rules.js", import.meta.url), "utf8"))();
-const { SIZE, MIN_ROLLS, MAX_ROLLS, SECONDS_PER_TURN, MIN_SPAN, MAX_LADDER, MAX_SNAKE, rng, rowOf, colOf, step, unfair, placesOf, climb, measure, layout, game } = globalThis.snakesAndLaddersRules;
+const { KINDS, OPTS, SIZE, MIN_ROLLS, MAX_ROLLS, SECONDS_PER_TURN, MIN_SPAN, MAX_LADDER, MAX_SNAKE, rng, rowOf, colOf, step, jumpsOf, unfair, placesOf, climb, measure, layout, game: rules } = globalThis.snakesAndLaddersRules;
+/** The rules, with friends' setup passed by START (most checks are about play; "the host's options" tests the setup). */
+const game = (o) => {
+	const g = rules(o);
+	const init = g.init;
+	g.init = (a) => {
+		init(a);
+		const v = g.view({ seat: null });
+		if (v.phase === "setup") g.apply({ action: { start: true }, by: v.seats[0] });
+	};
+	return g;
+};
 
 let failures = 0;
 const check = (label, ok, detail = "") => {
@@ -106,6 +117,103 @@ console.log("\nmoves: the exact roll, snakes and ladders");
 	check("100 needs the exact roll: 97 + 3 wins", step(97, 3, jumps).to === SIZE);
 	check("…97 + 4 stays on 97 (no bounce)", JSON.stringify(step(97, 4, jumps)) === JSON.stringify({ land: 97, to: 97, via: "over" }));
 	check("…99 + 6 stays, 99 + 1 wins", step(99, 6, jumps).to === 99 && step(99, 1, jumps).to === SIZE);
+	check("bounce back: 97 + 6 goes to 100 and back to 97", JSON.stringify(step(97, 6, jumps, "bounce")) === JSON.stringify({ land: 97, to: 97, via: null, bounce: true }));
+	check("…99 + 6 back to 95; the exact roll still wins", step(99, 6, jumps, "bounce").to === 95 && step(97, 3, jumps, "bounce").to === SIZE && !step(97, 3, jumps, "bounce").bounce);
+	const bite = new Map([[96, 70]]);
+	check("…a snake's head bounced onto is taken", JSON.stringify(step(98, 6, bite, "bounce")) === JSON.stringify({ land: 96, to: 70, via: "snake", bounce: true }));
+}
+
+console.log("\nthe host's options: finishing and board");
+{
+	check("the default: exactly 100, a balanced board", JSON.stringify(OPTS) === JSON.stringify({ finish: "exact", board: "balanced" }));
+	check("the classic board is the one it always was: options left out deal the same", JSON.stringify(layout(77)) === JSON.stringify(layout(77, { finish: "exact", board: "balanced" })));
+	// Each board, over many seeds: fair, leaning as named, and climbed in its own target.
+	for (const kind of ["snakes", "ladders"]) {
+		const K = KINDS[kind];
+		const SEEDS = 80;
+		const problems = [];
+		const rolls = [];
+		let snakes = 0;
+		let ladders = 0;
+		for (let seed = 1; seed <= SEEDS; seed++) {
+			const b = layout(seed * 104729, { board: kind });
+			const why = unfair(b);
+			if (why) problems.push(`${seed}: ${why}`);
+			snakes += b.snakes.length;
+			ladders += b.ladders.length;
+			rolls.push(climb(b, rng(seed), 1000));
+		}
+		rolls.sort((a, b) => a - b);
+		const p5 = rolls[Math.floor(SEEDS * 0.05)];
+		const p95 = rolls[Math.floor(SEEDS * 0.95)];
+		check(`more ${kind}: every board fair (${SEEDS} seeds)`, !problems.length, problems.slice(0, 3).join("; "));
+		check(`…${(snakes / SEEDS).toFixed(1)} snakes to ${(ladders / SEEDS).toFixed(1)} ladders`, kind === "snakes" ? snakes > ladders * 1.3 : ladders > snakes * 1.6);
+		check(`…one token climbs in ${K.MIN_ROLLS}-${K.MAX_ROLLS} rolls (90% of boards ${p5.toFixed(1)}-${p95.toFixed(1)}; all ${rolls[0].toFixed(1)}-${rolls.at(-1).toFixed(1)})`, p5 >= K.MIN_ROLLS && p95 <= K.MAX_ROLLS && rolls[0] >= K.MIN_ROLLS - 3 && rolls.at(-1) <= K.MAX_ROLLS + 3);
+	}
+	{
+		// Bounce back, measured as it plays: still the balanced target.
+		const rolls = [];
+		for (let seed = 1; seed <= 60; seed++) rolls.push(climb(layout(seed * 104729, { finish: "bounce" }), rng(seed), 1000, "bounce"));
+		rolls.sort((a, b) => a - b);
+		check(`bounce back on a balanced board: tuned as it plays, ${MIN_ROLLS}-${MAX_ROLLS} rolls (90% ${rolls[3].toFixed(1)}-${rolls[56].toFixed(1)})`, rolls[3] >= MIN_ROLLS - 1 && rolls[56] <= MAX_ROLLS + 1.5);
+		const t0 = performance.now();
+		for (let seed = 0; seed < 30; seed++) layout(seed * 13, { board: ["balanced", "snakes", "ladders"][seed % 3], finish: seed % 2 ? "bounce" : "exact" });
+		const ms = (performance.now() - t0) / 30;
+		check(`dealing any board takes ${ms.toFixed(1)} ms (under 10)`, ms < 10);
+	}
+
+	// The setup: friends at a party's first game; the host picks.
+	const g = rules({ isHost: (id) => id === "pA" });
+	g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 21, match: 0, first: "pA" });
+	let v = g.view({ seat: "pB" });
+	check("friends: the setup, the classic picked, a balanced board shown", v.phase === "setup" && v.opts.finish === "exact" && v.opts.board === "balanced" && !g.turn().length && g.bot({ seat: "pA" }) === null);
+	check("…a guest cannot pick", g.apply({ action: { finish: "bounce" }, by: "pB" }) === "the host sets up the game");
+	check("…nor roll", g.apply({ action: { roll: true }, by: "pA" }) === "the game has not started");
+	check("…an unknown choice is refused", g.apply({ action: { board: "lava" }, by: "pA" }) === "no such board" && g.apply({ action: { finish: "near" }, by: "pA" }) === "no such finish");
+	check("the host picks bounce back and more ladders: every phone's view says so, and the board is dealt again", g.apply({ action: { finish: "bounce" }, by: "pA" }) === undefined && g.apply({ action: { board: "ladders" }, by: "pA" }) === undefined && g.view({ seat: "pB" }).opts.finish === "bounce" && g.view({ seat: "pB" }).opts.board === "ladders" && JSON.stringify(g.view({ seat: null }).board) === JSON.stringify((({ snakes, ladders }) => ({ snakes, ladders }))(layout(21, { finish: "bounce", board: "ladders" }))));
+	g.apply({ action: { start: true }, by: "pA" });
+	v = g.view({ seat: null });
+	check("START: play, pA to roll", v.phase === "play" && g.turn()[0] === "pA");
+	// Bounce in play: on 98, past 100 comes back.
+	const snap = g.snapshot();
+	snap.pos = [98, 0];
+	const jumps = jumpsOf(snap.board);
+	let seed = null;
+	for (let d = 1; d < 4000 && seed == null; d++) {
+		const r = rng(d);
+		const roll = r.int(1, 6);
+		if (roll >= 3 && !jumps.has(200 - 98 - roll)) seed = d;
+	}
+	snap.dice = seed;
+	g.restore({ snapshot: snap });
+	g.apply({ action: { roll: true }, by: "pA" });
+	v = g.view({ seat: null });
+	check(`a roll past 100 bounces back (98 + ${v.last.roll}: on ${v.pos[0]})`, v.last.bounce === true && v.pos[0] === 200 - 98 - v.last.roll && v.pos[0] < 100);
+	// PLAY AGAIN keeps them; one person with bots goes straight in on the phone's last.
+	g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed: 22, match: 1, first: "pB" });
+	check("PLAY AGAIN: straight in, the same options", g.view({ seat: null }).phase === "play" && g.view({ seat: null }).opts.finish === "bounce" && g.view({ seat: null }).opts.board === "ladders");
+	const solo = rules({ last: () => ({ finish: "bounce", board: "snakes" }) });
+	solo.init({ seats: seatsOf("pA", "botB"), opts: {}, seed: 5, match: 0 });
+	check("one person with bots: straight in, on the options kept on the phone", solo.view({ seat: null }).phase === "play" && solo.view({ seat: null }).opts.board === "snakes" && solo.view({ seat: null }).opts.finish === "bounce");
+	const junk = rules({ last: () => ({ finish: 3, board: "x" }) });
+	junk.init({ seats: seatsOf("pA", "botB"), opts: {}, seed: 5, match: 0 });
+	check("…options kept that make no sense: the classic", JSON.stringify(junk.view({ seat: null }).opts) === JSON.stringify(OPTS));
+	// The next game, at the end.
+	const e = rules();
+	e.init({ seats: seatsOf("botA", "botB"), opts: {}, seed: 8, match: 0 });
+	check("a table of bots alone: straight in", e.view({ seat: null }).phase === "play");
+	check("the next game cannot be changed mid-game", e.setNext({ board: "snakes" }) === "only once the game is over");
+	for (let i = 0; i < 3000 && e.turn().length; i++) e.apply({ action: { roll: true }, by: e.turn()[0] });
+	check("…at the end: more snakes, bounce back", e.setNext({ board: "snakes" }) === undefined && e.setNext({ finish: "bounce" }) === undefined && JSON.stringify(e.nextGame()) === JSON.stringify({ finish: "bounce", board: "snakes" }));
+	check("…an unknown one refused", e.setNext({ board: "lava" }) === "no such board");
+	e.init({ seats: seatsOf("botA", "botB"), opts: {}, seed: 9, match: 1 });
+	check("…and PLAY AGAIN starts on them", e.view({ seat: null }).phase === "play" && e.view({ seat: null }).opts.board === "snakes" && e.view({ seat: null }).opts.finish === "bounce");
+	// A guest leaving during the setup.
+	const l = rules();
+	l.init({ seats: seatsOf("pA", "pB", "pC"), opts: {}, seed: 4, match: 0, first: "pB" });
+	l.leave({ seat: "pB" });
+	l.apply({ action: { start: true }, by: "pA" });
+	check("a guest who leaves at the setup leaves the table", l.view({ seat: null }).seats.join() === "pA,pC" && l.turn().length === 1);
 }
 
 console.log("\nthe game: turns, the die, the end");
@@ -254,14 +362,23 @@ console.log("\nwho rolls first, between rematches");
 }
 
 console.log("\nbots finish games");
-for (const n of [2, 4, 6]) {
+for (const [n, opts] of [
+	[2, null],
+	[4, null],
+	[6, null],
+	[3, { finish: "bounce" }],
+	[4, { board: "snakes" }],
+	[4, { board: "ladders", finish: "bounce" }],
+	[6, { board: "snakes", finish: "bounce" }],
+]) {
 	const ids = ["botA", "botB", "botC", "botD", "botE", "botF"].slice(0, n);
 	let done = 0;
 	let longest = 0;
 	let refused = 0;
 	for (let m = 0; m < 10; m++) {
-		const g = game();
-		g.init({ seats: seatsOf(...ids), opts: {}, seed: 300 + m, match: m });
+		const g = game({ last: () => opts });
+		g.init({ seats: seatsOf("pX", ...ids.slice(1)), opts: {}, seed: 300 + m, match: 0 });
+		if (opts && JSON.stringify(g.view({ seat: null }).opts) !== JSON.stringify({ ...OPTS, ...opts })) refused++;
 		let i = 0;
 		for (; i < 3000 && g.turn().length; i++) {
 			const who = g.turn()[0];
@@ -270,7 +387,7 @@ for (const n of [2, 4, 6]) {
 		if (g.result()) done++;
 		longest = Math.max(longest, i);
 	}
-	check(`${n} bots finish all 10 games, no move refused; the longest took ${longest} turns`, done === 10 && refused === 0, `${done}/10, ${refused} refused`);
+	check(`${n} bots${opts ? ` (${JSON.stringify(opts)})` : ""} finish all 10 games, no move refused; the longest took ${longest} turns`, done === 10 && refused === 0, `${done}/10, ${refused} refused`);
 }
 
 console.log("\nfacts for the arcade's achievements: a win by others leaving is not a finish");
