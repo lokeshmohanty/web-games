@@ -14,9 +14,19 @@
 // The board grows only where people play, so a game cannot fill it. After
 // MAX_MARKS marks with no line the game is a draw: nobody reaches that in a
 // real game, but it means every game ends.
+//
+// The host's options (Lokesh, 2026-12-10), picked at the setup before a
+// party's first game with friends (and at the end, "Next game · CHANGE"):
+// the line **to win**, five (default), four or six; and a line **longer**
+// than that: counts (default), or doesn't — exactly that many, so six in a
+// row does not win a game to five (the overline rule).
 
 (() => {
 	const WIN = 5;
+	const WINS = [5, 4, 6];
+	/** The host's options, the classic first: `win` in a row, and whether a `longer` line counts. */
+	const OPTS = { win: 5, longer: true };
+	const optsOf = (o) => ({ win: WINS.includes(o?.win) ? o.win : OPTS.win, longer: typeof o?.longer === "boolean" ? o.longer : OPTS.longer });
 	const MAX_MARKS = 500;
 	const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
 	const AROUND = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
@@ -47,19 +57,30 @@
 		return [...out.values()];
 	}
 
+	/** Each direction's line of `p`'s marks through (x, y), which must be `p`'s: its cells, end to end. */
+	function linesThrough(board, x, y, p) {
+		return DIRS.map(([dx, dy]) => {
+			const cells = [[x, y]];
+			for (let d = 1; board.get(key(x + dx * d, y + dy * d)) === p; d++) cells.push([x + dx * d, y + dy * d]);
+			for (let d = 1; board.get(key(x - dx * d, y - dy * d)) === p; d++) cells.unshift([x - dx * d, y - dy * d]);
+			return cells;
+		});
+	}
 	/**
 	 * The longest line of `p`'s marks through (x, y), which must be `p`'s:
 	 * its cells, end to end. Five or more is a win.
 	 */
 	function lineThrough(board, x, y, p) {
-		let best = [[x, y]];
-		for (const [dx, dy] of DIRS) {
-			const cells = [[x, y]];
-			for (let d = 1; board.get(key(x + dx * d, y + dy * d)) === p; d++) cells.push([x + dx * d, y + dy * d]);
-			for (let d = 1; board.get(key(x - dx * d, y - dy * d)) === p; d++) cells.unshift([x - dx * d, y - dy * d]);
-			if (cells.length > best.length) best = cells;
-		}
-		return best;
+		return linesThrough(board, x, y, p).reduce((best, cells) => (cells.length > best.length ? cells : best));
+	}
+	/**
+	 * The line a mark of `p`'s at (x, y) wins with, under `opts` ({ win,
+	 * longer }): `win` or more in a row, or (longer: false) exactly `win`.
+	 * Null when it wins nothing.
+	 */
+	function winningLine(board, x, y, p, opts = OPTS) {
+		const { win, longer } = optsOf(opts);
+		return linesThrough(board, x, y, p).find((cells) => (longer ? cells.length >= win : cells.length === win)) ?? null;
 	}
 
 	// ------------------------------------------------------------- the bot
@@ -97,10 +118,10 @@
 		[/11|101/, 40, "two"],
 	];
 
-	/** The 9-cell line through (x, y) along (dx, dy), as `p` would see it with a mark at (x, y). */
-	function lineAt(board, x, y, dx, dy, p) {
+	/** The line through (x, y) along (dx, dy), `reach` cells each way, as `p` would see it with a mark at (x, y). */
+	function lineAt(board, x, y, dx, dy, p, reach = 4) {
 		let s = "";
-		for (let d = -4; d <= 4; d++) {
+		for (let d = -reach; d <= reach; d++) {
 			if (d === 0) {
 				s += "1";
 				continue;
@@ -111,14 +132,54 @@
 		return s;
 	}
 
-	/** What a mark of `p`'s at (x, y) is worth to `p`: the best pattern in each direction, summed. */
-	function worth(board, x, y, p) {
-		let total = 0;
-		for (const [dx, dy] of DIRS) {
-			const line = lineAt(board, x, y, dx, dy, p);
-			const hit = PATTERNS.find(([re]) => re.test(line));
-			total += hit ? hit[1] : 1;
+	/**
+	 * What a line (as lineAt sees it, the new mark in the middle) is worth to
+	 * win `n` in a row, `longer` lines counting or not: PATTERNS' scores, read
+	 * off windows through the middle so they hold for any `n` (for five with
+	 * longer lines counting, exactly PATTERNS — test-five-in-a-row.mjs checks
+	 * every line). With `longer` off a window is no threat if a mark of the
+	 * player's own touches it from outside: filling it would make too many.
+	 */
+	function lineWorth(line, n, longer) {
+		const c = (line.length - 1) / 2;
+		const at = (i) => line[i] ?? "2";
+		// Windows of `len` cells holding the middle, none of them another's, clear of an overline.
+		const windows = (len) => {
+			const out = [];
+			for (let a = c - len + 1; a <= c; a++) {
+				const w = line.slice(a, a + len);
+				if (a < 0 || w.length < len || w.includes("2")) continue;
+				if (!longer && (at(a - 1) === "1" || at(a + len) === "1")) continue;
+				out.push(w);
+			}
+			return out;
+		};
+		const ones = (w) => w.split("1").length - 1;
+		const full = windows(n);
+		if (full.some((w) => ones(w) === n)) {
+			// A line of n or more through the middle: with longer lines not counting, only exactly n.
+			let run = 1;
+			for (let i = c - 1; line[i] === "1"; i--) run++;
+			for (let i = c + 1; line[i] === "1"; i++) run++;
+			if (longer || run === n) return PATTERNS[0][1];
 		}
+		const wide = windows(n + 1).filter((w) => w[0] === "0" && w[n] === "0");
+		if (wide.some((w) => ones(w) === n - 1)) return PATTERNS[1][1]; // open four
+		if (full.some((w) => ones(w) === n - 1)) return PATTERNS[2][1]; // four
+		const three = wide.filter((w) => ones(w) === n - 2).map((w) => w.slice(1, n).indexOf("0"));
+		if (three.some((z) => z === 0 || z === n - 2)) return PATTERNS[3][1]; // open three
+		if (three.length) return PATTERNS[4][1]; // split three
+		if (full.some((w) => ones(w) === n - 2)) return PATTERNS[5][1]; // three
+		if (n - 3 >= 2 && full.some((w) => w[0] === "0" && w[n - 1] === "0" && ones(w) === n - 3)) return PATTERNS[6][1]; // open two
+		if (/11|101/.test(line.slice(c - (n - 1), c + n))) return PATTERNS[7][1]; // two
+		return 1;
+	}
+
+	/** What a mark of `p`'s at (x, y) is worth to `p`: the best pattern in each direction, summed. `opts`: the line to win. */
+	function worth(board, x, y, p, opts = OPTS) {
+		const { win, longer } = optsOf(opts);
+		let total = 0;
+		for (const [dx, dy] of DIRS) total += lineWorth(lineAt(board, x, y, dx, dy, p, win + 1), win, longer);
 		return total;
 	}
 
@@ -146,7 +207,7 @@
 	const TIRED_FROM = 120;
 	const TIRED_SPAN = 120;
 	const TIRED_MIN = 0.02;
-	function botCell(marks, me, order, salt = 0) {
+	function botCell(marks, me, order, salt = 0, opts = OPTS) {
 		const board = boardOf(marks);
 		const cells = legalCells(board);
 		if (cells.length === 1) return cells[0];
@@ -155,9 +216,9 @@
 		const tired = Math.max(TIRED_MIN, 1 - Math.max(0, marks.length - TIRED_FROM) / TIRED_SPAN);
 		let best = null;
 		for (const [x, y] of cells) {
-			let value = worth(board, x, y, me) * 1.1;
+			let value = worth(board, x, y, me, opts) * 1.1;
 			if (next !== undefined) {
-				const w = worth(board, x, y, next);
+				const w = worth(board, x, y, next, opts);
 				value += w >= 1e7 ? 5e6 : w * tired * (w >= 2e5 || !many ? 1 : NEXT_MANY);
 			}
 			value *= 1 + JITTER * hash01(x, y, salt);
@@ -170,9 +231,13 @@
 
 	// ----------------------------------------------------------- the rules
 
-	/** The managed rules (docs/sdk-v2.md, Layer 2). */
-	function game() {
-		let s = null; // { match, seats, out, turn, opener, marks, last, winner, line, moves }
+	/**
+	 * The managed rules (docs/sdk-v2.md, Layer 2). `isHost(id)`: who may set
+	 * the game up (the page passes the party's host; tests leave it open).
+	 * `last()`: the host's device's last options, { win, longer } or null.
+	 */
+	function game({ isHost = () => true, last = () => null } = {}) {
+		let s = null; // { match, phase, opts, seats, out, turn, opener, marks, last, winner, line, moves }
 
 		const playing = () => s.seats.map((_, i) => i).filter((i) => !s.out[i]);
 		/** The next seat on from `i` still playing. */
@@ -204,10 +269,36 @@
 					opener = prev >= 0 ? (prev + 1) % ids.length : Math.max(0, was) % ids.length;
 				}
 				if (opener < 0) opener = Math.abs(Math.floor(Number(seed) || 0)) % Math.max(1, ids.length);
-				s = { match: match + 1, seed: Math.floor(Number(seed) || 0) % 1e9, seats: ids, out: ids.map(() => false), turn: opener, opener: ids[opener] ?? null, marks: [], last: null, winner: null, line: null, moves: 0 };
+				// The setup only the first time (Lokesh, 2026-11-23): PLAY AGAIN
+				// goes straight in on the same options (or the next game's, picked
+				// at the end), one person with bots on the options kept on their
+				// phone; friends at a party's first game get the setup.
+				const prev = s;
+				let saved = null;
+				try {
+					saved = prev ? (prev.next ?? prev.opts) : last();
+				} catch {}
+				const people = seats.filter((p) => !p.bot).length;
+				const straight = prev ? (match ?? 0) > 0 : people <= 1;
+				s = { phase: straight ? "play" : "setup", opts: optsOf(saved), match: (match ?? 0) + 1, seed: Math.floor(Number(seed) || 0) % 1e9, seats: ids, out: ids.map(() => false), turn: opener, opener: ids[opener] ?? null, marks: [], last: null, winner: null, line: null, moves: 0 };
 			},
 
 			apply({ action, by }) {
+				if (s.phase === "setup") {
+					const a = action ?? {};
+					if (!isHost(by)) return "the host sets up the game";
+					if ("win" in a || "longer" in a) {
+						if ("win" in a && !WINS.includes(a.win)) return "four, five or six in a row";
+						if ("longer" in a && typeof a.longer !== "boolean") return "a longer line counts or it doesn't";
+						s.opts = optsOf({ ...s.opts, ...a });
+						return;
+					}
+					if (a.start === true) {
+						s.phase = "play";
+						return;
+					}
+					return "the game has not started";
+				}
 				if (s.winner !== null) return "the game is over";
 				const me = seatOf(by);
 				if (me < 0 || s.out[me]) return "you are not playing";
@@ -223,8 +314,8 @@
 				board.set(key(x, y), me);
 				s.moves++;
 				s.last = [x, y];
-				const line = lineThrough(board, x, y, me);
-				if (line.length >= WIN) {
+				const line = winningLine(board, x, y, me, s.opts);
+				if (line) {
 					s.winner = me;
 					s.line = line;
 				} else if (s.marks.length >= MAX_MARKS) s.winner = -1;
@@ -233,6 +324,8 @@
 
 			view: ({ seat }) => ({
 				match: s.match,
+				phase: s.phase ?? "play",
+				opts: optsOf(s.opts),
 				seats: [...s.seats],
 				out: [...s.out],
 				turn: s.turn,
@@ -244,17 +337,17 @@
 				moves: s.moves,
 			}),
 
-			turn: () => (s.winner === null && playing().length >= 2 ? [s.seats[s.turn]] : []),
+			turn: () => (s.phase !== "setup" && s.winner === null && playing().length >= 2 ? [s.seats[s.turn]] : []),
 
 			bot: ({ seat }) => {
 				const me = seatOf(seat);
-				if (me < 0 || me !== s.turn || s.winner !== null) return null;
-				const [x, y] = botCell(s.marks, me, orderFrom(me), s.moves * 31 + s.seed);
+				if (s.phase === "setup" || me < 0 || me !== s.turn || s.winner !== null) return null;
+				const [x, y] = botCell(s.marks, me, orderFrom(me), s.moves * 31 + s.seed, s.opts);
 				return { x, y };
 			},
 
 			result() {
-				if (s.winner === null) return null;
+				if (s.phase === "setup" || s.winner === null) return null;
 				const all = s.seats.filter(Boolean);
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				const facts = { moves: s.moves, line: s.line?.length ?? 0 };
@@ -267,7 +360,7 @@
 
 			/** The host chose SKIP TURN for someone away: the turn passes on. */
 			skip() {
-				if (s.winner !== null) return false;
+				if (s.phase === "setup" || s.winner !== null) return false;
 				s.turn = after(s.turn);
 				return true;
 			},
@@ -276,11 +369,30 @@
 			leave({ seat }) {
 				const i = seatOf(seat);
 				if (i < 0 || s.out[i] || s.winner !== null) return false;
+				if (s.phase === "setup") {
+					// Before the start they simply leave the table; who opens stays who it was.
+					s.seats.splice(i, 1);
+					s.out.splice(i, 1);
+					const o = s.seats.indexOf(s.opener);
+					s.turn = o >= 0 ? o : i % Math.max(1, s.seats.length);
+					s.opener = s.seats[s.turn] ?? null;
+					return true;
+				}
 				s.out[i] = true;
 				const left = playing();
 				if (left.length === 1) s.winner = left[0];
 				else if (s.turn === i) s.turn = after(i);
 				return true;
+			},
+
+			/** Not a rule: the next game's options, for the host's page to offer at the end ("Next game: … · CHANGE"). */
+			nextGame: () => optsOf(s.next ?? s.opts),
+			/** Not a rule: pick the next game's options once this one is over (the host's page, on its own live rules); PLAY AGAIN starts with them. */
+			setNext({ win, longer } = {}) {
+				if (s.phase === "setup" || s.winner === null) return "only once the game is over";
+				if (win != null && !WINS.includes(win)) return "four, five or six in a row";
+				if (longer != null && typeof longer !== "boolean") return "a longer line counts or it doesn't";
+				s.next = optsOf({ ...optsOf(s.next ?? s.opts), ...(win != null ? { win } : {}), ...(longer != null ? { longer } : {}) });
 			},
 
 			snapshot: () => JSON.parse(JSON.stringify(s)),
@@ -290,5 +402,5 @@
 		};
 	}
 
-	globalThis.fiveInARowRules = { WIN, MAX_MARKS, key, boardOf, legal, legalCells, lineThrough, worth, botCell, game };
+	globalThis.fiveInARowRules = { WIN, WINS, OPTS, optsOf, MAX_MARKS, key, boardOf, legal, legalCells, lineThrough, winningLine, lineWorth, PATTERNS, worth, botCell, game };
 })();
