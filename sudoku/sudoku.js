@@ -10,9 +10,11 @@
 // the heir if the host leaves. This file is the page: the grid this phone
 // solves on, which never leaves it — only "this many cells right" does.
 
-const { CELLS, PEERS, LEVELS, LEVEL_IDS, toText, fromText, today, clock, standings, clearNotes, empties: emptiesIn } = sudokuRules;
+const { CELLS, PEERS, LEVELS, LEVEL_IDS, MISTAKES_OUT, toText, fromText, today, clock, standings, clearNotes, empties: emptiesIn } = sudokuRules;
 
-arcade.managed(sudokuRules.race({ host: () => arcade.party?.host ?? null }));
+// The host's phone's last choices (level, mistakes) open a first race's pick screen.
+let storage = {};
+arcade.managed(sudokuRules.race({ host: () => arcade.party?.host ?? null, last: () => ({ level: storage.level, mistakes: storage.mistakes }) }));
 
 // ------------------------------------------------------------------ chrome
 
@@ -58,6 +60,14 @@ style.textContent = `
 	.su-cell.near { background: var(--surface-2); }
 	.su-cell.same { background: color-mix(in oklch, var(--accent) 16%, transparent); }
 	.su-cell.sel { background: color-mix(in oklch, var(--accent) 32%, transparent); }
+	.su-cell.bad { color: var(--danger); text-decoration: underline wavy; text-decoration-thickness: 1px; }
+	.su-racer.out { opacity: 0.55; }
+	.su-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+	.su-opt > span { font-size: 0.75rem; color: var(--ink-2); letter-spacing: 0.06em; }
+	.su-opt > div { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+	.su-opt button { min-height: 44px; border-radius: 8px; border: 2px solid var(--rule); background: var(--surface);
+		color: var(--ink); font: inherit; font-size: 0.85rem; cursor: pointer; }
+	.su-opt button.on { border-color: var(--accent); color: var(--accent); }
 	.su-notes { position: absolute; inset: 1px; display: grid; grid-template-columns: repeat(3, 1fr);
 		font-size: var(--su-note, 0.55rem); color: var(--ink-2); line-height: 1; }
 	.su-notes span { display: flex; align-items: center; justify-content: center; }
@@ -139,9 +149,8 @@ function setHud(parts) {
 // `state` is this phone's view of the race: which puzzle, and how far each
 // racer has got. The digits a player has typed are theirs alone (`board`).
 
-let state = { match: 0, phase: "pick", level: null, daily: null, puzzle: null, solution: null, progress: {}, times: {}, winner: null, players: [] };
+let state = { match: 0, phase: "pick", level: null, mistakes: "unlimited", out: {}, daily: null, puzzle: null, solution: null, progress: {}, times: {}, winner: null, players: [] };
 
-let storage = {};
 const store = {
 	get: (key) => storage[key],
 	set(key, value) {
@@ -163,6 +172,9 @@ const isHost = () => arcade.isHost();
 const nameOf = (id) => arcade.party?.members.find((m) => m.id === id)?.name ?? "Player";
 const players = () => state.players;
 const playing = () => players().includes(me());
+/** Three mistakes and out: this phone's player is out of the race. */
+const isOut = () => !!state.out?.[me()];
+const strict = () => state.mistakes === "three";
 const empties = () => emptiesIn(state.puzzle);
 
 // --------------------------------------------------------------- the board
@@ -225,7 +237,7 @@ function report() {
 /** Write `digit` in the selected cell (0 erases). A tap of the digit already there takes it out; a drop (`keep`) leaves it. */
 function place(digit, { keep = false } = {}) {
 	if (!board || state.phase !== "play" || !playing() || selected < 0 || board.given[selected]) return;
-	if (board.solvedMs != null) return;
+	if (board.solvedMs != null || isOut() || (strict() && board.mistakes >= MISTAKES_OUT)) return;
 	if (notesMode && digit) {
 		if (board.entries[selected]) return;
 		board.notes[selected] ^= 1 << digit;
@@ -256,7 +268,7 @@ function move(dr, dc) {
 function startPuzzle(how) {
 	if (!isHost()) return;
 	const saved = store.get("current");
-	arcade.act({ start: how, level, ...(how === "resume" ? { resume: saved } : {}) });
+	arcade.act({ start: how, level: state.level ?? level, ...(how === "resume" ? { resume: saved } : {}) });
 }
 
 /** Whatever just changed in `state`, catch the board and the screen up. */
@@ -298,15 +310,15 @@ function finish() {
 	}
 
 	const winnerName = state.winner === self ? "You" : nameOf(state.winner);
-	const title = solo ? `SOLVED IN ${clock(mine ?? 0)}` : state.winner === self ? "YOU WIN!" : `${winnerName.toUpperCase()} WINS`;
+	const title = !state.winner ? "THREE MISTAKES" : solo ? `SOLVED IN ${clock(mine ?? 0)}` : state.winner === self ? "YOU WIN!" : `${winnerName.toUpperCase()} WINS`;
 	overlay.replaceChildren(el("h1", null, title));
 	if (!solo) {
-		for (const slot of standings(players(), state.progress, state.winner)) {
+		for (const slot of standings(players(), state.progress, state.winner, state.out ?? {})) {
 			for (const id of slot) {
 				const name = id === self ? "You" : nameOf(id);
 				overlay.append(el("p", null, id === state.winner
 					? `${name} — solved${state.times[id] != null ? ` in ${clock(state.times[id])}` : ""}`
-					: `${name} — ${state.progress[id] ?? 0} of ${empties()}`));
+					: `${name} — ${state.progress[id] ?? 0} of ${empties()}${state.out?.[id] ? " · out" : ""}`));
 			}
 		}
 	}
@@ -321,8 +333,10 @@ function renderPick() {
 	wrap.replaceChildren();
 	const pick = el("div", "su-pick");
 	pick.append(el("h2", null, "Sudoku"));
+	const shown = LEVELS[state.level] ? state.level : level;
 	if (!isHost()) {
 		pick.append(el("div", "su-hint", "The host is picking a puzzle. Everybody gets the same one — first to finish wins."));
+		pick.append(el("div", "su-hint su-chosen", `${LEVELS[shown].label} · ${strict() ? "three mistakes and you're out" : "unlimited mistakes"}`));
 		wrap.append(pick);
 		return;
 	}
@@ -331,21 +345,41 @@ function renderPick() {
 		: "Fill every row, column and box with 1 to 9."));
 	const levels = el("div", "su-levels");
 	for (const id of LEVEL_IDS) {
-		const b = el("button", id === level ? "on" : "");
+		const b = el("button", id === shown ? "on" : "");
 		b.type = "button";
+		b.dataset.level = id;
 		b.append(el("span", null, LEVELS[id].label));
 		b.append(el("small", null, best[id] ? `best ${clock(best[id])}` : "—"));
-		b.setAttribute("aria-pressed", String(id === level));
+		b.setAttribute("aria-pressed", String(id === shown));
 		b.addEventListener("click", () => {
 			level = id;
 			store.set("level", level);
+			arcade.act({ level: id });
 			render();
 		});
 		levels.append(b);
 	}
 	pick.append(levels);
+	// The host's option (Lokesh, 2026-12-10): unlimited mistakes, or three and you're out.
+	const opt = el("div", "su-opt");
+	opt.setAttribute("role", "group");
+	opt.setAttribute("aria-label", "Mistakes");
+	const row = el("div");
+	for (const [id, label] of [["unlimited", "UNLIMITED"], ["three", "3 AND OUT"]]) {
+		const b = el("button", state.mistakes === id ? "on" : "", label);
+		b.type = "button";
+		b.dataset.mistakes = id;
+		b.setAttribute("aria-pressed", String(state.mistakes === id));
+		b.addEventListener("click", () => {
+			store.set("mistakes", id);
+			arcade.act({ mistakes: id });
+		});
+		row.append(b);
+	}
+	opt.append(el("span", null, "MISTAKES"), row);
+	pick.append(opt);
 	const go = el("div", "su-go");
-	const key = `${today()}:${level}`;
+	const key = `${today()}:${shown}`;
 	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key] ? `TODAY'S PUZZLE · DONE IN ${clock(dailyDone[key])}` : "TODAY'S PUZZLE");
 	daily.type = "button";
 	daily.addEventListener("click", () => startPuzzle("daily"));
@@ -439,9 +473,9 @@ function renderPlay() {
 	if (ids.length > 1) {
 		for (const id of [self, ...ids.filter((x) => x !== self)]) {
 			if (!ids.includes(id)) continue;
-			const r = el("div", "su-racer" + (id === self ? " me" : ""));
+			const r = el("div", "su-racer" + (id === self ? " me" : "") + (state.out?.[id] ? " out" : ""));
 			const done = state.progress[id] ?? 0;
-			r.append(el("span", null, `${id === self ? "You" : nameOf(id)} ${Math.round((done / total) * 100)}%`));
+			r.append(el("span", null, `${id === self ? "You" : nameOf(id)} ${state.out?.[id] ? "OUT" : `${Math.round((done / total) * 100)}%`}`));
 			const bar = el("div", "su-bar");
 			const fillBar = el("i");
 			fillBar.style.width = `${(done / total) * 100}%`;
@@ -460,6 +494,7 @@ function renderPlay() {
 		const d = board.entries[i];
 		let cls = "su-cell";
 		if (board.given[i]) cls += " given";
+		if (strict() && d && !board.given[i] && d !== board.solution[i]) cls += " bad";
 		if (i === sel) cls += " sel";
 		else if (selDigit && d === selDigit) cls += " same";
 		else if (sel >= 0 && PEERS[sel].includes(i)) cls += " near";
@@ -478,14 +513,17 @@ function renderPlay() {
 		}
 		c.setAttribute("aria-label", `row ${Math.floor(i / 9) + 1} column ${(i % 9) + 1}${d ? `, ${d}` : ""}`);
 	}
-	const canPlay = playing() && state.phase === "play" && board.solvedMs == null;
+	const out = isOut() || (strict() && board.mistakes >= MISTAKES_OUT);
+	const canPlay = playing() && state.phase === "play" && board.solvedMs == null && !out;
 	padButtons.forEach((b, k) => (b.disabled = !canPlay || counts[k + 1] >= 9));
 	notesButton.className = "tool wide" + (notesMode ? " on" : "");
 	notesButton.setAttribute("aria-pressed", String(notesMode));
 	const full = board.entries.every(Boolean);
 	msg.textContent = !playing() ? "Watching the race."
+		: out ? (players().length > 1 ? "Three mistakes: you're out. The race goes on." : "Three mistakes: out.")
 		: full && rightCount() !== total ? "Every cell is filled, but something is not right yet."
-		: notesMode ? "Notes: tap digits to pencil them in." : "";
+		: notesMode ? "Notes: tap digits to pencil them in."
+		: strict() ? `Mistakes ${board.mistakes} of ${MISTAKES_OUT}` : "";
 }
 
 function renderHud() {
@@ -519,7 +557,7 @@ function render() {
 
 let held = null;
 let dragged = false;
-const canWrite = (i) => !!board && i >= 0 && !board.given[i] && board.solvedMs == null && playing() && state.phase === "play";
+const canWrite = (i) => !!board && i >= 0 && !board.given[i] && board.solvedMs == null && playing() && state.phase === "play" && !isOut() && !(strict() && board.mistakes >= MISTAKES_OUT);
 /** The cell under (x, y), or -1. */
 function cellAt(x, y) {
 	const grid = wrap.querySelector(".su-grid");
@@ -658,6 +696,8 @@ arcade.debug = () => ({
 	phase: state.phase,
 	match: state.match,
 	level: state.level,
+	mistakes: state.mistakes,
+	out: { ...(state.out ?? {}) },
 	daily: state.daily,
 	puzzle: state.puzzle,
 	solution: state.solution,
