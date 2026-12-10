@@ -4,14 +4,15 @@ One player draws a secret word while everyone else races to guess it. Score the 
 
 ## Before the first game
 - The host picks the word sets: Animals, Food & drink, Around the house, Nature & weather, Town & travel, Sports & play, Fantasy & fun. The first three are picked to start with.
+- And the **drawing time** — **60 s** (the default), **45 s** or **90 s** — and the **turns each** to draw — **2** (the default), **1** or **3**.
 - A word does not come up again until every word in its set has come up.
-- **PLAY AGAIN** starts straight away with the same sets. At the end the host can tap **CHANGE** to pick the sets for the next game.
+- **PLAY AGAIN** starts straight away with the same sets and settings. At the end the host can tap **CHANGE** to pick the sets, the drawing time and the turns for the next game.
 
 ## How to play
-- Players take turns to draw. Everyone draws twice, so a game has two rounds per player.
+- Players take turns to draw. Everyone draws twice (or as many turns as the host picked), so a game has two rounds per player.
 - A random player draws first in the first game. On each **PLAY AGAIN**, the next player in the party draws first.
 - At the start of each round the drawer picks one of three words. Only they can see them. If they have not picked after 12 seconds, one is picked for them.
-- The drawer has **60 seconds** to draw it. Everyone else sees a blank for each letter of the word.
+- The drawer has **60 seconds** (or the drawing time picked) to draw it. Everyone else sees a blank for each letter of the word.
 - Guessers type guesses into the chat. A guess must be the word. Capitals, spaces and dashes do not matter, so "icecream" counts for *ice cream*.
 - Wrong guesses show in the chat for everyone. A right guess shows only as "guessed it".
 - Once you have guessed right you stop guessing for that round. The drawer cannot guess.

@@ -119,6 +119,67 @@ check("PLAY AGAIN goes straight in (no setup), counting on", v.match === 2 && v.
 check("…on the sets picked at the end", v.sets.join() === "food,play");
 check("…and the words offered so far are still remembered", offered.every((w) => rules.seenWords().includes(w)));
 
+console.log("\nthe host's settings: drawing time and turns each (Lokesh, 2026-12-10)");
+{
+	let now = 5_000_000;
+	const g = game({ now: () => now, random: () => 0, isHost: (id) => id === "pA" });
+	g.init({ seats, opts: {}, seed: 1, match: 0 });
+	let w = g.view({ seat: "pB" });
+	check("the defaults: 60 s to draw, two turns each, in every view", w.draw === 60_000 && w.turns === 2 && w.totalRounds === 6);
+	check("only the host sets them", g.apply({ action: { draw: 90_000 }, by: "pB" }) === "the host picks the words");
+	check("odd ones are refused", g.apply({ action: { draw: 30_000 }, by: "pA" }) === "no such drawing time" && g.apply({ action: { turns: 4 }, by: "pA" }) === "no such number of turns");
+	check("the host picks 45 s and one turn each", g.apply({ action: { draw: 45_000 }, by: "pA" }) == null && g.apply({ action: { turns: 1 }, by: "pA" }) == null);
+	w = g.view({ seat: "pC" });
+	check("…every phone sees it, and the rounds it makes", w.draw === 45_000 && w.turns === 1 && w.totalRounds === 3);
+	g.apply({ action: { start: true }, by: "pA" });
+	g.apply({ action: { pick: 0 }, by: "pA" });
+	w = g.view({ seat: "pB" });
+	check("the drawing has 45 s", w.phase === "drawing" && w.msLeft === 45_000);
+	now += 44_000;
+	check("…not over at 44 s", g.apply({ action: { clock: w.clock }, by: "pA" }) === "not yet");
+	now += 1_000;
+	check("…over at 45", g.apply({ action: { clock: w.clock }, by: "pA" }) == null && g.view({ seat: null }).phase === "reveal");
+	let drawers = ["pA"];
+	for (let i = 0; i < 40 && g.view({ seat: null }).phase !== "gameover"; i++) {
+		now += 90_000;
+		g.apply({ action: { clock: g.view({ seat: null }).clock }, by: "pA" });
+		const d = g.view({ seat: null });
+		if (d.phase === "choosing") drawers.push(d.drawer);
+	}
+	check("one turn each: three rounds, everyone draws once, then the end", g.view({ seat: null }).phase === "gameover" && drawers.join() === "pA,pB,pC", drawers.join());
+	g.init({ seats, opts: {}, seed: 2, match: 1 });
+	w = g.view({ seat: null });
+	check("PLAY AGAIN keeps them", w.phase === "choosing" && w.draw === 45_000 && w.turns === 1 && w.totalRounds === 3);
+	// Changed at the end for the next game.
+	for (let i = 0; i < 40 && g.view({ seat: null }).phase !== "gameover"; i++) {
+		now += 90_000;
+		g.apply({ action: { clock: g.view({ seat: null }).clock }, by: "pA" });
+	}
+	check("at the end: the next game's settings, changeable", g.nextGame().draw === 45_000 && g.setNext({ draw: 90_000, turns: 3 }) == null && g.nextGame().turns === 3 && g.nextGame().sets.join() === SIMPLE.join());
+	check("…an odd one refused", g.setNext({ turns: 0 }) === "no such number of turns");
+	g.init({ seats, opts: {}, seed: 3, match: 2 });
+	w = g.view({ seat: null });
+	check("…PLAY AGAIN starts on them: 90 s, three turns each", w.draw === 90_000 && w.turns === 3 && w.totalRounds === 9);
+	g.apply({ action: { pick: 0 }, by: w.drawer });
+	check("…the drawing has 90 s", g.view({ seat: null }).msLeft === 90_000);
+	let rounds = 1;
+	for (let i = 0; i < 60 && g.view({ seat: null }).phase !== "gameover"; i++) {
+		now += 90_000;
+		g.apply({ action: { clock: g.view({ seat: null }).clock }, by: "pA" });
+		if (g.view({ seat: null }).phase === "choosing") rounds++;
+	}
+	check("three turns each: nine rounds", rounds === 9, String(rounds));
+	const kept = game({ last: () => ({ sets: ["food"], draw: 90_000, turns: 1 }) });
+	kept.init({ seats, opts: {}, seed: 1, match: 0 });
+	check("a first game opens on the host's phone's last settings", kept.view({ seat: null }).draw === 90_000 && kept.view({ seat: null }).turns === 1 && kept.view({ seat: null }).totalRounds === 3);
+	const junk = game({ last: () => ({ sets: ["food"], draw: 5, turns: "x" }) });
+	junk.init({ seats, opts: {}, seed: 1, match: 0 });
+	check("…anything odd there: the defaults", junk.view({ seat: null }).draw === 60_000 && junk.view({ seat: null }).turns === 2);
+	const heir = game({ now: () => now });
+	heir.restore({ snapshot: JSON.parse(JSON.stringify(g.snapshot())) });
+	check("the heir carries them", heir.view({ seat: null }).draw === 90_000 && heir.view({ seat: null }).turns === 3);
+}
+
 console.log("\nno word again until its set is spent");
 {
 	const g = game({ now: () => t, random: Math.random });

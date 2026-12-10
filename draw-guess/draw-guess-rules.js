@@ -32,6 +32,8 @@
 //
 // Actions:
 //   { sets: [ids…] }          the host, at the setup: the sets to play with
+//   { draw: ms }              the host, at the setup: the drawing time (DRAW_MS)
+//   { turns: n }              the host, at the setup: turns each to draw (TURNS)
 //   { start: true }           the host, at the setup: deal
 //   { pick: 0 | 1 | 2 }       the drawer, choosing
 //   { guess: "text" }         a guesser, drawing
@@ -47,7 +49,11 @@
 	const wordsOf = (id) => SETS.find((x) => x.id === id)?.words ?? [];
 	const PHASES = { choosing: 12_000, drawing: 60_000, reveal: 6000 }; // ms
 	const CHOICES = 3; // words offered to the drawer
-	const ROUNDS_PER_PLAYER = 2; // each player draws this many times
+	const ROUNDS_PER_PLAYER = 2; // each player draws this many times (the default)
+	// The host's settings (Lokesh, 2026-12-10): the drawing time — 60 s (the
+	// default), 45 or 90 — and turns each to draw — 2 (the default), 1 or 3.
+	const DRAW_MS = [45_000, 60_000, 90_000];
+	const TURNS = [1, 2, 3];
 	const SCORE_BASE = 100;
 	const SCORE_TIME_BONUS = 2; // a point per second left, twice
 	const DRAWER_BONUS = 50;
@@ -56,6 +62,10 @@
 	/** A guess and the word, as compared: letters only, any case ("Ice-cream" is "ice cream"). */
 	const letters = (t) => String(t).toLowerCase().replace(/[^a-z]/g, "");
 	/** The sets, cleaned: known ids only, in the list's order; none known → the everyday ones. */
+	/** The settings, cleaned: { draw, turns }, anything unknown the default. */
+	function cleanOpts(o) {
+		return { draw: DRAW_MS.includes(o?.draw) ? o.draw : PHASES.drawing, turns: TURNS.includes(o?.turns) ? o.turns : ROUNDS_PER_PLAYER };
+	}
 	function cleanSets(sets) {
 		const ok = Array.isArray(sets) ? SET_IDS.filter((id) => sets.includes(id)) : [];
 		return ok.length ? ok : [...SIMPLE];
@@ -106,7 +116,7 @@
 
 		function enter(phase) {
 			s.phase = phase;
-			s.deadline = now() + (PHASES[phase] ?? 0);
+			s.deadline = now() + (phase === "drawing" ? (s.draw ?? PHASES.drawing) : (PHASES[phase] ?? 0));
 			if (phase === "choosing") {
 				s.guessed = [];
 				s.gained = {};
@@ -154,20 +164,28 @@
 				// the sets picked at the end, else this game's.
 				const prev = s;
 				let saved = null;
+				let opts = null;
 				let seenBefore = [];
 				try {
-					saved = prev ? (prev.next ?? prev.sets) : last()?.sets;
+					// The next game's (picked at the end), else this one's, else the host's phone's last.
+					const next = Array.isArray(prev?.next) ? { sets: prev.next } : prev?.next;
+					const house = prev ? { sets: prev.sets, draw: prev.draw, turns: prev.turns, ...(next ?? {}) } : last();
+					saved = house?.sets;
+					opts = house;
 					seenBefore = prev ? prev.used : seen();
 				} catch {}
+				const { draw, turns } = cleanOpts(opts);
 				s = {
 					match: (prev?.match ?? 0) + 1, // games in this run
 					players, // the drawing rotation
-					totalRounds: players.length * ROUNDS_PER_PLAYER,
+					totalRounds: players.length * turns,
 					round: 0,
 					phase: "setup",
 					deadline: 0,
 					sets: cleanSets(saved),
-					next: null, // the sets picked at the end, for PLAY AGAIN (setNext)
+					draw, // the drawing time, ms
+					turns, // turns each to draw
+					next: null, // { sets, draw, turns } picked at the end, for PLAY AGAIN (setNext)
 					used: Array.isArray(seenBefore) ? seenBefore.filter((w) => setOf.has(w)) : [],
 					drawer: null,
 					choices: [],
@@ -184,13 +202,18 @@
 			apply({ action, by }) {
 				const a = action ?? {};
 				if (s.phase === "setup") {
-					if (a.sets === undefined && !a.start) return "wait for the deal";
+					if (a.sets === undefined && a.draw === undefined && a.turns === undefined && !a.start) return "wait for the deal";
 					if (!isHost(by)) return "the host picks the words";
+					if (a.draw !== undefined && !DRAW_MS.includes(a.draw)) return "no such drawing time";
+					if (a.turns !== undefined && !TURNS.includes(a.turns)) return "no such number of turns";
 					if (a.sets !== undefined) {
 						const why = setsProblem(a.sets);
 						if (why) return why;
 						s.sets = cleanSets(a.sets);
 					}
+					if (a.draw !== undefined) s.draw = a.draw;
+					if (a.turns !== undefined) s.turns = a.turns;
+					s.totalRounds = s.players.length * (s.turns ?? ROUNDS_PER_PLAYER);
 					if (a.start) {
 						if (s.players.length < 2) return "Draw & Guess needs two players";
 						enter("choosing");
@@ -253,6 +276,8 @@
 					// The three to pick from: the drawer's alone.
 					choices: s.phase === "choosing" && seat && seat === s.drawer ? [...s.choices] : [],
 					sets: [...s.sets],
+					draw: s.draw ?? PHASES.drawing,
+					turns: s.turns ?? ROUNDS_PER_PLAYER,
 					guessed: [...s.guessed],
 					gained: { ...s.gained },
 					scores: { ...s.scores },
@@ -286,14 +311,26 @@
 			hostWord: () => s?.word ?? null,
 			/** Not a rule: the words offered so far, for the host's page to keep. */
 			seenWords: () => [...(s?.used ?? [])],
-			/** Not a rule: the next game's sets, for the host's page at the end ("Next game: … · CHANGE"). */
-			nextGame: () => ({ sets: [...(s.next ?? s.sets)] }),
-			/** Not a rule: change the next game's sets once this one is over. Nothing when taken, else the reason. */
-			setNext(sets) {
+			/** Not a rule: the next game's sets and settings, for the host's page at the end ("Next game: … · CHANGE"). */
+			nextGame() {
+				const next = Array.isArray(s.next) ? { sets: s.next } : (s.next ?? {});
+				return { sets: [...(next.sets ?? s.sets)], draw: next.draw ?? s.draw ?? PHASES.drawing, turns: next.turns ?? s.turns ?? ROUNDS_PER_PLAYER };
+			},
+			/**
+			 * Not a rule: change the next game once this one is over: its sets (an
+			 * array), or { sets?, draw?, turns? }. Nothing when taken, else the reason.
+			 */
+			setNext(change) {
 				if (s.phase !== "gameover") return "only once the game is over";
-				const why = setsProblem(sets);
-				if (why) return why;
-				s.next = cleanSets(sets);
+				const c = Array.isArray(change) ? { sets: change } : (change ?? {});
+				if (c.sets !== undefined) {
+					const why = setsProblem(c.sets);
+					if (why) return why;
+				}
+				if (c.draw !== undefined && !DRAW_MS.includes(c.draw)) return "no such drawing time";
+				if (c.turns !== undefined && !TURNS.includes(c.turns)) return "no such number of turns";
+				const was = this.nextGame();
+				s.next = { sets: c.sets !== undefined ? cleanSets(c.sets) : was.sets, draw: c.draw ?? was.draw, turns: c.turns ?? was.turns };
 			},
 
 			// Clocks differ between phones: the heir gets the time left.
@@ -305,5 +342,5 @@
 		};
 	}
 
-	globalThis.drawGuessRules = { SETS, SET_IDS, SIMPLE, WORDS, PHASES, CHOICES, ROUNDS_PER_PLAYER, SCORE_BASE, SCORE_TIME_BONUS, DRAWER_BONUS, letters, cleanSets, game };
+	globalThis.drawGuessRules = { SETS, SET_IDS, SIMPLE, WORDS, PHASES, CHOICES, ROUNDS_PER_PLAYER, DRAW_MS, TURNS, cleanOpts, SCORE_BASE, SCORE_TIME_BONUS, DRAWER_BONUS, letters, cleanSets, game };
 })();

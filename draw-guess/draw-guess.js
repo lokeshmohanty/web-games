@@ -165,6 +165,14 @@ style.textContent = `
 	.dg-bulk button, .dg-next button { min-height: 44px; padding: 4px 14px; border-radius: 10px; border: 2px solid var(--rule); background: var(--surface-2); color: var(--ink);
 		font: 700 0.85rem var(--font-display); cursor: pointer; }
 	.dg-start { min-height: 52px; }
+	/* The host's settings: drawing time and turns each, a compact row each. */
+	.dg-opts { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; font-size: 0.8rem; color: var(--ink-2); }
+	.dg-opts > span { letter-spacing: 0.06em; }
+	.dg-opts > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+	.dg-opts button { min-height: 44px; padding: 4px 6px; border-radius: 10px; border: 2px solid var(--rule); background: var(--surface-2); color: var(--ink);
+		font: 700 0.85rem var(--font-display); cursor: pointer; }
+	.dg-opts button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+	.dg-opts button:disabled { cursor: default; opacity: 0.9; }
 	/* The end: the scores, and the host's next game. */
 	.dg-final { display: flex; flex-direction: column; gap: 4px; width: min(100%, 360px); }
 	.dg-next { display: flex; flex-direction: column; gap: 8px; width: min(100%, 420px); font-size: 0.85rem; color: var(--ink-2); }
@@ -952,25 +960,57 @@ function bulkButtons(onPick) {
 	}
 	return bulk;
 }
+/** "60 s to draw, 2 turns each". */
+const optWords = (o) => `${o.draw / 1000} s to draw, ${o.turns} turn${o.turns === 1 ? "" : "s"} each`;
+/** The drawing time and turns each, as two rows of choices. */
+function optButtons(o, onPick, enabled) {
+	const box = el("div", "dg-opts");
+	const row = (label, items) => {
+		const g = el("div");
+		g.setAttribute("role", "group");
+		g.setAttribute("aria-label", label);
+		for (const [text, on, change, data] of items) {
+			const b = el("button", null, text);
+			b.type = "button";
+			Object.assign(b.dataset, data);
+			b.setAttribute("aria-pressed", String(on));
+			b.disabled = !enabled;
+			b.addEventListener("click", () => onPick(change));
+			g.append(b);
+		}
+		box.append(el("span", null, label.toUpperCase()), g);
+	};
+	row("Drawing", DG.DRAW_MS.map((ms) => [`${ms / 1000} S`, o.draw === ms, { draw: ms }, { draw: String(ms) }]));
+	row("Turns each", DG.TURNS.map((n) => [String(n), o.turns === n, { turns: n }, { turns: String(n) }]));
+	return box;
+}
 let setupKey = "";
 function renderSetup() {
 	const show = phase() === "setup";
 	setupEl.hidden = !show;
 	if (!show) return void (setupKey = "");
 	const host = arcade.party?.host === self();
-	const key = JSON.stringify([view.sets, host]);
+	const key = JSON.stringify([view.sets, view.draw, view.turns, host]);
 	if (key === setupKey) return;
 	setupKey = key;
 	const panel = el("div", "dg-panel");
 	panel.append(el("h2", null, "DRAW & GUESS"));
-	panel.append(el("p", null, host ? "Pick the words to draw from. Each one comes up once until its set is spent." : `The host is picking the words: ${setWords(view.sets)}.`));
+	const opts = { draw: view.draw ?? PHASES.drawing, turns: view.turns ?? DG.ROUNDS_PER_PLAYER };
+	panel.append(el("p", null, host ? "Pick the words to draw from. Each one comes up once until its set is spent." : `The host is picking the words: ${setWords(view.sets)}; ${optWords(opts)}.`));
+	const house = () => ({ sets: view.sets, ...opts });
 	const pick = (sets) => {
-		keepHouse({ sets });
+		keepHouse({ ...house(), sets });
 		arcade.act({ sets });
 	};
 	panel.append(setButtons(view.sets, pick, host));
 	if (host) {
 		panel.append(bulkButtons(pick));
+		panel.append(
+			optButtons(opts, (change) => {
+				keepHouse({ ...house(), ...change });
+				arcade.act(change);
+			}, true),
+		);
 		const go = el("button", "neon-btn dg-start", "START");
 		go.type = "button";
 		go.disabled = view.players.length < 2;
@@ -1013,14 +1053,16 @@ function showGameOver() {
 	if (arcade.isHost()) {
 		// "Next game: … · CHANGE": the sets PLAY AGAIN deals with.
 		let next = null;
+		let nextAll = null;
 		try {
-			next = rules.nextGame().sets;
+			nextAll = rules.nextGame();
+			next = nextAll.sets;
 		} catch {}
 		if (next) {
 			const box = el("div", "dg-next");
 			const line = el("div", "line");
 			const what = el("span");
-			what.append("Next game: ", el("b", null, setWords(next)));
+			what.append("Next game: ", el("b", null, `${setWords(next)}; ${optWords(nextAll)}`));
 			const change = el("button", "dg-next-change", choosingNext ? "DONE" : "CHANGE");
 			change.type = "button";
 			change.setAttribute("aria-label", choosingNext ? "Done choosing the next game's words" : "Change the next game's words");
@@ -1031,12 +1073,13 @@ function showGameOver() {
 			line.append(what, change);
 			box.append(line);
 			if (choosingNext) {
-				const pick = (sets) => {
-					if (rules.setNext(sets) !== undefined) return;
-					keepHouse({ sets });
+				const pick = (change) => {
+					const c = Array.isArray(change) ? { sets: change } : change;
+					if (rules.setNext(c) !== undefined) return;
+					keepHouse(rules.nextGame());
 					showGameOver();
 				};
-				box.append(setButtons(next, pick, true), bulkButtons(pick));
+				box.append(setButtons(next, pick, true), bulkButtons(pick), optButtons(nextAll, pick, true));
 			}
 			overlayEl.append(box);
 		}
@@ -1086,7 +1129,7 @@ function onView(next) {
 	const prev = view;
 	view = next;
 	deadline = performance.now() + (next.msLeft ?? 0);
-	phaseMs = PHASES[next.phase] ?? 1;
+	phaseMs = (next.phase === "drawing" ? next.draw : PHASES[next.phase]) ?? 1;
 	timeLeft = Math.max(0, Math.ceil((next.msLeft ?? 0) / 1000));
 	// A new game: a clean chat and canvas.
 	if (next.match !== chatMatch) {
@@ -1119,7 +1162,7 @@ function onView(next) {
 	render();
 	driveClock();
 	keepSeen();
-	if (next.phase !== "setup" && next.phase !== "gameover" && arcade.party?.host === self() && next.sets?.length) keepHouse({ sets: next.sets });
+	if (next.phase !== "setup" && next.phase !== "gameover" && arcade.party?.host === self() && next.sets?.length) keepHouse({ sets: next.sets, draw: next.draw ?? PHASES.drawing, turns: next.turns ?? DG.ROUNDS_PER_PLAYER });
 }
 
 // ── Guessing ─────────────────────────────────────────────
