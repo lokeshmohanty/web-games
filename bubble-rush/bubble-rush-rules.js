@@ -74,7 +74,11 @@
 // is refused, and that phone's score quietly settles on the host's.
 
 (() => {
-	const ROUND_MS = 60_000;
+	const ROUND_MS = 60_000; // the default round
+	// The host's settings (Lokesh, 2026-12-10): the round's length — 60 s
+	// (the default), 30 or 90, the frenzy always its last ten — and bombs on
+	// (the default) or off. The pace runs over the round whatever its length.
+	const LENGTHS = [30_000, 60_000, 90_000];
 	const COUNT_MS = 3000;
 	const FRENZY_MS = 10_000; // the last ten seconds
 	const FRENZY_SPAWN = 1.5;
@@ -131,7 +135,7 @@
 	const BOT_HESITATE_MS = [STREAK_MS + 100, STREAK_MS + 1100];
 
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-	const frac = (t) => clamp(t / ROUND_MS, 0, 1);
+	const frac = (t, len = ROUND_MS) => clamp(t / len, 0, 1);
 	const round4 = (v) => Math.round(v * 1e4) / 1e4;
 
 	/** mulberry32 over a number kept in the state, so the heir carries on the same stream. */
@@ -149,17 +153,17 @@
 	}
 
 	/** How long a bubble takes to cross the field, at round time `t`. */
-	const riseMs = (t) => 5200 - 2000 * frac(t);
+	const riseMs = (t, len = ROUND_MS) => 5200 - 2000 * frac(t, len);
 
 	/** Bombs grow commoner as the round goes on. */
-	const bombChance = (t) => 0.08 + 0.08 * frac(t);
+	const bombChance = (t, len = ROUND_MS) => 0.08 + 0.08 * frac(t, len);
 
 	/** Time to the next spawn: faster later, faster with more players, faster still in the frenzy. */
-	function spawnInterval(t, players) {
+	function spawnInterval(t, players, len = ROUND_MS) {
 		// Nearly in proportion to the players: each of them needs bubbles of
 		// their own to choose between, or it is a race to the bottom edge.
-		const base = (450 - 210 * frac(t)) / (0.4 + 0.6 * Math.max(1, players));
-		const frenzy = t >= ROUND_MS - FRENZY_MS ? FRENZY_SPAWN : 1;
+		const base = (450 - 210 * frac(t, len)) / (0.4 + 0.6 * Math.max(1, players));
+		const frenzy = t >= len - FRENZY_MS ? FRENZY_SPAWN : 1;
 		return Math.max(90, base / frenzy);
 	}
 
@@ -167,10 +171,11 @@
 	 * One bubble, its whole flight decided now. `team` is set only in TEAMS
 	 * mode and only on plain bubbles — golden and bombs belong to nobody.
 	 * `s` is the size's index for a plain one (what the wire carries).
+	 * `len`: the round's length; `bombs` false: none (golden still comes).
 	 */
-	function makeBubble(rng, id, t, mode) {
+	function makeBubble(rng, id, t, mode, { len = ROUND_MS, bombs = true } = {}) {
 		const roll = rng();
-		const bomb = bombChance(t);
+		const bomb = bombs ? bombChance(t, len) : 0;
 		const k = roll < bomb ? "x" : roll < bomb + GOLDEN_CHANCE ? "g" : "n";
 		const s = k === "n" ? Math.floor(rng() * SIZES.length) : null;
 		const size = k === "x" ? BOMB : k === "g" ? GOLDEN : SIZES[s];
@@ -187,7 +192,7 @@
 			r: size.r,
 			pts: size.pts,
 			born: Math.round(t),
-			dur: Math.round(riseMs(t) * size.speed),
+			dur: Math.round(riseMs(t, len) * size.speed),
 			x0: round4(margin + rng() * (1 - 2 * margin)),
 			amp: round4(amp),
 			freq: round4(1 + rng() * 1.5),
@@ -284,7 +289,7 @@
 	 * the host reads it so. Rounded down, so a tap before the bell stays
 	 * before it.
 	 */
-	const tapTime = (t) => Math.floor(clamp(t, 0, ROUND_MS));
+	const tapTime = (t, len = ROUND_MS) => Math.floor(clamp(t, 0, len));
 
 	/** A team's score is its players' average, so a small side is not simply outnumbered. */
 	function teamScores(scores, seatsA, seatsB) {
@@ -364,8 +369,10 @@
 	 * someone to Team B in the party makes TEAMS possible at once rather than
 	 * one round later (the seats `init` got are the party as the round opened).
 	 */
-	function game({ isHost = () => true, sideOf = () => null } = {}) {
+	function game({ isHost = () => true, sideOf = () => null, last = () => null } = {}) {
 		let s = null;
+		/** This round's length (an older host's snapshot has none: the default). */
+		const LEN = () => s.len ?? ROUND_MS;
 
 		const seated = (id) => s.seats.some((p) => p.id === id && !s.left.includes(id));
 		const teamOf = (id) => s.seats.find((p) => p.id === id)?.team ?? null;
@@ -445,9 +452,9 @@
 
 		function spawn() {
 			const n = Math.max(1, s.seats.length);
-			while (s.spawnAt <= s.t + LEAD_MS && s.spawnAt < ROUND_MS) {
-				s.bubbles.push(makeBubble(rnd, s.nextId++, s.spawnAt, s.mode));
-				s.spawnAt += spawnInterval(s.spawnAt, n);
+			while (s.spawnAt <= s.t + LEAD_MS && s.spawnAt < LEN()) {
+				s.bubbles.push(makeBubble(rnd, s.nextId++, s.spawnAt, s.mode, { len: LEN(), bombs: s.bombs !== false }));
+				s.spawnAt += spawnInterval(s.spawnAt, n, LEN());
 			}
 			// Kept a while past the top: a pop of one as it escaped may still be on its way.
 			s.bubbles = s.bubbles.filter((b) => b.born > s.t || s.t - (b.born + b.dur) <= KEEP_MS);
@@ -471,8 +478,8 @@
 			if (typeof a.t !== "number" || !Number.isFinite(a.t)) return "not a tap";
 			// Made at the bell or after, on the frozen field: the grace is for
 			// taps made before it.
-			if (a.t >= ROUND_MS) return "the round is over";
-			const t = tapTime(a.t);
+			if (a.t >= LEN()) return "the round is over";
+			const t = tapTime(a.t, LEN());
 			const onField = (x, y) => typeof x === "number" && typeof y === "number";
 			// Still here, or popped a moment ago by someone else (both keep it).
 			const known = [...s.bubbles, ...s.gone.filter((g) => !g.by.includes(by)).map((g) => g.b)];
@@ -494,7 +501,7 @@
 		}
 
 		function endRound() {
-			s.t = ROUND_MS;
+			s.t = LEN();
 			s.phase = "over";
 		}
 
@@ -512,11 +519,18 @@
 
 		return {
 			init({ seats, seed, match }) {
+				// The settings: the last round's, else this phone's last (`last()`), else the defaults.
+				let saved = null;
+				try {
+					saved = s ? { len: s.len, bombs: s.bombs } : last();
+				} catch {}
 				s = {
 					match,
 					phase: "setup", // "setup" | "count" | "play" | "over"
 					mode: "ffa",
 					want: null, // the host's pick this round: asked anew every round
+					len: LENGTHS.includes(saved?.len) ? saved.len : ROUND_MS,
+					bombs: saved?.bombs !== false,
 					t: -COUNT_MS, // round time: −COUNT_MS through the countdown to ROUND_MS
 					seats: seats.map((p) => ({ id: p.id, name: p.name ?? "Player", team: p.team === "B" ? "B" : "A", bot: !!p.bot })),
 					left: [],
@@ -544,6 +558,19 @@
 			apply({ action, by }) {
 				if (!action || typeof action !== "object") return "no such move";
 				if (action.tap && typeof action.tap === "object") return tap(by, action.tap);
+				if (action.len !== undefined || action.bombs !== undefined) {
+					if (s.phase !== "setup") return "the round has started";
+					if (!isHost(by)) return "the host picks";
+					if (action.len !== undefined) {
+						if (!LENGTHS.includes(action.len)) return "no such length";
+						s.len = action.len;
+					}
+					if (action.bombs !== undefined) {
+						if (typeof action.bombs !== "boolean") return "bombs on or off";
+						s.bombs = action.bombs;
+					}
+					return;
+				}
 				if (action.mode !== undefined || action.start) {
 					if (s.phase !== "setup") return "the round has started";
 					if (!isHost(by)) return "the host picks";
@@ -566,10 +593,10 @@
 				resync();
 				if (s.phase !== "count" && s.phase !== "play") return;
 				const was = s.t;
-				s.t = Math.min(ROUND_MS, s.t + dt * 1000);
+				s.t = Math.min(LEN(), s.t + dt * 1000);
 				// The bell has gone: the field stays frozen for the grace, taking
 				// the taps made by then, and then the round is over.
-				if (was >= ROUND_MS) {
+				if (was >= LEN()) {
 					s.grace = (s.grace ?? 0) + dt * 1000;
 					if (s.grace >= GRACE_MS - 1e-6) endRound();
 					return;
@@ -592,6 +619,8 @@
 					match: s.match,
 					phase: s.phase,
 					mode: s.mode,
+					len: LEN(),
+					bombs: s.bombs !== false,
 					teamsOk: teamsOk(),
 					t: Math.round(s.t),
 					seats: s.seats.filter((p) => !s.left.includes(p.id)).map((p) => [p.id, p.team]),
@@ -617,7 +646,7 @@
 
 			/** Only when its next tap is due: what it would tap now. */
 			bot({ seat }) {
-				if (s.phase !== "play" || !seated(seat) || s.t >= ROUND_MS) return null;
+				if (s.phase !== "play" || !seated(seat) || s.t >= LEN()) return null;
 				if (s.t < (s.botDue[seat] ?? Infinity) || (s.stun[seat] ?? -Infinity) > s.t) return null;
 				const pick = botPick(s.bubbles, s.t, teamOf(seat), s.mode, rnd);
 				if (!pick) return null;
@@ -648,13 +677,14 @@
 						{ popped: s.stats.popped[id] ?? 0, streak: s.stats.best[id] ?? 0, bombs: s.stats.bombs[id] ?? 0, misses: s.stats.misses[id] ?? 0, golden: s.stats.goldenBy?.[id] ?? 0 },
 					]),
 				);
-				const facts = { mode: s.mode };
+				const facts = { mode: s.mode, len: LEN() / 1000, bombs: s.bombs !== false };
 				const details = [
 					{ label: "Mode", value: modeName(s.mode) },
+					...(LEN() !== ROUND_MS || s.bombs === false ? [{ label: "Round", value: `${LEN() / 1000} s${s.bombs === false ? ", no bombs" : ""}` }] : []),
 					{ label: "Bubbles popped", value: s.pops },
 					{ label: "Best streak", value: best ? `${best} (×${multiplier(best - 1)})${ids.length > 1 ? ` by ${nameOf(bestId)}` : ""}` : "none" },
 					{ label: "Golden caught", value: s.stats.golden },
-					{ label: "Bombs hit", value: total(s.stats.bombs) },
+					...(s.bombs === false ? [] : [{ label: "Bombs hit", value: total(s.stats.bombs) }]),
 				];
 				if (s.alone && ids.length === 1) {
 					details.push({ label: "Misses", value: total(s.stats.misses) });
@@ -721,7 +751,7 @@
 	}
 
 	globalThis.bubbleRushRules = {
-		ROUND_MS, COUNT_MS, FRENZY_MS, HZ, FIELD_ASPECT, SIZES, GOLDEN, BOMB, STREAK_MS, STUN_MS, MAX_MULT, SLACK, KEEP_MS, GRACE_MS, LEAD_MS,
+		ROUND_MS, LENGTHS, COUNT_MS, FRENZY_MS, HZ, FIELD_ASPECT, SIZES, GOLDEN, BOMB, STREAK_MS, STUN_MS, MAX_MULT, SLACK, KEEP_MS, GRACE_MS, LEAD_MS,
 		BOT_EVERY_MS, BOT_REACT_MS, BOT_HESITATE, BOT_HESITATE_MS,
 		rngFrom, riseMs, bombChance, spawnInterval, makeBubble, pack, unpack, progress, position, alive, surfaced, multiplier, popPoints,
 		hitTest, judgeTap, tapTime, teamScores, averages, ranking, teamRanking, botPick, game,

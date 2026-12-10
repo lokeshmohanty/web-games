@@ -736,6 +736,78 @@ console.log("\nthe round ends");
 	check("…and they are left out of the places", JSON.stringify(g.result().ranking) === '[["host"]]', JSON.stringify(g.result()));
 }
 
+console.log("\nthe host's settings: the round's length and bombs (Lokesh, 2026-12-10)");
+
+{
+	/** A round set up with `set` (actions before START), played out with its bots. */
+	const playOut = (set, seats = [person("host"), robot("bot_1")], opts = {}) => {
+		const g = game({ isHost: (id) => id === "host", ...opts });
+		g.init({ seats, opts: {}, seed: 3, match: 0 });
+		const said = set.map((a) => g.apply({ action: a, by: "host" }));
+		g.apply({ action: { mode: "ffa" }, by: "host" });
+		g.apply({ action: { start: true }, by: "host" });
+		const inputs = {};
+		let ticks = 0;
+		let bombs = 0;
+		const seen = new Set();
+		while (g.view({ seat: null }).phase !== "over" && ticks < 3000) {
+			for (const p of seats) {
+				if (!p.bot) continue;
+				const b = g.bot({ seat: p.id });
+				if (b) inputs[p.id] = b;
+			}
+			g.tick({ inputs: { ...inputs }, dt });
+			ticks++;
+			for (const b of g.snapshot().bubbles) {
+				if (seen.has(b.id)) continue;
+				seen.add(b.id);
+				if (b.k === "x") bombs++;
+			}
+		}
+		return { g, said, ticks, bombs, v: g.view({ seat: "host" }) };
+	};
+	const def = game({ isHost: (id) => id === "host" });
+	def.init({ seats: [person("host"), person("p2")], opts: {}, seed: 1, match: 0 });
+	check("the defaults: a 60 s round, bombs on, in the view", def.view({ seat: "p2" }).len === 60_000 && def.view({ seat: "p2" }).bombs === true);
+	check("only the host sets them", typeof def.apply({ action: { len: 30_000 }, by: "p2" }) === "string");
+	check("an odd length is refused", typeof def.apply({ action: { len: 45_000 }, by: "host" }) === "string" && typeof def.apply({ action: { bombs: "no" }, by: "host" }) === "string");
+
+	const short = playOut([{ len: 30_000 }]);
+	check("30 s: the host's pick is taken", short.said[0] === undefined && short.v.len === 30_000);
+	check("…the round is the countdown, 30 s of ticks and the grace", short.v.phase === "over" && short.ticks === (COUNT_MS + 30_000 + R.GRACE_MS) / 100 && short.v.t === 30_000, `${short.ticks} ticks`);
+	check("…the frenzy is its last 10 s", spawnInterval(20_000, 2, 30_000) < spawnInterval(19_999, 2, 30_000) * 0.75 && spawnInterval(19_999, 2, 30_000) >= spawnInterval(19_998, 2, 30_000) * 0.99);
+	check("…the pace runs over the 30 s: rising as fast at its end as a 60 s round's", riseMs(30_000, 30_000) === riseMs(ROUND_MS) && riseMs(15_000, 30_000) === riseMs(30_000));
+	check("…the bot scored", (short.v.scores.bot_1 ?? 0) > 0);
+	check("…a tap after its bell is refused", typeof short.g.apply({ action: { tap: { b: null, t: 30_000, n: 99 } }, by: "host" }) === "string");
+	check("…and the end card says it", short.g.result().details.some((d) => d.label === "Round" && d.value === "30 s"));
+
+	const long = playOut([{ len: 90_000 }]);
+	check("90 s: 90 s of ticks and the grace, the frenzy the last 10", long.v.phase === "over" && long.ticks === (COUNT_MS + 90_000 + R.GRACE_MS) / 100 && spawnInterval(80_000, 2, 90_000) < spawnInterval(79_999, 2, 90_000) * 0.75, `${long.ticks} ticks`);
+
+	const withBombs = playOut([]);
+	const none = playOut([{ bombs: false }]);
+	check("bombs on: bombs rise", withBombs.bombs > 5, `${withBombs.bombs}`);
+	check("bombs off: not one bomb all round", none.v.bombs === false && none.bombs === 0 && none.g.snapshot().stats.golden + Object.values(none.g.snapshot().stats.popped).reduce((a, b) => a + b, 0) > 0);
+	check("…the bot plays on and scores", (none.v.scores.bot_1 ?? 0) > 0);
+	check("…and no 'Bombs hit' on the end card", !none.g.result().details.some((d) => d.label === "Bombs hit"));
+	const rng = rngFrom(5);
+	check("makeBubble with bombs off never makes one, late in the round too", Array.from({ length: 2000 }, (_, i) => makeBubble(rng, i, 55_000, "ffa", { bombs: false })).every((b) => b.k !== "x"));
+
+	// Kept: PLAY AGAIN keeps the settings; a first round opens on the phone's last.
+	none.g.init({ seats: [person("host"), robot("bot_1")], opts: {}, seed: 4, match: 1 });
+	check("PLAY AGAIN keeps the settings", none.g.view({ seat: null }).bombs === false && none.g.view({ seat: null }).len === 60_000);
+	const kept = game({ isHost: (id) => id === "host", last: () => ({ len: 90_000, bombs: false }) });
+	kept.init({ seats: [person("host")], opts: {}, seed: 1, match: 0 });
+	check("a first round opens on the host's phone's last settings", kept.view({ seat: null }).len === 90_000 && kept.view({ seat: null }).bombs === false);
+	const junk = game({ isHost: () => true, last: () => ({ len: 7, bombs: "x" }) });
+	junk.init({ seats: [person("host")], opts: {}, seed: 1, match: 0 });
+	check("…and anything odd kept there falls back to the defaults", junk.view({ seat: null }).len === 60_000 && junk.view({ seat: null }).bombs === true);
+	// An heir carries the settings.
+	const heir = game({ isHost: () => true });
+	heir.restore({ snapshot: clone(short.g.snapshot()) });
+	check("the heir carries the round's length", heir.view({ seat: null }).len === 30_000);
+}
+
 console.log("\nsnapshot and restore");
 
 {

@@ -1,19 +1,20 @@
 # Bubble Rush
 
-Bubbles rise up one shared field. Tap them to pop them before anyone else does. The best score after sixty seconds wins. Up to eight players; bots can fill the empty seats.
+Bubbles rise up one shared field. Tap them to pop them before anyone else does. The best score when the clock runs out (sixty seconds, unless the host picks otherwise) wins. Up to eight players; bots can fill the empty seats.
 
 ## How to play
 - Before each round the host picks **FREE-FOR-ALL** or **TEAMS** and taps **START**. The game asks every round; nothing is picked for them. When only one team has players, FREE-FOR-ALL is the only choice.
-- A 3, 2, 1 countdown, then the round runs for 60 seconds. At the bell the field freezes for a moment, so a pop you made just in time still counts.
+- The host also sets the **round** — **60 s** (the default), **30 s** or **90 s** — and **bombs** — **ON** (the default) or **OFF**. Their choices stay for the next round, and the host's phone remembers them for next time.
+- A 3, 2, 1 countdown, then the round runs for 60 seconds (or the length picked). At the bell the field freezes for a moment, so a pop you made just in time still counts.
 - Bubbles rise from the bottom and wobble as they go. Tap one to pop it.
 - Your phone decides your tap the moment you make it: the bubble pops, and your points and streak show at once, even on a slow connection. Everyone else sees it go a moment later.
-- The round speeds up as it goes. In the last 10 seconds (**FRENZY**) bubbles come even faster.
+- The round speeds up as it goes, over the whole round whatever its length. In the last 10 seconds (**FRENZY**) bubbles come even faster — always the last 10, in a 30 s or a 90 s round too.
 - If the host leaves the app, the round pauses for everyone until they come back.
 
 ## Scoring
 - Small bubbles are worth **30**, medium ones **20**, big ones **10**.
 - Golden bubbles, with sparkles round them, are worth **50**. They are quick.
-- Spiky bombs cost you **25** and stun you for just over a second: your taps do nothing until it wears off.
+- Spiky bombs cost you **25** and stun you for just over a second: your taps do nothing until it wears off. With bombs **OFF**, none come at all.
 - Every pop adds to your streak. Your streak sets a multiplier: **×2** after 4 pops in a row, **×3** after 8, **×4** after 12, and at most **×5** after 16.
 - Your streak breaks, back to ×1, when you:
   - tap empty field (a miss),
@@ -36,7 +37,7 @@ You pop four small bubbles in a row: 30 + 30 + 30 + 30 = 120. Your streak is now
 - When the clock runs out, the highest score wins. Equal scores share a place.
 - In TEAMS, the team with the higher average wins.
 - Playing alone, the end card shows your score.
-- **PLAY AGAIN** goes back to the mode choice for the next round.
+- **PLAY AGAIN** goes back to the mode choice for the next round, with the round length and bombs as they were.
 
 ### Winning example
 A teams round ends. Team A is Asha (300) and Ben (100), so its score is (300 + 100) ÷ 2 = 200. Team B is Chen alone with 240. Team B wins, 240 to 200, even though Asha had the best score of anyone.
