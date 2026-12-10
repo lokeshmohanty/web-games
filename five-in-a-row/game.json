@@ -121,5 +121,6 @@
   ],
   "license": "MIT",
   "author": "lokeshmohanty",
-  "repo": "https://github.com/lokeshmohanty/web-games"
+  "repo": "https://github.com/lokeshmohanty/web-games",
+  "turnTimer": true
 }
