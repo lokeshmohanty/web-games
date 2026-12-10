@@ -996,7 +996,7 @@ function renderSetup() {
 	const panel = el("div", "dg-panel");
 	panel.append(el("h2", null, "DRAW & GUESS"));
 	const opts = { draw: view.draw ?? PHASES.drawing, turns: view.turns ?? DG.ROUNDS_PER_PLAYER };
-	panel.append(el("p", null, host ? "Pick the words to draw from. Each one comes up once until its set is spent." : `The host is picking the words: ${setWords(view.sets)}; ${optWords(opts)}.`));
+	panel.append(el("p", null, host ? "Pick the words to draw from. Each one comes up once until its set is spent." : `${arcade.party?.members?.find((m) => m.id === arcade.party?.host)?.name || "The host"} is setting up the game: ${setWords(view.sets)}; ${optWords(opts)}.`));
 	const house = () => ({ sets: view.sets, ...opts });
 	const pick = (sets) => {
 		keepHouse({ ...house(), sets });
