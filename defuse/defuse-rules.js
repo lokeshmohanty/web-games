@@ -35,6 +35,8 @@
 	 */
 	const ON_HIT = ["penalty", "out"];
 	const PENALTY_MS = 15_000;
+	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken. */
+	const TAKEOVER_MAX_MS = 10 * 60_000;
 
 	/** Deals tried for a field the solver clears without a guess, before the best of them is dealt anyway. */
 	const ATTEMPTS = 60;
@@ -554,7 +556,10 @@
 			return { level, hit: false };
 		}
 
-		const allOut = () => s.players.every((id) => s.out[id]);
+		/** Out of this race: a hit with YOU'RE OUT, or gone from the party. */
+		const gone = (id) => !!(s.out[id] || s.left?.[id]);
+		const allOut = () => s.players.every(gone);
+		const outOrLeft = () => ({ ...s.out, ...(s.left ?? {}) });
 
 		return {
 			init({ seats, seed, match }) {
@@ -582,6 +587,7 @@
 					at: {},
 					times: {},
 					out: {},
+					left: {}, // id → true: left the party (counted as out)
 					winner: null,
 					players: seats.map((p) => p.id),
 					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
@@ -619,7 +625,7 @@
 					const { match, cleared, hits, ms } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
 					if (!s.players.includes(by) || s.bots.includes(by)) return "not racing";
-					if (s.out[by]) return "out of the race";
+					if (gone(by)) return "out of the race";
 					const c = Math.max(0, Math.min(s.toClear, cleared | 0));
 					// Never back down: a phone reloaded mid-race starts again from
 					// the opening, and its standing should not drop with it.
@@ -645,7 +651,7 @@
 					if (s.phase !== "play") return;
 					const t = now();
 					for (const id of s.bots) {
-						if (s.out[id] || !(s.due[id] <= t)) continue;
+						if (gone(id) || !(s.due[id] <= t)) continue;
 						const { level, hit } = botMove(id, t);
 						// From when it was due, not from now: the poll's lag must not slow
 						// it. A hit locks the bot's panel for PENALTY_MS, as a person's.
@@ -677,6 +683,7 @@
 				progress: { ...s.progress },
 				hits: { ...s.hits },
 				out: { ...s.out },
+				left: { ...(s.left ?? {}) },
 				times: { ...s.times },
 				winner: s.winner,
 				players: [...s.players],
@@ -685,7 +692,7 @@
 			/** The bot due soonest, while a race is on: the platform polls it. */
 			turn() {
 				if (s.phase !== "play") return [];
-				const live = s.bots.filter((id) => !s.out[id]);
+				const live = s.bots.filter((id) => !gone(id));
 				if (!live.length) return [];
 				return [live.reduce((a, b) => ((s.due[b] ?? 0) < (s.due[a] ?? 0) ? b : a))];
 			},
@@ -698,11 +705,11 @@
 			 */
 			result() {
 				if (s.phase !== "over") return null;
-				const ranking = standings(s.players, s.progress, s.at, s.winner, s.out);
+				const ranking = standings(s.players, s.progress, s.at, s.winner, outOrLeft());
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				const facts = { size: s.size, daily: !!s.daily, onHit: s.onHit };
 				const seatFacts = Object.fromEntries(
-					s.players.map((id) => [id, { cleared: id === s.winner, hits: s.hits[id] ?? 0, ...(s.out[id] ? { out: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}) }]),
+					s.players.map((id) => [id, { cleared: id === s.winner, hits: s.hits[id] ?? 0, ...(s.out[id] ? { out: true } : {}), ...(s.left?.[id] ? { left: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}) }]),
 				);
 				const pct = (id) => (s.toClear ? Math.round(((s.progress[id] ?? 0) / s.toClear) * 100) : 0);
 				const details = [{ label: "Field", value: `${SIZES[s.size].label} · ${s.field.cols}×${s.field.rows} · ${SIZES[s.size].mines} charges` }];
@@ -712,19 +719,36 @@
 				if (s.players.length === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
-					return { kind: "coop", ranking, facts, seatFacts, details, ...(ms != null ? { title: `DEFUSED IN ${clock(ms)}`, scores: { [id]: Math.round(ms / 1000) } } : { title: "BOOM" }) };
+					return { kind: "coop", ranking, facts, seatFacts, details, ...(ms != null ? { title: `DEFUSED IN ${clock(ms)}` } : { title: "BOOM" }) };
 				}
 				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY DEFUSED IT" }) };
 			},
 
-			// Clocks differ between phones, so the heir gets durations.
-			snapshot: () => JSON.parse(JSON.stringify({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt })),
+			// Clocks differ between phones, so the heir gets durations: the race's
+			// time so far, and when the copy was taken (wall clock, which phones
+			// share well enough), so the seconds between the copy and the takeover
+			// count too (at most TAKEOVER_MAX_MS: a stale copy must not jump ahead).
+			snapshot: () => JSON.parse(JSON.stringify({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt, takenAt: Date.now() })),
 			restore({ snapshot }) {
 				const t = now();
-				s = { ...JSON.parse(JSON.stringify(snapshot)), startedAt: t - (snapshot.elapsed ?? 0) };
+				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, Date.now() - snapshot.takenAt)) : 0;
+				s = { ...JSON.parse(JSON.stringify(snapshot)), startedAt: t - (snapshot.elapsed ?? 0) - since };
 				delete s.elapsed;
+				delete s.takenAt;
+				s.left ??= {};
 				// The bots start their next probe afresh, as a new host's would.
 				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, nextDue(t, 1)])) : {};
+			},
+
+			/**
+			 * A player left the party for good: out of this race (placed with
+			 * those out), a bot no longer polled. Everyone left or out ends it.
+			 */
+			leave({ seat }) {
+				if (!s.players.includes(seat) || s.left?.[seat]) return false;
+				s.left = { ...(s.left ?? {}), [seat]: true };
+				if (s.phase === "play" && allOut()) s.phase = "over";
+				return true;
 			},
 
 			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */

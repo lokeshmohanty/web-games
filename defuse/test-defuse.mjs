@@ -245,7 +245,7 @@ function playOut(field) {
 	check("playing it out clears every panel", cleared === v.toClear, `${cleared} of ${v.toClear}`);
 	rules.apply({ action: { progress: { match: v.match, cleared, hits: 0, ms: 125_400 } }, by: "me" });
 	const r = rules.result();
-	check("alone, the result is the time, in seconds", r?.kind === "coop" && r.scores?.me === 125 && r.title === "DEFUSED IN 2:05", JSON.stringify(r));
+	check("alone, the card says the time, and carries no score (the time record reads facts.ms)", r?.kind === "coop" && !("scores" in r) && r.title === "DEFUSED IN 2:05", JSON.stringify(r));
 	check("…with facts for the records", r.facts.size === "medium" && r.facts.daily === false && r.seatFacts.me.cleared === true && r.seatFacts.me.hits === 0 && r.seatFacts.me.ms === 125_400);
 }
 
@@ -322,6 +322,74 @@ function playOut(field) {
 	rules.apply({ action: { progress: { match: v.match, cleared: 20, hits: 1 } }, by: "me" });
 	const r = rules.result();
 	check("alone, a hit with you're out: BOOM, no time", r?.title === "BOOM" && !r.scores && r.seatFacts.me.out === true, JSON.stringify(r));
+}
+
+{
+	// Leaving: a seat that left the party is out of the race.
+	let t = 0;
+	const seats = [{ id: "pA", bot: false }, { id: "pB", bot: false }];
+	const out = R.race({ host: () => "pB", now: () => t });
+	out.init({ seats, seed: 6, match: 0 });
+	out.apply({ action: { onHit: "out" }, by: "pB" });
+	out.apply({ action: { start: "new" }, by: "pB" });
+	let v = out.view();
+	out.apply({ action: { progress: { match: v.match, cleared: 7, hits: 0 } }, by: "pA" });
+	check("leave: an unseated id or a second leave changes nothing", out.leave({ seat: "nobody" }) === false);
+	check("leave: the host's leaving is taken", out.leave({ seat: "pA" }) === true && out.leave({ seat: "pA" }) === false);
+	v = out.view();
+	check("…shown as left, the race still on for the one left", v.left.pA === true && v.phase === "play");
+	check("…whose progress is no longer taken", typeof out.apply({ action: { progress: { match: v.match, cleared: 9, hits: 0 } }, by: "pA" }) === "string");
+	out.apply({ action: { progress: { match: v.match, cleared: 2, hits: 1 } }, by: "pB" });
+	let r = out.result();
+	check("you're out: the last one in hits, and with the other gone the race ends", out.view().phase === "over" && r?.title === "NOBODY DEFUSED IT", JSON.stringify(out.view()).slice(0, 200));
+	check("…the one who left placed with those out, by panels cleared", JSON.stringify(r.ranking) === '[["pA"],["pB"]]' && r.seatFacts.pA.left === true, JSON.stringify(r));
+
+	const pen = R.race({ host: () => "pA", now: () => t });
+	pen.init({ seats: [...seats, { id: "pC", bot: false }], seed: 6, match: 0 });
+	pen.apply({ action: { start: "new" }, by: "pA" });
+	v = pen.view();
+	t = 1000;
+	pen.apply({ action: { progress: { match: v.match, cleared: 5, hits: 0 } }, by: "pB" });
+	pen.leave({ seat: "pB" });
+	pen.leave({ seat: "pC" });
+	check("+15 s: everyone else gone, the one left races on", pen.view().phase === "play");
+	pen.apply({ action: { progress: { match: v.match, cleared: 3, hits: 4 } }, by: "pA" });
+	check("…hits only lock them, still on", pen.view().phase === "play");
+	t = 9000;
+	pen.apply({ action: { progress: { match: v.match, cleared: v.toClear, hits: 4, ms: 9000 } }, by: "pA" });
+	r = pen.result();
+	check("…and clearing it ends it, the leavers placed after", pen.view().winner === "pA" && JSON.stringify(r.ranking) === '[["pA"],["pB"],["pC"]]', JSON.stringify(r?.ranking));
+
+	// A bot that leaves (a seat taken away) is no longer polled.
+	const b = R.race({ host: () => "me", now: () => t });
+	b.init({ seats: [{ id: "me", bot: false }, { id: "bot_2", bot: true }], seed: 8, match: 0 });
+	b.apply({ action: { start: "new" }, by: "me" });
+	b.leave({ seat: "bot_2" });
+	check("a bot that left is not named on turn", JSON.stringify(b.turn()) === "[]");
+}
+
+{
+	// The heir's clock: the time between the copy and the takeover counts, at most ten minutes.
+	let t = 0;
+	const a = R.race({ host: () => "me", now: () => t });
+	a.init({ seats: [{ id: "me", bot: false }, { id: "you", bot: false }], seed: 2, match: 0 });
+	a.apply({ action: { start: "new" }, by: "me" });
+	t = 30_000;
+	const snap = a.snapshot();
+	check("the copy says when it was taken", Number.isFinite(snap.takenAt));
+	const heirAt = (lag) => {
+		let t2 = 7_000_000;
+		const h = R.race({ host: () => "you", now: () => t2 });
+		h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snap)), takenAt: Date.now() - lag } });
+		const v = h.view();
+		h.apply({ action: { progress: { match: v.match, cleared: v.toClear, hits: 0, ms: 1 } }, by: "you" });
+		// A bot-free race: the winner's time is the phone's, so read the clock through `at`.
+		return h.snapshot().elapsed;
+	};
+	const e3 = heirAt(3_000);
+	check("a takeover 3 s after the copy: the clock reads 33 s", Math.abs(e3 - 33_000) < 200, `${e3}`);
+	const eBig = heirAt(3_600_000);
+	check("an hour-old copy adds at most ten minutes", Math.abs(eBig - 630_000) < 200, `${eBig}`);
 }
 
 {

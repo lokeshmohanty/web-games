@@ -45,7 +45,11 @@ style.textContent = `
 	.df { --df-back: color-mix(in oklch, var(--bg) 70%, var(--ink) 30%); --df-back: oklch(from var(--bg) min(calc(l * 0.72), 0.3) c h);
 		--df-plate: color-mix(in oklch, var(--surface-2) 90%, var(--ink) 10%);
 		--df-hi: oklch(from var(--df-plate) calc(l + 0.07) c h); --df-lo: oklch(from var(--df-plate) calc(l * 0.72) c h);
-		--df-led: var(--font-mono, ui-monospace, monospace); }
+		--df-led: var(--font-mono, ui-monospace, monospace);
+		--df-screen: var(--df-back); --df-screen: oklch(from var(--df-back) calc(l * 0.8) c h);
+		--df-led-ink: var(--warn); --df-led-1: var(--warn); --df-led-2: var(--warn); --df-led-3: var(--warn); --df-led-4: var(--warn);
+		--df-led-1: oklch(from var(--warn) 0.66 calc(c * 0.8) h); --df-led-2: oklch(from var(--warn) 0.75 c h);
+		--df-led-3: oklch(from var(--warn) 0.84 calc(c * 1.1) h); --df-led-4: oklch(from var(--warn) 0.93 calc(c * 0.7) h); }
 	.df-hud.idle .df-read { visibility: hidden; }
 	/* The readouts: charges left, the field, the clock. */
 	.df-hud { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; width: 100%; max-width: 520px; }
@@ -81,16 +85,23 @@ style.textContent = `
 		background-color: var(--df-plate);
 		background-image: radial-gradient(circle, var(--df-lo) 0 1.6px, transparent 2.2px), linear-gradient(160deg, var(--df-hi), var(--df-plate) 55%);
 		box-shadow: inset 0 -2px 0 var(--df-lo), inset 0 1px 0 var(--df-hi); }
-	.c.o { cursor: default; background: var(--bg); border-radius: 3px; box-shadow: inset 0 1px 3px color-mix(in oklch, var(--ink) 30%, transparent); }
-	.c.o.n { cursor: pointer; text-shadow: 0 0 6px color-mix(in oklch, currentColor 60%, transparent); }
-	.c.n1 { color: var(--accent); } .c.n2 { color: var(--good); } .c.n3 { color: var(--danger); } .c.n4 { color: var(--accent-2, var(--accent)); }
-	.c.n5 { color: var(--warn); } .c.n6 { color: var(--p6, var(--ink)); } .c.n7 { color: var(--ink); } .c.n8 { color: var(--ink-2); }
+	/* An opened panel is a lit readout set into the dark backplate: every
+	   number in one amber family (the theme's warn hue), brighter, bolder and
+	   glowing harder as it rises, so the count reads by its digit and its
+	   heat, never by a colour code. */
+	.c.o, .c.x { cursor: default; border-radius: 3px; background: var(--df-screen);
+		background-image: linear-gradient(180deg, color-mix(in oklch, var(--df-led-ink) 6%, transparent), transparent 60%);
+		box-shadow: inset 0 1px 3px color-mix(in oklch, var(--df-back) 80%, transparent), inset 0 0 0 1px color-mix(in oklch, var(--df-led-ink) 8%, transparent); }
+	.c.o.n { cursor: pointer; color: var(--df-led-ink); text-shadow: 0 0 var(--glow, 4px) color-mix(in oklch, currentColor 70%, transparent); }
+	.c.n1 { color: var(--df-led-1); font-weight: 500; --glow: 2px; }
+	.c.n2 { color: var(--df-led-2); font-weight: 600; --glow: 4px; }
+	.c.n3 { color: var(--df-led-3); font-weight: 700; --glow: 6px; }
+	.c.n4, .c.n5, .c.n6, .c.n7, .c.n8 { color: var(--df-led-4); font-weight: 800; --glow: 9px; }
 	.c svg { width: 72%; height: 72%; pointer-events: none; }
 	.c.t svg .tri { fill: var(--warn); stroke: var(--df-lo); }
 	.c.t svg .bang { fill: var(--df-back); }
 	.c.t.good svg .tri { fill: var(--good); }
-	.c.x { background: var(--bg); box-shadow: inset 0 1px 3px color-mix(in oklch, var(--ink) 30%, transparent); }
-	.c.x svg .body { fill: var(--ink); } .c.x svg .led { fill: var(--danger); }
+	.c.x svg .body { fill: var(--df-plate); } .c.x svg .led { fill: var(--danger); }
 	.c.boom { background: var(--danger); box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--danger) 50%, var(--ink)); }
 	.c.boom svg .body { fill: var(--bg); } .c.boom svg .led { fill: var(--warn); }
 	.c.wrong::after { content: ""; position: absolute; inset: 18%; background: linear-gradient(45deg, transparent 44%, var(--danger) 44% 56%, transparent 56%),
@@ -111,7 +122,8 @@ style.textContent = `
 	@media (prefers-reduced-motion: reduce) { .c.hold, .c.hold::before, .c.stamp svg, .c.pop, .c.nudge { animation: none; } .c.hold { transform: scale(0.9); } .c.hold::before { transform: none; } }
 	/* The lock after a hit: the panel rearms. */
 	.df-lock { position: absolute; inset: 0; display: grid; place-content: center; gap: 6px; text-align: center; z-index: 3; border-radius: 12px;
-		background: color-mix(in oklch, var(--danger) 22%, color-mix(in oklch, var(--bg) 70%, transparent)); color: var(--ink); pointer-events: auto; }
+		background: color-mix(in oklch, var(--danger) 22%, color-mix(in oklch, var(--bg) 70%, transparent)); color: var(--ink);
+		pointer-events: none; /* a pan still works; canAct() holds probes and tags */ }
 	.df-lock[hidden] { display: none; }
 	.df-lock b { font-family: var(--df-led); font-size: 3rem; color: var(--danger); text-shadow: 0 0 14px color-mix(in oklch, var(--danger) 60%, transparent); }
 	.df-lock span { font-size: 0.8rem; letter-spacing: 0.14em; }
@@ -248,22 +260,36 @@ const reduced = () => feel.reduced();
 
 // --------------------------------------------------------------- the board
 
+/**
+ * This race's board as saved on this phone (`current`), so a reload mid-race
+ * picks up where it was: the panels opened and tagged, the hits, the clock
+ * (still running while the frame reloaded) and what is left of a lock.
+ * Keyed by the race (match, field, daily); any other race's is ignored.
+ */
+const boardKey = () => `${state.match}:${state.daily ?? "new"}:${state.field?.start}:${state.field?.mines}`;
+const bits = (text, n) => (typeof text === "string" && text.length === n ? Uint8Array.from(text, (ch) => (ch === "1" ? 1 : 0)) : null);
+
 function openBoard() {
 	const f = fieldFrom(state.field);
-	const open = openingOf(f);
+	const opening = openingOf(f);
+	const saved = store.get("current");
+	const resume = saved?.key === boardKey() ? saved : null;
+	const away = resume ? Math.max(0, Date.now() - (resume.savedAt ?? Date.now())) : 0;
+	const open = (resume && bits(resume.open, f.N)) || opening;
 	board = {
 		match: state.match,
 		f,
 		open,
-		tags: new Uint8Array(f.N),
-		blown: new Uint8Array(f.N),
-		opening: open.reduce((a, b) => a + b, 0),
-		hits: 0,
-		out: false,
-		startedAt: now(),
-		doneMs: null,
-		lockUntil: 0,
+		tags: (resume && bits(resume.tags, f.N)) || new Uint8Array(f.N),
+		blown: (resume && bits(resume.blown, f.N)) || new Uint8Array(f.N),
+		opening: opening.reduce((a, b) => a + b, 0),
+		hits: resume?.hits | 0,
+		out: !!resume?.out,
+		startedAt: now() - (resume ? (resume.elapsed ?? 0) + away : 0),
+		doneMs: Number.isFinite(resume?.doneMs) ? resume.doneMs : null,
+		lockUntil: resume ? now() + Math.max(0, (resume.lockLeft ?? 0) - away) : 0,
 	};
+	for (let i = 0; i < f.N; i++) if (opening[i]) board.open[i] = 1;
 	cur = f.start;
 	mode = "probe";
 	build();
@@ -277,13 +303,44 @@ const cleared = () => (board ? board.open.reduce((a, b) => a + b, 0) - board.ope
 const locked = () => !!board && board.lockUntil > now();
 const canAct = () => !!board && playing() && state.phase === "play" && board.doneMs == null && !board.out && !state.out?.[me()] && !locked();
 
+/** Keep this race's board on the phone (see boardKey), on every probe and tag. */
+function save() {
+	if (!board || !playing() || state.phase !== "play") return;
+	const str = (a) => Array.from(a).join("");
+	store.set("current", {
+		key: boardKey(),
+		open: str(board.open),
+		tags: str(board.tags),
+		blown: str(board.blown),
+		hits: board.hits,
+		out: board.out,
+		elapsed: Math.round(elapsed()),
+		lockLeft: Math.max(0, Math.round(board.lockUntil - now())),
+		doneMs: board.doneMs == null ? null : Math.round(board.doneMs),
+		savedAt: Date.now(),
+	});
+}
+
+let reportedAt = -Infinity;
 /** Tell the host how far I have got; finishing is just "all of them". */
 function report() {
 	if (!board || !playing() || state.phase !== "play") return;
 	const c = cleared();
-	const done = c === state.toClear;
+	const done = c === state.toClear && !board.out;
 	if (done && board.doneMs == null) board.doneMs = elapsed();
+	reportedAt = now();
 	arcade.act({ progress: { match: state.match, cleared: c, hits: board.hits, ms: done ? Math.round(board.doneMs) : null } });
+}
+/**
+ * Report again when the host's view is behind this phone (a report lost to
+ * a dropped link, a new host, a reload): more cleared, more hits, done or out
+ * here but not there. At most once a second while one may be in flight.
+ */
+function catchUp() {
+	if (!board || !playing() || state.phase !== "play" || now() - reportedAt < 1000) return;
+	const self = me();
+	const behind = cleared() > (state.progress?.[self] ?? 0) || board.hits > (state.hits?.[self] ?? 0) || (board.out && !state.out?.[self]) || (board.doneMs != null && state.phase === "play");
+	if (behind) report();
 }
 
 /** A probe's (or a chord's) outcome on this phone: panels opened, charges hit. */
@@ -313,6 +370,7 @@ function land(r, from) {
 		feel.buzz(40);
 	}
 	report();
+	save();
 	render();
 }
 
@@ -332,10 +390,13 @@ function chordAt(i) {
 	const known = board.tags.map((t, k) => t || board.blown[k]);
 	const r = chord(board.f, board.open, known, i);
 	if (!r) {
-		if (board.f.counts[i] > 0) {
+		const n = board.f.counts[i];
+		if (n > 0) {
 			nudge(i);
 			feel.tap();
-			say(`Tag ${board.f.counts[i]} round it first, then tap the ${board.f.counts[i]}.`);
+			let tagged = 0;
+			for (const k of board.f.nb[i]) if (!board.open[k] && known[k]) tagged++;
+			say(tagged > n ? `Too many tags round this ${n}: ${tagged}. Take one off.` : `Tag ${n} round it first, then tap the ${n}.`);
 		}
 		return;
 	}
@@ -351,6 +412,7 @@ function tagAt(i) {
 		feel.buzz(14);
 		stampLater.add(i);
 	} else feel.tap();
+	save();
 	render();
 }
 
@@ -372,7 +434,13 @@ function startField(how) {
 let lastMatch = 0;
 /** Whatever just changed in `state`, catch the board and the screen up. */
 function onState() {
-	if (state.phase !== "setup" && state.field && board?.match !== state.match) openBoard();
+	// The board waits for this phone's storage: a saved race may be in it.
+	if (!storageReady) return;
+	if (state.phase !== "setup" && state.field && board?.match !== state.match) {
+		openBoard();
+		report();
+	}
+	catchUp();
 	if (state.phase === "setup") board = null;
 	if (state.phase === "over") finish();
 	if (state.phase === "play" && arcade.isHost() && (storage.size !== state.size || storage.onHit !== state.onHit)) {
@@ -399,6 +467,8 @@ function finish() {
 	const self = me();
 	if (finishedMatch === state.match) return;
 	finishedMatch = state.match;
+	// The race is over: its saved board goes (a reload now opens nothing).
+	if (store.get("current")) store.set("current", null);
 	const mine = state.times[self] ?? (board?.doneMs != null ? Math.round(board.doneMs) : null);
 	if (state.winner === self && mine != null) {
 		if (!(best[state.size] <= mine)) {
@@ -538,11 +608,12 @@ function renderRace() {
 	const total = state.toClear || 1;
 	raceEl.replaceChildren(
 		...[self, ...ids.filter((x) => x !== self)].filter((id) => ids.includes(id)).map((id) => {
-			const out = !!state.out?.[id];
+			const left = !!state.left?.[id];
+			const out = left || !!state.out?.[id];
 			const r = el("div", "df-racer" + (id === self ? " me" : "") + (out ? " out" : ""));
 			const done = state.progress[id] ?? 0;
 			const hits = state.hits?.[id] ?? 0;
-			r.append(el("span", null, `${id === self ? "You" : nameOf(id)} ${out ? "OUT" : `${Math.round((done / total) * 100)}%`}${hits && !out ? ` · ${hits}✶` : ""}`));
+			r.append(el("span", null, `${id === self ? "You" : nameOf(id)} ${left ? "LEFT" : out ? "OUT" : `${Math.round((done / total) * 100)}%`}${hits && !out ? ` · ${hits}✶` : ""}`));
 			const bar = el("div", "df-bar");
 			const i = el("i");
 			i.style.width = `${(done / total) * 100}%`;
@@ -593,7 +664,10 @@ function renderMsg() {
 			: out ? (players().length > 1 ? "Blown. You're out; the race goes on." : "Blown.")
 			: board.doneMs != null ? "All clear."
 			: locked() ? "A hit: the panel is rearming."
-			: (mode === "tag" ? "TAG: a tap tags a plate, a hold probes it." : "Tap to probe, hold to tag. Tap a number to open round it.");
+			: mode === "tag" ? "TAG: a tap tags a plate, a hold probes it."
+			// The dealer's fallback (no deal it tried cleared without a guess): say so.
+			: state.field?.fair === false ? "This field may need a guess somewhere."
+			: "Tap to probe, hold to tag. Tap a number to open round it.";
 	} else if (state.phase === "over" && board) {
 		const b = best[state.size];
 		text = `${SIZES[state.size].label}${state.daily ? " · today's field" : ""}${b ? ` · your best ${clock(b)}` : ""}`;
@@ -878,7 +952,7 @@ const HOLD_SHOW_MS = 90;
 const SLOP = { touch: 10, pen: 6, mouse: 5 };
 const pointers = new Map(); // id → { x, y }
 let press = null; // { id, cell, x0, y0, held, moved, timer, show, type }
-let pinch = null; // { d, cs }
+let pinch = null; // { d, cs, sl, st, ax, ay, k, x, y }: see pinchTo
 
 const cellOf = (target) => {
 	const c = target?.closest?.(".c");
@@ -903,7 +977,12 @@ scroller.addEventListener("pointerdown", (e) => {
 		// A second finger: a pinch, never a probe.
 		endPress();
 		const [a, b] = [...pointers.values()];
-		pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cs };
+		const box = scroller.getBoundingClientRect();
+		const ax = (a.x + b.x) / 2 - box.left;
+		const ay = (a.y + b.y) / 2 - box.top;
+		pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cs, sl: scroller.scrollLeft, st: scroller.scrollTop, ax, ay, k: 1, x: ax, y: ay };
+		grid.style.transformOrigin = "0 0";
+		grid.style.willChange = "transform";
 		return;
 	}
 	if (pointers.size > 2) return;
@@ -942,10 +1021,8 @@ scroller.addEventListener("pointermove", (e) => {
 		const [a, b] = [...pointers.values()];
 		const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
 		zoomed = true;
-		// Both fingers' midpoint pans as well.
-		scroller.scrollLeft -= dx / 2;
-		scroller.scrollTop -= dy / 2;
-		setCs(pinch.cs * (d / pinch.d), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+		const box = scroller.getBoundingClientRect();
+		pinchTo(d / pinch.d, (a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top);
 		return;
 	}
 	if (!press || press.id !== e.pointerId) return;
@@ -960,9 +1037,44 @@ scroller.addEventListener("pointermove", (e) => {
 		scroller.scrollTop -= dy;
 	}
 });
+/**
+ * A pinch moves no layout while the fingers move (a relayout of 384 panels
+ * per move stuttered on a slow phone): the grid is scaled by `k` with a
+ * transform, the point first under the fingers kept under their midpoint
+ * (x, y in the scroller). Letting go sets the panel size once (endPinch).
+ */
+function pinchTo(k, x, y) {
+	const lo = Math.min(MIN_CS, fitCs);
+	k = Math.max(lo / pinch.cs, Math.min(MAX_CS / pinch.cs, k));
+	Object.assign(pinch, { k, x, y });
+	if (pinch.raf) return;
+	pinch.raf = requestAnimationFrame(() => {
+		if (!pinch) return;
+		pinch.raf = 0;
+		const tx = pinch.x + pinch.sl - (pinch.sl + pinch.ax) * pinch.k;
+		const ty = pinch.y + pinch.st - (pinch.st + pinch.ay) * pinch.k;
+		grid.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${pinch.k.toFixed(4)})`;
+	});
+}
+function endPinch() {
+	const p = pinch;
+	pinch = null;
+	cancelAnimationFrame(p.raf);
+	grid.style.transform = "";
+	grid.style.willChange = "";
+	if (p.k === 1) return;
+	const v = Math.round(Math.max(Math.min(MIN_CS, fitCs), Math.min(MAX_CS, p.cs * p.k)));
+	const real = v / p.cs;
+	cs = v;
+	grid.style.setProperty("--cs", `${cs}px`);
+	scroller.scrollLeft = (p.sl + p.ax) * real - p.x;
+	scroller.scrollTop = (p.st + p.ay) * real - p.y;
+	zoomBox.hidden = fitCs >= MIN_CS && cs <= Math.max(fitCs, MIN_CS);
+}
+
 function lift(e, cancelled) {
 	pointers.delete(e.pointerId);
-	if (pointers.size < 2) pinch = null;
+	if (pointers.size < 2 && pinch) endPinch();
 	if (!press || press.id !== e.pointerId) return;
 	const p = press;
 	endPress();
@@ -1017,6 +1129,9 @@ arcade.on("view", ({ state: next }) => {
 // The host may change (the setup is the host's), and names with it.
 arcade.on("roster", () => {
 	lastSetup = "";
+	// A new host may have missed the last report.
+	reportedAt = -Infinity;
+	catchUp();
 	render();
 });
 arcade.on("rejected", (m) => m?.reason && say(m.reason));
@@ -1036,11 +1151,13 @@ setInterval(() => {
 	}
 }, 200);
 
+let storageReady = false;
 arcade.init.then((init) => {
 	storage = init.storage ?? {};
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
-	render();
+	storageReady = true;
+	onState();
 });
 
 /** For the tests: the race as this phone sees it, and its own board. */

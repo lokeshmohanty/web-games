@@ -12,7 +12,7 @@ A panel of armoured plates, some hiding a charge. Probe a plate to open it: it s
 - Every field starts with a safe area already open, the same for every racer, so your first move is never a guess.
 - An open plate's number counts the charges in the up to eight plates touching it, diagonals included. A blank plate has none, and everything round it opens by itself.
 - **Probe** a plate you know is safe. **Tag** a plate you know hides a charge, so you don't probe it by mistake. Tags are only reminders, and you don't need them to win.
-- Every field can be cleared by reasoning from the numbers alone. The game checks each field before it deals one.
+- Every field can be cleared by reasoning from the numbers alone. The game checks each field before it deals one. In the rare case it can't find one in time, it deals the closest and says so under the field.
 - **CHARGES** at the top counts the charges minus your tags.
 - Bars at the top show how much of the field each racer has cleared.
 - Bots read the numbers the same way and probe one plate every few seconds. They are slower on bigger fields and when a step needs more thought.
@@ -20,7 +20,7 @@ A panel of armoured plates, some hiding a charge. Probe a plate to open it: it s
 ## Winning
 - The first to open every safe plate wins. Tags aren't needed.
 - Everyone else is placed by how much they cleared. At the same amount, whoever got there first is placed higher. With YOU'RE OUT, racers still in are placed above those who are out.
-- If everyone is out, nobody wins.
+- A player who leaves the party counts as out. If everyone is out, nobody wins.
 - Alone, you see your time (**DEFUSED IN 1:42**), and your best time for each size is kept. With YOU'RE OUT, a hit ends the game: **BOOM**.
 
 ## Example
@@ -29,6 +29,7 @@ A 1 sits on the edge of the open area with only one shut plate touching it, so t
 ## Controls
 - **Tap** a plate to probe it.
 - **Hold** a plate to tag it (or untag it). It sinks and fills while you hold.
+- While the panel rearms after a hit you can still look around the field, but you can't probe or tag.
 - **Tap a number** whose tags already match it to open every other plate round it. If a tag is wrong, that opens a charge.
 - **PROBE / TAG** swaps what a tap does. A hold always does the other one.
 - **Drag** to pan a field bigger than the screen. **Pinch**, **−** and **+**, or Ctrl and the mouse wheel zoom it.
