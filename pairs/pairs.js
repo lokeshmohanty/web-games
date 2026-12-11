@@ -154,6 +154,12 @@ const isHost = () => arcade.isHost();
 const nameOf = (id) => arcade.party?.members.find((m) => m.id === id)?.name ?? id;
 const isBot = (id) => state.bots.includes(id);
 
+// Main render dispatcher
+function render() {
+	onState();
+	setHudFromState();
+}
+
 // ------------------------------------------------------------------ the board
 
 function openBoard() {
