@@ -1,0 +1,149 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "stack-up",
+  "name": "STACK UP",
+  "title": "Stack Up",
+  "blurb": "Swipe to slide stacks of chips; two the same height stack into one. Race on the same chips, or play alone.",
+  "description": "Swipe and every stack of chips slides; two stacks the same height make one a chip taller. A 4×4 or 5×5 table, a 3 or 5 minute race or until stuck, and a target stack that wins at once. Alone, or racing friends and bots on the same chips.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": false,
+  "tags": [
+    "alone",
+    "puzzle",
+    "daily",
+    "quick"
+  ],
+  "categories": [
+    "puzzle"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "score",
+      "title": "Best score",
+      "of": "facts.score",
+      "best": "max",
+      "by": "facts.board"
+    },
+    {
+      "id": "stack",
+      "title": "Tallest stack",
+      "of": "facts.stack",
+      "best": "max",
+      "by": "facts.board"
+    },
+    {
+      "id": "played",
+      "title": "Races played",
+      "best": "count"
+    },
+    {
+      "id": "daily",
+      "title": "Daily streak",
+      "best": "days",
+      "when": {
+        "facts.daily": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "stack-8",
+      "title": "Stack of 8",
+      "description": "Build a stack of 8 chips.",
+      "glyph": "🪙",
+      "when": {
+        "facts.stack": {
+          ">=": 8
+        }
+      }
+    },
+    {
+      "id": "stack-10",
+      "title": "Stack of 10",
+      "description": "Build a stack of 10 chips.",
+      "glyph": "🗼",
+      "when": {
+        "facts.stack": {
+          ">=": 10
+        }
+      }
+    },
+    {
+      "id": "stack-12",
+      "title": "Stack of 12",
+      "description": "Build a stack of 12 chips.",
+      "glyph": "🏙️",
+      "when": {
+        "facts.stack": {
+          ">=": 12
+        }
+      }
+    },
+    {
+      "id": "target",
+      "title": "On Target",
+      "description": "Build the target stack before anyone else.",
+      "glyph": "🎯",
+      "when": {
+        "facts.reached": true
+      }
+    },
+    {
+      "id": "thousand",
+      "title": "Four Figures",
+      "description": "Score 1,000 points in one game.",
+      "glyph": "✨",
+      "when": {
+        "facts.score": {
+          ">=": 1000
+        }
+      }
+    },
+    {
+      "id": "ten-thousand",
+      "title": "Five Figures",
+      "description": "Score 10,000 points in one game.",
+      "glyph": "💎",
+      "when": {
+        "facts.score": {
+          ">=": 10000
+        }
+      }
+    },
+    {
+      "id": "race-win",
+      "title": "Race Winner",
+      "description": "Win a race against a bot.",
+      "glyph": "🏁",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "daily-7",
+      "title": "7-Day Streak",
+      "description": "Play today's race 7 days in a row.",
+      "glyph": "📅",
+      "when": {
+        "facts.daily": true
+      },
+      "days": 7
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
