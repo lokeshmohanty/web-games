@@ -273,14 +273,32 @@ console.log("\nthe race, as the platform runs it");
 }
 
 {
-	// Someone leaves: out of the ranking, and the race no longer waits for them.
+	// Someone leaves: ranked last, and the race no longer waits for them.
 	const rules = R.race({ host: () => "a", now: () => 0 });
 	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 3, match: 0 });
 	rules.apply({ action: { start: "new", length: "stuck" }, by: "a" });
 	const m = rules.view({ seat: null }).match;
 	rules.apply({ action: { progress: { match: m, score: 10, best: 3, moves: 5, stuck: true } }, by: "a" });
 	check("a leave is taken", rules.leave({ seat: "b" }) === true);
-	check("and the stuck rest ends the race without them", rules.view({ seat: null }).phase === "over" && same(rules.result().ranking, [["a"]]));
+	check("and the stuck rest ends the race without them", rules.view({ seat: null }).phase === "over" && same(rules.result().ranking, [["a"], ["b"]]));
+}
+
+{
+	// Two people race, one leaves (review of 2026-12-12): still a race, which the
+	// one who stayed wins — never "alone" ("coop"), which the arcade's server
+	// refuses for this game, losing the head-to-head and the leaver's loss.
+	let t = 0;
+	const rules = R.race({ host: () => "a", now: () => t });
+	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 1, match: 0 });
+	rules.apply({ action: { start: "new" }, by: "a" });
+	const m = rules.view({ seat: null }).match;
+	rules.apply({ action: { progress: { match: m, score: 100, best: 5, moves: 30 } }, by: "b" });
+	rules.leave({ seat: "b" });
+	t = 181_000;
+	rules.apply({ action: { timeup: m }, by: "a" });
+	const r = rules.result();
+	check("one of two leaves: the result stays ffa", r?.kind === "ffa" && !("title" in r), JSON.stringify(r?.kind));
+	check("the one who stayed is first, the leaver last (whatever their score)", same(r?.ranking, [["a"], ["b"]]) && r.scores.b === 100, JSON.stringify(r?.ranking));
 }
 
 {
@@ -358,6 +376,89 @@ console.log("\nthe race, as the platform runs it");
 	const moves = rules.view({ seat: null }).progress.bot_1.moves;
 	check("they finish the race in a few seconds, not minutes", !!rules.result() && polls <= 5, String(polls));
 	check("having played about the time they had", moves >= 120 && moves <= 220, String(moves));
+}
+
+{
+	// The worst case for hurrying (review of 2026-12-12): 5×5 until stuck, no
+	// target, seven bots — thousands of swipes each. Each poll keeps to its
+	// budget, and the race ends at most HURRY_CAP_MS after the person got stuck.
+	for (const [length, target] of [["stuck", 0], ["5", 0], ["stuck", 11]]) {
+		let t = 0;
+		const rules = R.race({ host: () => "me", now: () => t, random: rngFrom(3) });
+		const seats = [{ id: "me", bot: false }, ...Array.from({ length: 7 }, (_, i) => ({ id: `bot_${i}`, bot: true }))];
+		rules.init({ seats, opts: {}, seed: 7, match: 0 });
+		rules.apply({ action: { start: "new", size: 5, length, target }, by: "me" });
+		const m = rules.view({ seat: null }).match;
+		t = 1000;
+		rules.apply({ action: { progress: { match: m, score: 0, best: 1, moves: 0, stuck: true } }, by: "me" });
+		let polls = 0;
+		let worst = 0;
+		while (rules.view({ seat: null }).phase === "play" && polls < 500) {
+			t += 850;
+			const [who] = rules.turn();
+			if (!who) break;
+			const t0 = performance.now();
+			rules.apply({ action: { bot: 1 }, by: who });
+			worst = Math.max(worst, performance.now() - t0);
+			polls++;
+		}
+		const v = rules.view({ seat: null });
+		const label = `5×5, 7 bots, ${R.lengthLabel(length)}, ${R.targetLabel(target)}`;
+		check(`${label}: over within ${R.HURRY_CAP_MS / 1000} s of the person getting stuck`, v.phase === "over" && t - 1000 <= R.HURRY_CAP_MS + 850, `${v.phase} after ${(t - 1000) / 1000} s`);
+		check(`${label}: no poll over 30 ms (budget ${R.HURRY_BUDGET_MS} ms)`, worst < 30, `${worst.toFixed(1)} ms`);
+		check(`${label}: every bot ranked, as it stood`, rules.result()?.ranking.flat().length === 8);
+		console.log(`  ·    ${label}: ${v.end} after ${polls} polls, worst ${worst.toFixed(1)} ms`);
+	}
+	check("a hurried bot's quick swipe always moves something", (() => {
+		const rng = rngFrom(5);
+		for (let n = 0; n < 300; n++) {
+			const b = Array.from({ length: 25 }, () => (rng() < 0.8 ? 1 + Math.floor(rng() * 6) : 0));
+			const moves = legalMoves(b, 5);
+			const pick = R.quickMove(b, 5, rng);
+			if (moves.length ? !moves.includes(pick) : pick !== null) return false;
+		}
+		return true;
+	})());
+}
+
+{
+	// The heir's clock (review of 2026-12-12): the snapshot is the last change,
+	// and the room may be quiet a while before the host leaves. The heir adds the
+	// wall-clock time since it was taken (clamped), on its own uptime clock.
+	let tHost = 0;
+	let wall = 1_700_000_000_000;
+	const host = R.race({ host: () => "a", now: () => tHost, wall: () => wall });
+	host.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 1, match: 0 });
+	host.apply({ action: { start: "new" }, by: "a" });
+	tHost = 120_000;
+	wall += 120_000;
+	host.apply({ action: { progress: { match: 1, score: 40, best: 3, moves: 10 } }, by: "a" });
+	const snap = JSON.parse(JSON.stringify(host.snapshot()));
+	wall += 50_000; // 50 s of quiet, then the host leaves
+	const heir = R.race({ host: () => "b", now: () => 9_000_000, wall: () => wall });
+	heir.restore({ snapshot: snap });
+	check("the heir's clock counts the quiet spell before the handover", heir.view({ seat: null }).elapsed === 170_000, String(heir.view({ seat: null }).elapsed));
+	const skewed = R.race({ host: () => "b", now: () => 5_000, wall: () => wall - 3_600_000 });
+	skewed.restore({ snapshot: snap });
+	check("a wall clock behind the snapshot's adds nothing", skewed.view({ seat: null }).elapsed === 120_000, String(skewed.view({ seat: null }).elapsed));
+	const far = R.race({ host: () => "b", now: () => 5_000, wall: () => wall + 86_400_000 });
+	far.restore({ snapshot: snap });
+	check("and a wildly ahead one adds at most QUIET_MAX_MS", far.view({ seat: null }).elapsed === 120_000 + R.QUIET_MAX_MS, String(far.view({ seat: null }).elapsed));
+}
+
+{
+	// Each race has its own nonce, so a phone's saved board from one race never resumes in another on the same seed.
+	const rules = R.race({ host: () => "a", now: () => 0 });
+	rules.init({ seats: [{ id: "a", bot: false }], opts: {}, seed: 1, match: 0 });
+	rules.apply({ action: { start: "daily" }, by: "a" });
+	const one = rules.view({ seat: null });
+	rules.init({ seats: [{ id: "a", bot: false }], opts: {}, seed: 2, match: 1 });
+	rules.setNext?.({});
+	const again = R.race({ host: () => "a", now: () => 0 });
+	again.init({ seats: [{ id: "a", bot: false }], opts: {}, seed: 1, match: 0 });
+	again.apply({ action: { start: "daily" }, by: "a" });
+	const two = again.view({ seat: null });
+	check("today's race twice: the same seed, a different race", one.seed === two.seed && Number.isInteger(one.race) && one.race !== two.race, `${one.race} ${two.race}`);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

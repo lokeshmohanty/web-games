@@ -14,7 +14,7 @@ Swipe the table and every stack of chips slides. Two stacks of the same height t
 - Everyone plays their own board. The chips are the same for everyone: the 20th stack to land has the same height for every player, and lands on the same draw among each player's empty spots. Boards still differ, because players swipe differently.
 - The strip at the top shows each racer's score and tallest stack.
 - If you get stuck, your score stands and the race goes on for everyone else.
-- Bots race too. Each one swipes about once a second. If every person is stuck, the bots play out the time they had left at once, so nobody waits.
+- Bots race too. Each one swipes about once a second. If every person is stuck, the bots hurry: they play out the time they had left (or, until stuck, the rest of their games) in a few seconds. The wait is never more than 10 seconds: then the race is **called**, and the bots are placed by the scores they have.
 - The host's settings are asked only before the first race. **PLAY AGAIN** starts the next race straight away with the same settings. At the end, the host's **Next game · CHANGE** changes the board, the race, the target or the chips for the next one.
 
 ## Scoring
@@ -22,7 +22,8 @@ Swipe the table and every stack of chips slides. Two stacks of the same height t
 
 ## Winning
 - The first player to build the **target stack** wins at once.
-- Otherwise, when time runs out (or everyone is stuck), the highest score wins. Equal scores share a place.
+- Otherwise, when time runs out (or everyone is stuck, or the race is called), the highest score wins. Equal scores share a place.
+- Anyone who leaves during a race is placed last.
 - Alone, you play for a high score and a tall stack. Your best score and tallest stack on each board are kept.
 
 ## Example

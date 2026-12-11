@@ -240,6 +240,26 @@
 		return best;
 	}
 
+	/**
+	 * A hurried bot's swipe: one ply, greedy on the same heuristic, a few
+	 * microseconds. Used only once every person is stuck (race() below),
+	 * when thousands of swipes must fit in a poll.
+	 */
+	function quickMove(board, size, random = Math.random) {
+		let best = null;
+		let bestScore = -Infinity;
+		for (const dir of DIRS) {
+			const s = slide(board, size, dir);
+			if (!s.moved) continue;
+			const score = evaluate(s.board, size) + s.gained * 0.002 + random() * 0.3;
+			if (score > bestScore) {
+				bestScore = score;
+				best = dir;
+			}
+		}
+		return best;
+	}
+
 	// ------------------------------------------------------------ the race
 	//
 	// SDK v2 managed state. The host deals a seed and every phone plays its
@@ -252,7 +272,11 @@
 	// pace: the platform polls the bot `turn()` names, and `apply` moves every
 	// bot whose swipe is due. Once every person at the table is stuck the
 	// bots hurry: they play out the time they had left (or, until stuck, the
-	// rest of their game) in big steps, so nobody waits on them.
+	// rest of their game) with a quick greedy swipe, round-robin, at most
+	// HURRY_BUDGET_MS of the host's time per poll (a task over 50 ms freezes
+	// a phone), and the race ends at most HURRY_CAP_MS after the last person
+	// got stuck, the bots ranked as they stand (review of 2026-12-12: a 5×5
+	// race until stuck took 7k–20k swipes, minutes of waiting).
 
 	/** Race lengths (Lokesh, the design of 2026-12-12): 3 or 5 minutes, or until everyone is stuck. */
 	const LENGTHS = { 3: 180_000, 5: 300_000, stuck: 0 };
@@ -262,8 +286,12 @@
 	const DEFAULTS = { size: 4, length: "3", target: 9 };
 	/** A bot swipes every 0.55–1.25 s, a quick person's pace. */
 	const BOT_MS = [550, 1250];
-	/** Swipes per bot per poll once the people are all stuck. */
-	const HURRY = 120;
+	/** Once every person is stuck: the host's time a poll may spend on bot swipes, and the longest the race goes on. */
+	const HURRY_BUDGET_MS = 20;
+	const HURRY_CAP_MS = 10_000;
+	/** A heir's clock may be off by a quiet spell before the handover; never by more than this. */
+	const QUIET_MAX_MS = 10 * 60_000;
+	const perf = () => (globalThis.performance?.now ? globalThis.performance.now() : Date.now());
 	/** A phone's clock may run a little ahead of the host's: its "time's up" is taken this early. */
 	const GRACE_MS = 1500;
 
@@ -302,9 +330,11 @@
 	/**
 	 * The race as managed rules. `host()` names the party's host (the only
 	 * one who sets up), `now()` is the host's clock in ms, `last()` the
-	 * host's phone's last settings; tests pass their own.
+	 * host's phone's last settings, `wall()` the wall clock a snapshot is
+	 * stamped with (the heir adds the time since: phones' wall clocks agree
+	 * where their uptime clocks do not); tests pass their own.
 	 */
-	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
+	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null, wall = () => Date.now() } = {}) {
 		let s = null;
 		const nextDue = (from) => from + BOT_MS[0] + random() * (BOT_MS[1] - BOT_MS[0]);
 		const people = () => s.players.filter((id) => !s.bots.includes(id));
@@ -315,6 +345,7 @@
 			s.phase = "over";
 			s.end = end;
 			s.hurry = false;
+			s.hurrySince = null;
 		}
 
 		/** Has the race ended: the clock, or everyone stuck? Else, should the bots hurry? */
@@ -324,6 +355,8 @@
 			if (s.players.every(done)) return finish("stuck");
 			const ppl = people();
 			s.hurry = ppl.length > 0 && ppl.every(done) && s.bots.some((id) => !done(id));
+			if (!s.hurry) s.hurrySince = null;
+			else if (s.hurrySince == null) s.hurrySince = now();
 		}
 
 		function reached(id) {
@@ -347,6 +380,9 @@
 				winner: null,
 				end: null,
 				hurry: false,
+				hurrySince: null, // the host's clock when the last person got stuck
+				rr: 0, // the bot a hurried poll starts with (round-robin)
+				race: (random() * 2 ** 32) >>> 0, // this race, apart from any other on the same seed (a phone's saved board)
 				next: null,
 				progress: Object.fromEntries(s.players.map((id) => [id, { score: 0, best: fresh.best, moves: 0, stuck: false }])),
 				games: Object.fromEntries(s.bots.map((id) => [id, newGame(s.seed, s.size)])),
@@ -357,9 +393,9 @@
 		}
 
 		/** One bot swipe: its own board, from the same seed. */
-		function botSwipe(id) {
+		function botSwipe(id, quick = false) {
 			const g = s.games[id];
-			const dir = chooseMove(g.board, g.size, random);
+			const dir = (quick ? quickMove : chooseMove)(g.board, g.size, random);
 			const out = dir && play(g, dir);
 			if (!out) {
 				s.progress[id] = { ...s.progress[id], stuck: true };
@@ -460,24 +496,35 @@
 					settle();
 					if (s.phase !== "play") return;
 					const t = now();
-					for (const id of s.bots) {
-						if (done(id)) continue;
-						if (s.hurry) {
-							// Everyone else is stuck: play out the time it had (or the rest of its game) quickly.
-							for (let n = 0; n < HURRY && !done(id) && s.due[id] < endAt(); n++) {
-								botSwipe(id);
+					if (s.hurry) {
+						// Every person is stuck. Past the cap the race ends, the bots ranked as they stand.
+						if (t - s.hurrySince >= HURRY_CAP_MS) return finish(s.ms ? "time" : "called");
+						// Else they play out the time they had (or the rest of their games):
+						// round-robin, a few quick swipes each in turn, until the poll's budget is spent.
+						const live = () => s.bots.filter((id) => !done(id) && s.due[id] < endAt());
+						const until = perf() + HURRY_BUDGET_MS;
+						let ids = live();
+						while (ids.length && perf() < until) {
+							const id = ids[s.rr % ids.length];
+							s.rr = (s.rr + 1) % 1_000_000;
+							for (let n = 0; n < 8 && !done(id) && s.due[id] < endAt(); n++) {
+								botSwipe(id, true);
 								s.due[id] = nextDue(s.due[id]);
 								if (reached(id)) return;
 							}
-						} else if (s.due[id] <= t) {
-							botSwipe(id);
-							// From when it was due, not from now: the poll's lag must not slow it.
-							s.due[id] = Math.max(nextDue(s.due[id]), t);
-							if (reached(id)) return;
+							ids = live();
 						}
+						// Their time spent (or all stuck): the race ends as the clock would have ended it.
+						if (!ids.length) finish(s.ms ? "time" : "stuck");
+						return;
 					}
-					// Hurried bots whose time is spent end the race as the clock would have.
-					if (s.hurry && s.bots.every((id) => done(id) || s.due[id] >= endAt())) return finish(s.ms ? "time" : "stuck");
+					for (const id of s.bots) {
+						if (done(id) || !(s.due[id] <= t)) continue;
+						botSwipe(id);
+						// From when it was due, not from now: the poll's lag must not slow it.
+						s.due[id] = Math.max(nextDue(s.due[id]), t);
+						if (reached(id)) return;
+					}
 					settle();
 					return;
 				}
@@ -492,6 +539,7 @@
 				target: s.target,
 				daily: s.daily,
 				seed: s.seed,
+				race: s.race ?? null,
 				players: [...s.players],
 				left: { ...s.left },
 				progress: Object.fromEntries(Object.entries(s.progress).map(([id, p]) => [id, { ...p }])),
@@ -515,13 +563,17 @@
 
 			/**
 			 * Places at the end (the card derives YOU WIN / X WINS on each
-			 * phone), with everybody's score. Alone, it is played, with a title
-			 * that says how it ended.
+			 * phone), with everybody's score; those who left, last (as Ludo).
+			 * Alone — one seat from the start, as Sudoku decides it — it is
+			 * played, with a title that says how it ended. A race that someone
+			 * left stays a race ("ffa"): the arcade's server takes only the
+			 * manifest's kind for this game, and the one who stayed has won.
 			 */
 			result() {
 				if (s.phase !== "over") return null;
-				const ids = s.players.filter((id) => !s.left[id]);
-				const ranking = standings(ids, s.progress, s.winner);
+				const ids = s.players;
+				const gone = ids.filter((id) => s.left[id]);
+				const ranking = [...standings(ids.filter((id) => !s.left[id]), s.progress, s.winner), ...(gone.length ? [gone] : [])];
 				const scores = Object.fromEntries(ids.map((id) => [id, s.progress[id]?.score ?? 0]));
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				const facts = { board: `${s.size}×${s.size} board`, race: lengthLabel(s.length), target: s.target, daily: !!s.daily, end: s.end };
@@ -537,7 +589,7 @@
 					{ label: "Target", value: targetLabel(s.target) },
 					...(s.daily ? [{ label: "Today's race", value: s.daily }] : []),
 				];
-				if (ids.length === 1) {
+				if (s.players.length === 1) {
 					const id = ids[0];
 					const p = s.progress[id] ?? {};
 					const title = s.winner ? `STACK OF ${s.target}!` : s.end === "stuck" ? `NO MOVES · ${p.score ?? 0} POINTS` : `TIME · ${p.score ?? 0} POINTS`;
@@ -546,7 +598,7 @@
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},
 
-			/** A person left for good: out of the race (and the ranking); the rest race on. */
+			/** A person left for good: out of the race, ranked last; the rest race on. */
 			leave({ seat }) {
 				if (!s.players.includes(seat) || s.left[seat]) return false;
 				if (s.phase === "setup") {
@@ -579,26 +631,37 @@
 				s.next = next;
 			},
 
-			// Clocks differ between phones, so the heir gets durations.
+			// Clocks differ between phones, so the heir gets durations, as of
+			// the snapshot — the last change, which may be a while before the
+			// handover — and the wall-clock time it was taken, to add the quiet
+			// spell since (review of 2026-12-12: without it the heir's race ran
+			// that much longer).
 			snapshot: () => ({
 				...JSON.parse(JSON.stringify(s)),
 				startedAt: 0,
 				elapsed: now() - s.startedAt,
+				hurryFor: s.hurrySince == null ? null : now() - s.hurrySince,
+				hurrySince: null,
 				due: Object.fromEntries(Object.entries(s.due).map(([id, t]) => [id, t - now()])),
+				takenAt: wall(),
 			}),
 			restore({ snapshot }) {
 				const t = now();
+				const quiet = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(QUIET_MAX_MS, wall() - snapshot.takenAt)) : 0;
 				s = JSON.parse(JSON.stringify(snapshot));
-				s.startedAt = t - (snapshot.elapsed ?? 0);
-				s.due = Object.fromEntries(Object.entries(snapshot.due ?? {}).map(([id, d]) => [id, t + Math.max(0, d)]));
+				s.startedAt = t - (snapshot.elapsed ?? 0) - quiet;
+				s.hurrySince = snapshot.hurryFor == null ? null : t - snapshot.hurryFor - quiet;
+				s.due = Object.fromEntries(Object.entries(snapshot.due ?? {}).map(([id, d]) => [id, t + Math.max(0, d - quiet)]));
 				delete s.elapsed;
+				delete s.hurryFor;
+				delete s.takenAt;
 			},
 		};
 	}
 
 	globalThis.stackUpRules = {
-		DIRS, SIZES, LENGTHS, LENGTH_IDS, TARGETS, DEFAULTS, BOT_MS, HURRY, GRACE_MS, TWO,
+		DIRS, SIZES, LENGTHS, LENGTH_IDS, TARGETS, DEFAULTS, BOT_MS, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
 		rngFrom, hashString, lines, slide, canMove, tallest, pointsFor, spawnFor, newGame, play, legalMoves,
-		evaluate, chooseMove, today, dailySeed, clock, standings, lengthLabel, targetLabel, settingsOf, validSettings, race,
+		evaluate, chooseMove, quickMove, today, dailySeed, clock, standings, lengthLabel, targetLabel, settingsOf, validSettings, race,
 	};
 })();

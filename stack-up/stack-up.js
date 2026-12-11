@@ -57,6 +57,14 @@ style.textContent = `
 	.st-wrap { flex: 1 1 auto; min-height: 0; width: 100%; display: grid; place-items: center; }
 	/* Over: the board right under the standings, clear of the end card tucked at the bottom. */
 	.st.over .st-wrap { place-items: start center; }
+	/* Over, the shell's end card can be tucked to the bottom (SEE THE BOARD): its
+	   actions take ~270px of a phone (measured at 354x696 and 390x844), so the
+	   standings, the next game's choices and the board keep above it
+	   (docs/index.md: "its choices above the tucked end card"). With CHANGE
+	   open the board steps aside for the choices. */
+	.st.over { padding-bottom: 272px; }
+	.st.over .st-msg { display: none; }
+	.st.choosing .st-wrap, .st.choosing .st-rows, .st.choosing .st-best { display: none; }
 	.st-board { position: relative; border-radius: 16px; touch-action: none; user-select: none; -webkit-user-select: none;
 		background: radial-gradient(120% 90% at 50% 30%, color-mix(in oklch, var(--accent) 9%, var(--surface)) 0%, var(--surface) 65%, var(--surface-2) 100%);
 		border: 1px solid var(--rule); box-shadow: inset 0 2px 14px color-mix(in oklch, var(--bg) 60%, transparent);
@@ -108,10 +116,16 @@ style.textContent = `
 	.st-end h3 { margin: 0; font-size: 1.15rem; color: var(--accent); letter-spacing: 0.04em; }
 	.st-rows { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
 	.st-rows span b { color: var(--ink); font-weight: 600; }
+	.st-rows.many { font-size: 0.78rem; gap: 2px 10px; }
 	.st-next { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 400px; }
 	.st-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; text-align: center; }
 	.st-next-line b { color: var(--ink); font-weight: 600; }
 	.st-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	/* The next game's choices, one line each: the label beside its buttons. */
+	.st-next .st-opt { flex-direction: row; align-items: center; gap: 6px; }
+	.st-next .st-opt > span { flex: none; width: 4.6em; text-align: left; }
+	.st-next .st-opt > div { flex: 1 1 auto; }
+	.st-next .st-opt button { font-size: 0.78rem; line-height: 1.1; padding: 2px 3px; }
 `;
 document.head.append(style);
 
@@ -200,7 +214,8 @@ const sizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => la
 
 function openGame() {
 	const saved = store.get("current");
-	const resume = saved?.seed === state.seed && saved?.size === state.size && Array.isArray(saved.board) && saved.board.length === state.size ** 2;
+	// Only this race's board: today's race played again the same day is another race on the same seed.
+	const resume = saved?.seed === state.seed && saved?.race === state.race && saved?.size === state.size && Array.isArray(saved.board) && saved.board.length === state.size ** 2;
 	game = resume
 		? { ...SU.newGame(state.seed, state.size), board: saved.board.slice(), k: saved.k, score: saved.score, moves: saved.moves, best: saved.best, stuck: !!saved.stuck }
 		: SU.newGame(state.seed, state.size);
@@ -212,7 +227,7 @@ function openGame() {
 function save() {
 	if (!game) return;
 	const { seed, size, board: b, k, score, moves, best: top, stuck } = game;
-	store.set("current", { seed, size, board: b, k, score, moves, best: top, stuck });
+	store.set("current", { seed, race: state.race, size, board: b, k, score, moves, best: top, stuck });
 }
 
 /** Tell the host how I am doing: score, tallest stack, swipes, stuck. */
@@ -296,7 +311,14 @@ function describe() {
 function layout() {
 	if (!board) return;
 	const box = board.parentElement.getBoundingClientRect();
-	const side = Math.max(200, Math.floor(Math.min(box.width, box.height, 560)));
+	if (!box.width || !box.height) return; // stepped aside (CHANGE open)
+	// Over, the board takes what room the standings leave above the tucked end
+	// card, and steps aside when that is too little to read (8 racers on a small phone).
+	const room = Math.floor(Math.min(box.width, box.height, 560));
+	const over = state.phase === "over";
+	board.hidden = over && room < 96;
+	if (board.hidden) return;
+	const side = over ? room : Math.max(200, room);
 	const n = state.size;
 	const gap = Math.round(side * (n === 4 ? 0.028 : 0.022));
 	const cell = (side - gap * (n + 1)) / n;
@@ -516,7 +538,7 @@ function buildPlay() {
 	requestAnimationFrame(layout);
 }
 
-function optionRow(label, items, current, pick) {
+function optionRow(label, items, current, pick, short = label) {
 	const opt = el("div", "st-opt");
 	opt.setAttribute("role", "group");
 	opt.setAttribute("aria-label", label);
@@ -530,7 +552,7 @@ function optionRow(label, items, current, pick) {
 		b.addEventListener("click", () => pick(value));
 		row.append(b);
 	}
-	opt.append(el("span", null, label.toUpperCase()), row);
+	opt.append(el("span", null, short.toUpperCase()), row);
 	return opt;
 }
 const SIZE_ITEMS = () => SU.SIZES.map((n) => [n, `${n} × ${n}`, best[n]?.score ? `best ${fmt(best[n].score)}` : null]);
@@ -540,6 +562,7 @@ const TARGET_ITEMS = SU.TARGETS.map((t) => [t, t ? String(t) : "NONE"]);
 function renderSetup() {
 	board = null;
 	layer = null;
+	wrap.classList.remove("over", "choosing");
 	wrap.replaceChildren();
 	const box = el("div", "st-setup");
 	box.append(el("h2", null, "Stack Up"));
@@ -615,31 +638,35 @@ function renderMsg() {
 function renderEnd() {
 	if (state.phase !== "over") {
 		endBox.hidden = true;
+		wrap.classList.remove("choosing");
 		return;
 	}
 	endBox.hidden = false;
+	wrap.classList.toggle("choosing", choosingNext && isHost());
 	const self = me();
+	// As the rules rank it: those who left last; alone is one seat from the start.
+	const gone = state.players.filter((id) => state.left?.[id]);
 	const all = state.players.filter((id) => !state.left?.[id]);
-	const ranking = SU.standings(all, state.progress, state.winner);
-	const solo = all.length === 1;
+	const ranking = [...SU.standings(all, state.progress, state.winner), ...(gone.length ? [gone] : [])];
+	const solo = state.players.length === 1;
 	const mine = state.progress[self] ?? {};
 	const winnerName = state.winner === self ? "You" : nameOf(state.winner);
-	const why = state.end === "target" ? `${winnerName === "You" ? "You" : winnerName} built a stack of ${state.target}` : state.end === "time" ? "Time's up" : "No moves left";
+	const why = state.end === "target" ? `${winnerName === "You" ? "You" : winnerName} built a stack of ${state.target}` : state.end === "time" ? "Time's up" : state.end === "called" ? "Race called" : "No moves left";
 	const title = solo ? (state.winner ? `Stack of ${state.target}!` : `${why} · ${fmt(mine.score)} points`) : state.winner ? `${why}!` : ranking[0]?.includes(self) ? `${why} — you win!` : `${why} — ${nameOf(ranking[0]?.[0])} wins`;
 	const nodes = [el("h3", null, title)];
 	if (!solo) {
-		const rows = el("div", "st-rows");
+		const rows = el("div", state.players.length > 4 ? "st-rows many" : "st-rows");
 		ranking.forEach((slot, place) => {
 			for (const id of slot) {
 				const s = el("span");
-				s.append(document.createTextNode(`${place + 1}. ${id === self ? "You" : nameOf(id)} `), el("b", null, fmt(state.progress[id]?.score)), document.createTextNode(` · stack ${state.progress[id]?.best ?? 0}`));
+				s.append(document.createTextNode(`${place + 1}. ${id === self ? "You" : nameOf(id)} `), el("b", null, fmt(state.progress[id]?.score)), document.createTextNode(` · stack ${state.progress[id]?.best ?? 0}${state.left?.[id] ? " · left" : ""}`));
 				rows.append(s);
 			}
 		});
 		nodes.push(rows);
 	}
 	const b = best[state.size];
-	nodes.push(el("div", null, `${state.size} × ${state.size}${state.daily ? " · today's race" : ""}${b ? ` · your best ${fmt(b.score)}, a stack of ${b.stack}` : ""}`));
+	nodes.push(el("div", "st-best", `${state.size} × ${state.size}${state.daily ? " · today's race" : ""}${b ? ` · your best ${fmt(b.score)}, a stack of ${b.stack}` : ""}`));
 	const next = renderNext();
 	if (next) nodes.push(next);
 	endBox.replaceChildren(...nodes);
@@ -680,7 +707,7 @@ function renderNext() {
 		};
 		box.append(optionRow("Board", SIZE_ITEMS(), n.size, (size) => pick({ size })));
 		box.append(optionRow("Race", LENGTH_ITEMS, n.length, (length) => pick({ length })));
-		box.append(optionRow("Target stack", TARGET_ITEMS, n.target, (target) => pick({ target })));
+		box.append(optionRow("Target stack", TARGET_ITEMS, n.target, (target) => pick({ target }), "Target"));
 		box.append(optionRow("Chips", [[false, "NEW"], [true, "TODAY'S"]], n.daily, (daily) => pick({ daily })));
 	}
 	return box;
