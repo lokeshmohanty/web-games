@@ -1,0 +1,143 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "pairs",
+  "name": "PAIRS",
+  "title": "Pairs",
+  "blurb": "A shared memory board: flip cards, match pairs, go again on a match.",
+  "description": "Memory match on one shared board. Turn-based: flip two cards, a pair scores and you go again, a miss flips back and passes the turn. Bots have imperfect memory. Host settings: grid size and card theme.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 6
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": true,
+  "tags": [
+    "memory",
+    "turn-based",
+    "shared-board"
+  ],
+  "preview": "preview.gif",
+  "options": [
+    {
+      "id": "grid",
+      "label": "Grid",
+      "default": "4x4",
+      "choices": [
+        { "value": "4x4", "label": "4×4" },
+        { "value": "4x6", "label": "4×6" },
+        { "value": "6x6", "label": "6×6" }
+      ]
+    },
+    {
+      "id": "theme",
+      "label": "Cards",
+      "default": "emoji",
+      "choices": [
+        { "value": "emoji", "label": "Emoji" },
+        { "value": "shapes", "label": "Shapes" }
+      ]
+    },
+    {
+      "id": "difficulty",
+      "label": "Bots",
+      "default": "normal",
+      "choices": [
+        { "value": "easy", "label": "EASY" },
+        { "value": "normal", "label": "NORMAL" },
+        { "value": "sharp", "label": "SHARP" }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "id": "pairs",
+      "title": "Most pairs",
+      "of": "facts.pairs",
+      "best": "max"
+    },
+    {
+      "id": "moves",
+      "title": "Fewest moves",
+      "of": "facts.moves",
+      "best": "min",
+      "when": {
+        "won": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-pair",
+      "title": "First Pair",
+      "description": "Match your first pair.",
+      "glyph": "⭐",
+      "when": {
+        "facts.pairs": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "five-pairs",
+      "title": "Five Pairs",
+      "description": "Match five pairs in one game.",
+      "glyph": "🔥",
+      "when": {
+        "facts.pairs": {
+          ">=": 5
+        }
+      }
+    },
+    {
+      "id": "perfect-memory",
+      "title": "Perfect Memory",
+      "description": "Win without missing a single turn.",
+      "glyph": "🧠",
+      "when": {
+        "won": true,
+        "facts.misses": 0
+      }
+    },
+    {
+      "id": "beat-2-bots",
+      "title": "Beat 2 Bots",
+      "description": "Win against 2 or more bots.",
+      "glyph": "🤖",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 2
+        }
+      }
+    },
+    {
+      "id": "marathon",
+      "title": "Marathon",
+      "description": "Match all pairs in a 6×6 game.",
+      "glyph": "💪",
+      "when": {
+        "facts.pairs": {
+          ">=": 18
+        }
+      }
+    },
+    {
+      "id": "ten-wins",
+      "title": "Ten Wins",
+      "description": "Win 10 games.",
+      "glyph": "🏆",
+      "when": {
+        "won": true
+      },
+      "count": 10
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
