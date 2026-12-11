@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+	<meta name="theme-color" content="#1a1a2e">
+	<title>Tile Trail</title>
+	<style>
+		:root {
+			--bg: #1a1a2e;
+			--surface: #16213e;
+			--surface-2: #0f3460;
+			--ink: #eaeaea;
+			--ink-2: #b8b8b8;
+			--ink-3: #888;
+			--accent: #e94560;
+			--accent-glow: rgba(233, 69, 96, 0.5);
+			--muted: #666;
+			--success: #4ade80;
+			--warning: #fbbf24;
+		}
+		
+		* { box-sizing: border-box; margin: 0; padding: 0; }
+		
+		body {
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+			background: var(--bg);
+			color: var(--ink);
+			min-height: 100vh;
+			overflow: hidden;
+		}
+		
+		.g-stage {
+			position: absolute; inset: 0;
+			display: flex; flex-direction: column;
+			align-items: center; justify-content: center;
+			gap: 8px;
+			padding: calc(env(safe-area-inset-top) + 48px) max(12px, env(safe-area-inset-right))
+				max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+		}
+		
+		.g-fill {
+			flex: 1 1 auto; min-height: 0; width: 100%;
+			display: flex; flex-direction: column;
+			align-items: center; justify-content: center;
+			gap: 8px;
+		}
+		
+		.g-hud {
+			display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center;
+			gap: 4px 14px; min-height: 1.5em;
+			font-size: clamp(0.85rem, 3vw, 1.1rem);
+			color: var(--accent);
+			text-shadow: 0 0 8px var(--accent-glow);
+			text-align: center;
+		}
+		
+		.g-hud .g-muted { color: var(--muted); text-shadow: none; }
+		
+		.g-overlay {
+			position: absolute; inset: 0;
+			display: flex; flex-direction: column;
+			align-items: center; justify-content: center;
+			gap: 16px; padding: 24px;
+			background: rgba(0, 0, 0, 0.85);
+			z-index: 100;
+		}
+		
+		.g-overlay.hidden { display: none; }
+		
+		.g-overlay h1 {
+			font-size: 2rem; color: var(--accent);
+			text-shadow: 0 0 12px var(--accent-glow);
+			text-align: center;
+		}
+		
+		.g-overlay p { color: var(--ink-2); text-align: center; line-height: 1.5; }
+	</style>
+</head>
+<body>
+	<div class="g-stage">
+		<div class="g-hud" role="status" aria-live="polite"></div>
+		<div class="g-fill">
+			<div class="tt"></div>
+		</div>
+	</div>
+	<div class="g-overlay hidden"></div>
+	
+	<script src="feel.js"></script>
+	<script src="tile-trail-rules.js"></script>
+	<script src="tile-trail.js"></script>
+</body>
+</html>

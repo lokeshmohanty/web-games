@@ -1,0 +1,178 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "tile-trail",
+  "name": "TILE TRAIL",
+  "title": "Tile Trail",
+  "blurb": "Match pairs of free tiles in a layered layout. Race to clear the board.",
+  "description": "A mahjong-style solitaire tile-matching game. Match two identical free tiles — not covered from above, with a free left or right side. The host deals one layered layout and everyone races on their own copy. First to clear wins; others ranked by progress, then time. Bots fill empty seats. Original tile symbols with smooth drag-and-drop matching.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": false,
+  "tags": [
+    "alone",
+    "puzzle",
+    "race",
+    "daily"
+  ],
+  "categories": [
+    "puzzle"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "time",
+      "title": "Best time",
+      "of": "facts.ms",
+      "best": "min",
+      "by": "facts.layout",
+      "when": {
+        "facts.solved": true
+      },
+      "format": "time"
+    },
+    {
+      "id": "solved",
+      "title": "Layouts solved",
+      "best": "count",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "daily",
+      "title": "Daily streak",
+      "best": "days",
+      "when": {
+        "facts.solved": true,
+        "facts.daily": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-clear",
+      "title": "First Clear",
+      "description": "Clear a Tile Trail layout.",
+      "glyph": "⭐",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "speed-easy",
+      "title": "Speedrun: Easy",
+      "description": "Clear an Easy layout in under 2 minutes.",
+      "glyph": "⚡",
+      "when": {
+        "facts.solved": true,
+        "facts.layout": "easy",
+        "facts.ms": {
+          "<": 120000
+        }
+      }
+    },
+    {
+      "id": "speed-hard",
+      "title": "Speedrun: Hard",
+      "description": "Clear a Hard layout in under 5 minutes.",
+      "glyph": "🚀",
+      "when": {
+        "facts.solved": true,
+        "facts.layout": "hard",
+        "facts.ms": {
+          "<": 300000
+        }
+      }
+    },
+    {
+      "id": "expert",
+      "title": "Expert",
+      "description": "Clear an Expert layout.",
+      "glyph": "🎓",
+      "when": {
+        "facts.solved": true,
+        "facts.layout": "expert"
+      }
+    },
+    {
+      "id": "every-layout",
+      "title": "Every Layout",
+      "description": "Clear a layout at every difficulty.",
+      "glyph": "🪜",
+      "when": {
+        "facts.solved": true
+      },
+      "distinct": {
+        "of": "facts.layout",
+        "count": 3
+      }
+    },
+    {
+      "id": "daily-7",
+      "title": "7-Day Streak",
+      "description": "Clear today's puzzle 7 days in a row.",
+      "glyph": "📅",
+      "when": {
+        "facts.solved": true,
+        "facts.daily": true
+      },
+      "days": 7
+    },
+    {
+      "id": "race-win",
+      "title": "Race Winner",
+      "description": "Win a race against a bot.",
+      "glyph": "🏁",
+      "when": {
+        "won": true,
+        "bots": {
+          ">="": 1
+        }
+      }
+    },
+    {
+      "id": "fifty",
+      "title": "50 Solved",
+      "description": "Solve 50 layouts.",
+      "glyph": "💯",
+      "when": {
+        "facts.solved": true
+      },
+      "count": 50
+    }
+  ],
+  "options": [
+    {
+      "id": "layout",
+      "label": "Layout",
+      "default": "medium",
+      "choices": [
+        { "value": "easy", "label": "EASY" },
+        { "value": "medium", "label": "MEDIUM" },
+        { "value": "hard", "label": "HARD" }
+      ]
+    },
+    {
+      "id": "shuffles",
+      "label": "Shuffles",
+      "default": 3,
+      "choices": [
+        { "value": 0, "label": "NONE" },
+        { "value": 1, "label": "1" },
+        { "value": 3, "label": "3" },
+        { "value": 5, "label": "5" }
+      ]
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
