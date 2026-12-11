@@ -1,0 +1,184 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "defuse",
+  "name": "DEFUSE",
+  "title": "Defuse",
+  "blurb": "Clear a field of hidden charges by reading the numbers. Alone, or a race on the same field.",
+  "description": "Armoured plates, some hiding a charge. Probe one and it shows how many charges touch it; tag the ones you work out. Every field opens at a safe spot and clears without a guess. Alone against the clock, or race friends and bots on the same field. Three sizes and a daily field.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": false,
+  "tags": [
+    "alone",
+    "puzzle",
+    "daily"
+  ],
+  "categories": [
+    "puzzle"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "time",
+      "title": "Best time",
+      "of": "facts.ms",
+      "best": "min",
+      "by": "facts.size",
+      "when": {
+        "facts.cleared": true
+      },
+      "format": "time"
+    },
+    {
+      "id": "cleared",
+      "title": "Fields cleared",
+      "best": "count",
+      "when": {
+        "facts.cleared": true
+      }
+    },
+    {
+      "id": "daily",
+      "title": "Daily streak",
+      "best": "days",
+      "when": {
+        "facts.cleared": true,
+        "facts.daily": true
+      }
+    },
+    {
+      "id": "hits",
+      "title": "Fewest hits",
+      "of": "facts.hits",
+      "best": "min",
+      "by": "facts.size",
+      "when": {
+        "facts.cleared": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-clear",
+      "title": "All Clear",
+      "description": "Clear a field.",
+      "glyph": "\u2705",
+      "when": {
+        "facts.cleared": true
+      }
+    },
+    {
+      "id": "clean-hands",
+      "title": "Clean Hands",
+      "description": "Clear a field without a single hit.",
+      "glyph": "\ud83e\udde4",
+      "when": {
+        "facts.cleared": true,
+        "facts.hits": 0
+      }
+    },
+    {
+      "id": "speed-small",
+      "title": "Quick Hands",
+      "description": "Clear a Small field in under a minute.",
+      "glyph": "\u26a1",
+      "when": {
+        "facts.cleared": true,
+        "facts.size": "small",
+        "facts.ms": {
+          "<": 60000
+        }
+      }
+    },
+    {
+      "id": "large",
+      "title": "Big Job",
+      "description": "Clear a Large field.",
+      "glyph": "\ud83e\uddf1",
+      "when": {
+        "facts.cleared": true,
+        "facts.size": "large"
+      }
+    },
+    {
+      "id": "speed-large",
+      "title": "Steady Under Pressure",
+      "description": "Clear a Large field in under 8 minutes.",
+      "glyph": "\ud83d\ude80",
+      "when": {
+        "facts.cleared": true,
+        "facts.size": "large",
+        "facts.ms": {
+          "<": 480000
+        }
+      }
+    },
+    {
+      "id": "one-shot",
+      "title": "One Shot",
+      "description": "Clear a field with one hit and you're out.",
+      "glyph": "\ud83c\udfaf",
+      "when": {
+        "facts.cleared": true,
+        "facts.onHit": "out"
+      }
+    },
+    {
+      "id": "every-size",
+      "title": "Every Size",
+      "description": "Clear a field at every size.",
+      "glyph": "\ud83e\ude9c",
+      "when": {
+        "facts.cleared": true
+      },
+      "distinct": {
+        "of": "facts.size",
+        "count": 3
+      }
+    },
+    {
+      "id": "daily-7",
+      "title": "7-Day Streak",
+      "description": "Clear today's field 7 days in a row.",
+      "glyph": "\ud83d\udcc5",
+      "when": {
+        "facts.cleared": true,
+        "facts.daily": true
+      },
+      "days": 7
+    },
+    {
+      "id": "race-win",
+      "title": "Race Winner",
+      "description": "Win a race against a bot.",
+      "glyph": "\ud83c\udfc1",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "hundred",
+      "title": "100 Cleared",
+      "description": "Clear 100 fields.",
+      "glyph": "\ud83d\udcaf",
+      "when": {
+        "facts.cleared": true
+      },
+      "count": 100
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
