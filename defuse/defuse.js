@@ -53,7 +53,7 @@ style.textContent = `
 	.df-hud.idle .df-read { visibility: hidden; }
 	/* The readouts: charges left, the field, the clock. */
 	.df-hud { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; width: 100%; max-width: 520px; }
-	.df-read { display: flex; flex-direction: column; gap: 1px; font-size: 0.62rem; letter-spacing: 0.12em; color: var(--ink-2); }
+	.df-read { display: flex; flex-direction: column; gap: 1px; font-size: 0.75rem; letter-spacing: 0.12em; color: var(--ink-2); }
 	.df-read b { font-family: var(--df-led); font-size: 1.25rem; letter-spacing: 0.04em; color: var(--danger);
 		text-shadow: 0 0 8px color-mix(in oklch, var(--danger) 55%, transparent); font-weight: 700; line-height: 1.1; }
 	.df-read.right { text-align: right; align-items: flex-end; }
@@ -63,7 +63,7 @@ style.textContent = `
 	.df-race { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; width: 100%; max-width: 520px; }
 	.df-race:empty { display: none; }
 	.df-racer { display: flex; flex-direction: column; gap: 3px; min-width: 76px; flex: 1 1 76px; max-width: 140px;
-		font-size: 0.72rem; color: var(--ink-2); }
+		font-size: 0.75rem; color: var(--ink-2); }
 	.df-racer.me { color: var(--accent); }
 	.df-racer.out { opacity: 0.55; }
 	.df-racer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -150,11 +150,11 @@ style.textContent = `
 	.df-stripe { width: 100%; height: 8px; border-radius: 4px; background: repeating-linear-gradient(-45deg, var(--warn) 0 9px, var(--df-back) 9px 18px); }
 	.df-hint { font-size: 0.8rem; color: var(--ink-2); text-align: center; line-height: 1.45; }
 	.df-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
-	.df-opt > span { font-size: 0.72rem; color: var(--ink-2); letter-spacing: 0.1em; }
+	.df-opt > span { font-size: 0.75rem; color: var(--ink-2); letter-spacing: 0.1em; }
 	.df-opt > div { display: grid; grid-template-columns: repeat(var(--n, 2), 1fr); gap: 8px; }
 	.df-opt button { min-height: 52px; border-radius: 8px; border: 2px solid var(--rule); background: var(--surface); color: var(--ink);
 		font: inherit; font-size: 0.85rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; }
-	.df-opt button small { font-size: 0.7rem; color: var(--ink-3, var(--ink-2)); }
+	.df-opt button small { font-size: 0.75rem; color: var(--ink-3, var(--ink-2)); }
 	.df-opt button.on { border-color: var(--accent); color: var(--accent); }
 	.df-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.df-go .neon-btn { min-height: 48px; width: 100%; }

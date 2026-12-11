@@ -52,7 +52,7 @@ style.textContent = `
 	.st-racer .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 7em; }
 	.st-racer b { color: var(--ink); font-weight: 600; }
 	.st-mini { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex: none;
-		background: var(--c); color: var(--ink); font-size: 0.7rem; font-weight: 700;
+		background: var(--c); color: var(--ink); font-size: 0.75rem; font-weight: 700;
 		box-shadow: inset 0 0 0 3px var(--c), inset 0 0 0 11px var(--surface); }
 	.st-wrap { flex: 1 1 auto; min-height: 0; width: 100%; display: grid; place-items: center; }
 	/* Over: the board right under the standings, clear of the end card tucked at the bottom. */
@@ -103,12 +103,12 @@ style.textContent = `
 	.st-setup h2 { margin: 0; font-weight: 600; font-size: 1.7rem; letter-spacing: 0.04em; color: var(--ink); }
 	.st-hint { font-size: 0.8rem; color: var(--ink-2); text-align: center; line-height: 1.45; max-width: 30em; }
 	.st-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
-	.st-opt > span { font-size: 0.72rem; color: var(--ink-2); letter-spacing: 0.08em; }
+	.st-opt > span { font-size: 0.75rem; color: var(--ink-2); letter-spacing: 0.08em; }
 	.st-opt > div { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 	.st-opt button { min-height: 44px; border-radius: 8px; border: 2px solid var(--rule); background: var(--surface);
 		color: var(--ink); font: inherit; font-size: 0.85rem; cursor: pointer; padding: 0 4px; }
 	.st-opt button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-	.st-opt button small { display: block; font-size: 0.68rem; color: var(--ink-3); }
+	.st-opt button small { display: block; font-size: 0.75rem; color: var(--ink-3); }
 	.st-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.st-go .neon-btn { min-height: 48px; width: 100%; }
 	/* The end: the standings, and the next game (the host's). */
