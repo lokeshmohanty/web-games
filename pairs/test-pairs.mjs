@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs";
 // The rules alone: no document, no platform.
 new Function(readFileSync(new URL("./pairs-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.pairsRules;
-const { GRIDS, GRID_IDS, DECKS, LEVELS, PACE, deal, standings, botPick, rngFrom, game, pairsIn, settingsOf, validSettings } = R;
+const { GRIDS, GRID_IDS, DECKS, LEVELS, PACE, SHOW_MS, deal, standings, botPick, rngFrom, game, pairsIn, settingsOf, validSettings } = R;
 
 let failures = 0;
 const check = (label, ok, detail = "") => {
@@ -79,6 +79,12 @@ function playOut(t, { person, limit = 4000, onStep } = {}) {
 			a = { flip: free[Math.floor(rnd() * free.length)] };
 		}
 		const out = t.rules.apply({ action: a, by: who });
+		if (out === "the miss is still on show") {
+			// A person quicker than the show: they look a moment longer.
+			t.clock.t += 300;
+			t.clock.wall += 300;
+			continue;
+		}
 		if (out !== undefined && !a?.wait) throw new Error(`${who}'s ${JSON.stringify(a)} refused: ${out}`);
 		onStep?.(who, a);
 	}
@@ -171,13 +177,19 @@ console.log("\nthe turn");
 	check("…and the miss itself on show to everybody: its cards and faces", same(v.miss?.cards, [a, b]) && same(v.miss?.values, [layout(t)[a], layout(t)[b]]) && v.miss.by === "ana");
 	check("…Ana's miss counted, her score kept", v.misses.ana === 1 && v.scores.ana === 1 && v.turns.ana === 2);
 	const [c] = missOf(t);
-	t.rules.apply({ action: { flip: c }, by: "bo" });
+	t.clock.t += 100;
+	check("while the miss is on show no card turns: Bo's at once is refused", t.rules.apply({ action: { flip: c }, by: "bo" }) === "the miss is still on show" && same(view(t).miss?.cards, [a, b]));
+	t.clock.t += SHOW_MS - 200;
+	check(`…still refused just before ${SHOW_MS} ms`, t.rules.apply({ action: { flip: c }, by: "bo" }) === "the miss is still on show");
+	t.clock.t += 100;
+	check("…taken once the show is over", t.rules.apply({ action: { flip: c }, by: "bo" }) === undefined);
 	check("the next card turned clears the miss", view(t).miss === null);
 	// Round the table: Bo misses, Cy is next, then Ana again.
 	const s = t.rules.snapshot();
 	const d = s.cards.findIndex((v, i) => s.owner[i] == null && i !== c && v !== s.cards[c]);
 	t.rules.apply({ action: { flip: d }, by: "bo" });
 	check("round the table in seat order", same(t.rules.turn(), ["cy"]));
+	t.clock.t += SHOW_MS;
 	check("a move nobody knows is refused", t.rules.apply({ action: { dance: 1 }, by: "cy" }) === "unknown move");
 	check("a person cannot ask to wait", t.rules.apply({ action: { wait: 1 }, by: "cy" }) === "not a bot");
 }
@@ -215,6 +227,7 @@ console.log("\nthe end, and ties");
 	const [a, b] = missOf(t);
 	t.rules.apply({ action: { flip: a }, by: "ana" });
 	t.rules.apply({ action: { flip: b }, by: "ana" });
+	t.clock.t += SHOW_MS;
 	for (let k = 0; k < 3; k++) {
 		const [p, q] = pairOf(t);
 		t.rules.apply({ action: { flip: p }, by: "bo" });
@@ -235,6 +248,7 @@ console.log("\nthe end, and ties");
 {
 	const t = table([["me"]], { settings: R.DEFAULTS });
 	const r = playOut(t);
+	check("alone: no scores in the result (the card and portal would call the pairs a best score)", r && !("scores" in r) && typeof r.seatFacts.me.misses === "number");
 	check("alone: played (coop), titled with the pairs and the misses", r?.kind === "coop" && same(r.ranking, [["me"]]) && r.title === `ALL 8 PAIRS · ${r.seatFacts.me.misses} MISSES` && r.title.length <= 40 && r.facts.solo === true, r?.title);
 }
 
@@ -301,6 +315,7 @@ console.log("\nbots");
 		t.clock.t += 5000;
 		t.rules.apply({ action: { flip: x }, by: "b1" });
 		t.rules.apply({ action: { flip: y }, by: "b1" });
+		t.clock.t += SHOW_MS;
 	}
 	const mem = t.rules.snapshot().mem.b1;
 	check("an easy bot remembers at most its 4 cards", mem.length <= LEVELS.easy.keep, String(mem.length));
@@ -425,6 +440,11 @@ console.log("\nthe heir");
 	check("the heir's view is the host's view", same(hv, ov));
 	check("…its turn is the host's", same(heir.turn(), t.rules.turn()) && same(heir.turn(), ["b1"]));
 	const due = heir.snapshot().due;
+	const shown = heir.snapshot().showUntil;
+	check("…the miss on show carried as a duration, less the quiet spell", shown === SHOW_MS - 1000, String(shown));
+	const [hx] = missOf({ rules: heir });
+	check("…and the heir refuses a card while it lasts", heir.apply({ action: { flip: hx }, by: "b1" }) === "the miss is still on show");
+	check("bots never reach for a card during a show: their pause after a miss is longer", PACE.miss[0] >= SHOW_MS + 100);
 	check("…the bot's pause carried as a duration, less the quiet spell", due >= PACE.miss[0] - 1000 && due <= PACE.miss[1] - 1000, String(due));
 	// The heir plays on to the end.
 	const ht = { rules: heir, clock: heirClock };

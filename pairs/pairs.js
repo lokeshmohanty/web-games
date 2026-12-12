@@ -271,6 +271,7 @@ let animUntil = 0;
 let missShown = 0; // the view `n` of the miss on show
 let missUntil = 0; // performance.now() when it turns back
 let missTimer = 0;
+let missFrom = 0; // performance.now() when it went on show
 const pending = new Map(); // card → its motion, sent and not yet answered
 let focusAt = 0;
 const sizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => layout()) : null;
@@ -475,7 +476,10 @@ function showMiss() {
 	if (!prevView || prevView.match !== view.match) return;
 	missShown = m.n;
 	// Long enough to look: a bot waits about as long before its own first card.
-	missUntil = performance.now() + (reduced() ? 1500 : 1900 + Math.random() * 300);
+	// The rules hold every card for PR.SHOW_MS from the miss; this phone heard of it
+	// a little later, so its show ends no sooner than the host's.
+	missFrom = performance.now();
+	missUntil = missFrom + PR.SHOW_MS + 60;
 	clearTimeout(missTimer);
 	missTimer = setTimeout(() => {
 		reconcile(true);
@@ -572,8 +576,9 @@ function focusCard(i) {
 	b.focus();
 }
 
+const showing = () => missUntil > performance.now();
 function canTurn(i) {
-	if (!myTurn()) return false;
+	if (!myTurn() || showing()) return false;
 	const c = view.cards[i];
 	if (c || pending.has(i)) return false;
 	// Two cards a turn: one up already (or on its way) leaves room for one more.
@@ -839,10 +844,6 @@ arcade.on("view", ({ state: next }) => {
 	const fresh = !board || was.match !== view.match || was.grid !== view.grid || was.phase === "setup" || cardEls.length !== view.cols * view.rows;
 	if (!board) buildPlay();
 	else if (fresh) buildCards();
-	if (view.phase === "play" && view.n !== was.n && !fresh) {
-		// A new card turned: the miss on show (if any) goes back now.
-		if (missUntil && view.miss?.n !== missShown) missUntil = 0;
-	}
 	if (!fresh) showMiss();
 	if (!fresh) reconcile(true);
 	if (view.phase === "play" && view.turn === me() && was.turn !== me() && was.phase === "play" && !fresh) feel.buzz(8);
@@ -894,5 +895,6 @@ arcade.debug = () => ({
 	shown: cardEls.map((c) => (c.up ? c.v : null)),
 	miss: view.miss ? { ...view.miss } : null,
 	missOnShow: missUntil > performance.now(),
+	showFor: missUntil && missFrom ? Math.round(missUntil - missFrom) : null,
 	geo: geo ? { ...geo } : null,
 });

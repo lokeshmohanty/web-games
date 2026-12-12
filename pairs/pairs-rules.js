@@ -63,9 +63,15 @@
 		start: [900, 1300], // the first card of a match
 		think: { easy: [1000, 1600], normal: [800, 1300], sharp: [600, 1000] }, // first card → second
 		pair: [1000, 1500], // after its own pair, before it goes again
-		miss: [1800, 2300], // after anybody's miss: the two cards are on show
+		miss: [2000, 2400], // after anybody's miss: the two cards are on show (SHOW_MS), then a moment
 		skip: [700, 1000], // after a skipped or abandoned turn
 	};
+	/**
+	 * A miss stays face up this long for everybody (review of 2026-12-12: the
+	 * next player could turn a card at once and cut it short). No card turns
+	 * until it is over; every phone shows it at least this long.
+	 */
+	const SHOW_MS = 1800;
 	/** A heir's clock may be off by a quiet spell before the handover; never by more than this. */
 	const QUIET_MAX_MS = 10 * 60_000;
 
@@ -225,6 +231,7 @@
 				end: null,
 				next: null,
 				startedAt: now(),
+				showUntil: 0,
 				due: now() + pick(PACE.start),
 			});
 			if (s.left[s.turn]) s.turn = nextAfter(s.turn);
@@ -237,6 +244,7 @@
 			if (!Number.isInteger(i) || i < 0 || i >= s.cards.length) return "no such card";
 			if (s.owner[i] != null) return "that pair is taken";
 			if (i === s.up) return "that card is face up";
+			if (now() < s.showUntil) return "the miss is still on show";
 			s.miss = null; // the last miss is face down for good now
 			s.n += 1;
 			see(i);
@@ -261,6 +269,7 @@
 			}
 			s.misses[by] = (s.misses[by] ?? 0) + 1;
 			s.miss = { cards: [j, i], values: [s.cards[j], s.cards[i]], by, n: s.n };
+			s.showUntil = now() + SHOW_MS;
 			slip();
 			pass(PACE.miss);
 		}
@@ -308,6 +317,7 @@
 					next: null, // the next game's settings, picked at the end (CHANGE)
 					startedAt: 0,
 					due: 0,
+					showUntil: 0, // the host's clock when the miss on show may be cut (SHOW_MS)
 					seed: Number.isInteger(seed) ? seed >>> 0 : 0,
 				};
 				if (straight) start();
@@ -407,7 +417,9 @@
 				if (solo) {
 					const id = ids[0];
 					const title = s.end === "cleared" ? `ALL ${pairsIn(s.grid)} PAIRS · ${s.misses[id] ?? 0} MISSES` : "GAME OVER";
-					return { kind: "coop", ranking: [[id]], scores, title, facts, seatFacts, details };
+					// No `scores`: the card and the portal would show the pairs as a "best score"
+					// (alone every game clears all of them); misses are the measure, in seatFacts.
+					return { kind: "coop", ranking: [[id]], title, facts, seatFacts, details };
 				}
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},
@@ -464,6 +476,7 @@
 				startedAt: 0,
 				elapsed: s.phase === "setup" ? 0 : now() - s.startedAt,
 				due: s.due ? s.due - now() : 0,
+				showUntil: s.showUntil ? Math.max(0, s.showUntil - now()) : 0,
 				takenAt: wall(),
 			}),
 			restore({ snapshot }) {
@@ -472,6 +485,7 @@
 				s = JSON.parse(JSON.stringify(snapshot));
 				s.startedAt = t - (snapshot.elapsed ?? 0) - quiet;
 				s.due = t + Math.max(0, (snapshot.due ?? 0) - quiet);
+				s.showUntil = t + Math.max(0, (snapshot.showUntil ?? 0) - quiet);
 				delete s.elapsed;
 				delete s.takenAt;
 			},
@@ -479,7 +493,7 @@
 	}
 
 	globalThis.pairsRules = {
-		GRIDS, GRID_IDS, DECKS, DECK_IDS, LEVELS, LEVEL_IDS, DEFAULTS, PACE, QUIET_MAX_MS,
+		GRIDS, GRID_IDS, DECKS, DECK_IDS, LEVELS, LEVEL_IDS, DEFAULTS, PACE, SHOW_MS, QUIET_MAX_MS,
 		pairsIn, gridLabel, settingsOf, validSettings, rngFrom, shuffle, deal, standings, botPick, game,
 	};
 })();
