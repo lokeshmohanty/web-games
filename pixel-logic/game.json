@@ -1,0 +1,145 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "pixel-logic",
+  "name": "PIXEL LOGIC",
+  "title": "Pixel Logic",
+  "blurb": "Fill the grid to reveal the hidden picture. Race friends or solve the daily puzzle.",
+  "description": "Picture logic (nonogram) puzzles: fill cells to reveal a hidden image. Race against friends and bots on the same seeded puzzle, or solve today's daily puzzle alone. Drag across rows and columns to fill or cross out cells.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": false,
+  "tags": [
+    "alone",
+    "puzzle",
+    "daily"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "time",
+      "title": "Best time",
+      "of": "facts.ms",
+      "best": "min",
+      "by": "facts.size",
+      "when": {
+        "facts.solved": true
+      },
+      "format": "time"
+    },
+    {
+      "id": "solved",
+      "title": "Puzzles solved",
+      "best": "count",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "daily",
+      "title": "Daily streak",
+      "best": "days",
+      "when": {
+        "facts.solved": true,
+        "facts.daily": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-solve",
+      "title": "First Solve",
+      "description": "Solve your first puzzle.",
+      "glyph": "⭐",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "clean-sheet",
+      "title": "Clean Sheet",
+      "description": "Solve a puzzle without mistakes.",
+      "glyph": "✨",
+      "when": {
+        "facts.solved": true,
+        "facts.mistakes": 0
+      }
+    },
+    {
+      "id": "speed-small",
+      "title": "Speed Solver",
+      "description": "Solve a 5×5 puzzle in under 2 minutes.",
+      "glyph": "⚡",
+      "when": {
+        "facts.solved": true,
+        "facts.size": 5,
+        "facts.ms": {
+          "<": 120000
+        }
+      }
+    },
+    {
+      "id": "medium-master",
+      "title": "Medium Master",
+      "description": "Solve a 10×10 puzzle.",
+      "glyph": "🎯",
+      "when": {
+        "facts.solved": true,
+        "facts.size": 10
+      }
+    },
+    {
+      "id": "large-hero",
+      "title": "Large Hero",
+      "description": "Solve a 15×15 puzzle.",
+      "glyph": "🏆",
+      "when": {
+        "facts.solved": true,
+        "facts.size": 15
+      }
+    },
+    {
+      "id": "daily-7",
+      "title": "7-Day Streak",
+      "description": "Solve today's puzzle 7 days in a row.",
+      "glyph": "📅",
+      "when": {
+        "facts.solved": true,
+        "facts.daily": true
+      },
+      "days": 7
+    },
+    {
+      "id": "race-win",
+      "title": "Race Winner",
+      "description": "Win a race against a bot.",
+      "glyph": "🏁",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "hundred",
+      "title": "100 Solved",
+      "description": "Solve 100 puzzles.",
+      "glyph": "💯",
+      "when": {
+        "facts.solved": true
+      },
+      "count": 100
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
