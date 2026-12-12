@@ -1,31 +1,47 @@
-// pixel-logic/pixel-logic-rules.js — Pixel Logic (nonogram) rules
+// pixel-logic/pixel-logic-rules.js — Pixel Logic's rules: the clues, the line
+// solver, the dealer, the bots, the race.
 //
-// Puzzle generation with unique solution guarantee using a line solver.
-// Race mode: host deals one puzzle, phones report progress (% correct cells).
-// Seeded daily puzzle and seeded races.
+// No document here and no platform: pixel-logic.js (the page) hands `race()`
+// to the platform as SDK v2 managed rules, and test-pixel-logic.mjs loads this
+// file alone to check the solver and the dealer and to play races in Node.
+//
+// A puzzle is an n x n picture, some cells filled. Each row and column has a
+// clue: the lengths of its runs of filled cells, in order. The dealer draws a
+// picture from the seed and keeps it only if the line solver below, reading
+// one row or column at a time, works out every cell — which proves the
+// picture is the clues' only solution, so a race never comes down to a guess.
 
 (() => {
-	// ------------------------------------------------------------ constants
+	// ------------------------------------------------------------ the sizes
+	//
+	// Lokesh's brief (2026-12-12): 5 x 5, 10 x 10 and 15 x 15. A bot thinks
+	// `botMs` (± 40%) before each run of cells it fills, and takes CELL_MS a
+	// cell to fill it: measured 2026-12-12, about 0:50, 3:20 and 9:00 a
+	// puzzle (test-pixel-logic.mjs holds each size's pace).
+
 	const SIZES = {
-		small: { label: "5×5", size: 5, botMs: 4000 },
-		medium: { label: "10×10", size: 10, botMs: 8000 },
-		large: { label: "15×15", size: 15, botMs: 14000 },
+		5: { label: "5×5", n: 5, botMs: 5600, attempts: 60 },
+		10: { label: "10×10", n: 10, botMs: 7000, attempts: 40 },
+		15: { label: "15×15", n: 15, botMs: 7600, attempts: 30 },
 	};
-	const SIZE_IDS = Object.keys(SIZES);
+	const SIZE_IDS = [5, 10, 15];
+	const CELL_MS = 600;
 
+	/**
+	 * The host's setting (Lokesh, 2026-12-12): a wrong cell is shown in red
+	 * and you go on ("unlimited", the default), or it is put right for you
+	 * and your board locks for PENALTY_MS ("penalty").
+	 */
 	const MISTAKES = ["unlimited", "penalty"];
-	const PENALTY_MS = 10000; // 10 seconds per mistake
+	const PENALTY_MS = 10_000;
+	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken. */
+	const TAKEOVER_MAX_MS = 10 * 60_000;
+	/** Repairs tried on one drawn picture (a cell the solver could not settle, flipped) before the next draw. */
+	const REPAIRS = 24;
 
-	const ATTEMPTS = 20; // max tries to generate a unique-solution puzzle
+	// ------------------------------------------------------------ seeding
 
-	// ------------------------------------------------------------ utilities
-
-	const hashString = (text) => {
-		let h = 2166136261;
-		for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-		return h >>> 0;
-	};
-
+	/** A seeded generator (mulberry32), so the daily puzzle is the same everywhere. */
 	function rngFrom(seed) {
 		let a = seed >>> 0;
 		return () => {
@@ -37,15 +53,431 @@
 		};
 	}
 
-	const shuffle = (list, rng) => {
-		const out = [...list];
-		for (let i = out.length - 1; i > 0; i--) {
-			const j = Math.floor(rng() * (i + 1));
-			[out[i], out[j]] = [out[j], out[i]];
+	/** A 32-bit hash of a string, for seeding. */
+	function hashString(text) {
+		let h = 2166136261;
+		for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+		return h >>> 0;
+	}
+
+	/** One stream per puzzle key and attempt: an attempt's picture depends on (key, attempt) alone. */
+	const streamOf = (key, attempt) => rngFrom(hashString(`${key}:${attempt}`));
+
+	// ------------------------------------------------------------ lines and clues
+	//
+	// Cells are 0..n*n-1, row by row. Lines are 0..2n-1: rows first, then
+	// columns. A cell's state while solving: -1 unknown, 0 empty, 1 filled.
+
+	const linesCache = new Map();
+	/** Every line's cells, for an n x n grid (cached). */
+	function lines(n) {
+		let l = linesCache.get(n);
+		if (!l) {
+			l = Array.from({ length: 2 * n }, (_, line) => Array.from({ length: n }, (_, k) => (line < n ? line * n + k : k * n + (line - n))));
+			linesCache.set(n, l);
+		}
+		return l;
+	}
+
+	/** A line's clue: the lengths of its runs of filled cells ([] for none). */
+	function clueOf(values) {
+		const out = [];
+		let run = 0;
+		for (const v of values) {
+			if (v === 1) run++;
+			else if (run) {
+				out.push(run);
+				run = 0;
+			}
+		}
+		if (run) out.push(run);
+		return out;
+	}
+
+	/** Every line's clue for a picture (1 filled): rows, then columns. */
+	function cluesOf(n, pic) {
+		return lines(n).map((cells) => clueOf(cells.map((i) => pic[i])));
+	}
+
+	// ------------------------------------------------------------ the line solver
+	//
+	// One line at a time, the way a person reads it: which cells every
+	// arrangement of the clue that agrees with what is known fills, and which
+	// every one leaves empty. Exact for the line (test-pixel-logic.mjs checks
+	// it against trying every filling), in O(clue x length) by two sweeps:
+	//   fwd[j][i]: the first j runs fit in cells [0, i), and nothing else there is filled;
+	//   bwd[j][i]: runs j.. fit in cells [i, n), and nothing else there is filled.
+
+	/**
+	 * Solve one line. `known`: -1 / 0 / 1 per cell; `clue`: run lengths.
+	 * Returns a new Int8Array (-1 where it is still open), or null when no
+	 * arrangement agrees with `known` (a contradiction).
+	 */
+	function solveLine(known, clue) {
+		const n = known.length;
+		const k = clue.length;
+		// zeros[i] / ones[i]: known empties / fills in [0, i).
+		const zeros = new Int32Array(n + 1);
+		const ones = new Int32Array(n + 1);
+		for (let i = 0; i < n; i++) {
+			zeros[i + 1] = zeros[i] + (known[i] === 0 ? 1 : 0);
+			ones[i + 1] = ones[i] + (known[i] === 1 ? 1 : 0);
+		}
+		const noOnes = (a, b) => ones[b] - ones[a] === 0;
+		const canRun = (s, len) => s >= 0 && s + len <= n && zeros[s + len] - zeros[s] === 0;
+		const W = n + 2;
+		const fwd = new Uint8Array((k + 1) * W);
+		const bwd = new Uint8Array((k + 2) * W);
+		for (let i = 0; i <= n; i++) fwd[i] = noOnes(0, i) ? 1 : 0;
+		for (let j = 1; j <= k; j++) {
+			const len = clue[j - 1];
+			for (let i = 0; i <= n; i++) {
+				let ok = i >= 1 && known[i - 1] !== 1 && fwd[j * W + i - 1] === 1;
+				if (!ok) {
+					const s = i - len;
+					if (canRun(s, len)) ok = j === 1 ? fwd[s] === 1 : s >= 1 && known[s - 1] !== 1 && fwd[(j - 1) * W + s - 1] === 1;
+				}
+				fwd[j * W + i] = ok ? 1 : 0;
+			}
+		}
+		if (!fwd[k * W + n]) return null;
+		for (let i = 0; i <= n; i++) bwd[k * W + i] = noOnes(i, n) ? 1 : 0;
+		for (let j = k - 1; j >= 0; j--) {
+			const len = clue[j];
+			for (let i = n; i >= 0; i--) {
+				let ok = i < n && known[i] !== 1 && bwd[j * W + i + 1] === 1;
+				if (!ok && canRun(i, len)) {
+					const e = i + len;
+					ok = j === k - 1 ? bwd[k * W + e] === 1 : e < n && known[e] !== 1 && bwd[(j + 1) * W + e + 1] === 1;
+				}
+				bwd[j * W + i] = ok ? 1 : 0;
+			}
+		}
+		const canZero = new Uint8Array(n);
+		for (let i = 0; i < n; i++) {
+			if (known[i] === 1) continue;
+			for (let j = 0; j <= k; j++) {
+				if (fwd[j * W + i] && bwd[j * W + i + 1]) {
+					canZero[i] = 1;
+					break;
+				}
+			}
+		}
+		// Every place each run can sit, marked as a range (a difference array).
+		const cover = new Int32Array(n + 1);
+		for (let j = 0; j < k; j++) {
+			const len = clue[j];
+			for (let s = 0; s + len <= n; s++) {
+				if (!canRun(s, len)) continue;
+				const before = j === 0 ? fwd[s] === 1 : s >= 1 && known[s - 1] !== 1 && fwd[j * W + s - 1] === 1;
+				if (!before) continue;
+				const e = s + len;
+				const after = j === k - 1 ? bwd[k * W + e] === 1 : e < n && known[e] !== 1 && bwd[(j + 1) * W + e + 1] === 1;
+				if (!after) continue;
+				cover[s]++;
+				cover[e]--;
+			}
+		}
+		const out = new Int8Array(n);
+		let run = 0;
+		for (let i = 0; i < n; i++) {
+			run += cover[i];
+			const one = run > 0;
+			const zero = canZero[i] === 1;
+			if (one && zero) out[i] = -1;
+			else if (one) out[i] = 1;
+			else if (zero) out[i] = 0;
+			else return null;
 		}
 		return out;
-	};
+	}
 
+	/**
+	 * Run the line solver over the grid until nothing more follows. `clues`:
+	 * every line's (cluesOf); `known`: a starting grid (copied), or all
+	 * unknown. `queue`: the lines to look at first (all of them by default);
+	 * a line is looked at again whenever a cell on it is settled. `budget`:
+	 * the most lines to solve before stopping (the bots' slices).
+	 * Returns { grid, solved, contradiction, queue (lines still to look at), work }.
+	 */
+	function propagate(n, clues, known = null, { queue = null, budget = Infinity } = {}) {
+		const L = lines(n);
+		const grid = known ? Int8Array.from(known) : new Int8Array(n * n).fill(-1);
+		const q = queue ? queue.slice() : L.map((_, i) => i);
+		const queued = new Uint8Array(2 * n);
+		for (const x of q) queued[x] = 1;
+		let work = 0;
+		const line = new Int8Array(n);
+		while (q.length && work < budget) {
+			const li = q.shift();
+			queued[li] = 0;
+			work++;
+			const cells = L[li];
+			for (let k = 0; k < n; k++) line[k] = grid[cells[k]];
+			const out = solveLine(line, clues[li]);
+			if (!out) return { grid, solved: false, contradiction: true, queue: q, work };
+			for (let k = 0; k < n; k++) {
+				if (line[k] !== -1 || out[k] === -1) continue;
+				grid[cells[k]] = out[k];
+				// The crossing line: a row's cell k is on column k, a column's cell k on row k.
+				const other = li < n ? n + k : k;
+				if (!queued[other]) {
+					queued[other] = 1;
+					q.push(other);
+				}
+			}
+		}
+		let solved = true;
+		for (let i = 0; i < grid.length; i++) if (grid[i] === -1) solved = false;
+		return { grid, solved, contradiction: false, queue: q, work };
+	}
+
+	// ------------------------------------------------------------ dealing
+	//
+	// Pictures that look like something: a sprite mirrored down its middle
+	// (an invader, a mask, a bug), or blobs grown from noise and smoothed,
+	// mostly mirrored too. Each attempt draws one from its own stream and runs
+	// the line solver; a cell it cannot settle is flipped (with its mirror
+	// twin) and the solver run again, up to REPAIRS times. The first picture
+	// the solver settles whole is dealt (`fair`). If none of the size's
+	// attempts is, the closest is dealt with the cells it could not settle
+	// given on the board (`given`, the same for everyone), so it is still
+	// unique and still needs no guess.
+
+	function drawPicture(n, rng) {
+		const N = n * n;
+		const g = new Uint8Array(N);
+		const style = rng();
+		const mirror = style < 0.85 || n === 5;
+		const half = Math.ceil(n / 2);
+		if (style < 0.35) {
+			// A sprite: the left half at random, mirrored.
+			const p = 0.5 + rng() * 0.14;
+			for (let r = 0; r < n; r++) for (let c = 0; c < half; c++) g[r * n + c] = rng() < p ? 1 : 0;
+		} else if (style < 0.7) {
+			// A shape: a few ovals and bars laid over each other, one or two cut out (eyes, a mouth).
+			const blot = (on) => {
+				const cx = rng() * (n - 1);
+				const cy = rng() * (n - 1);
+				const rx = (on ? 0.14 + rng() * 0.22 : 0.07 + rng() * 0.12) * n;
+				const ry = (on ? 0.14 + rng() * 0.22 : 0.07 + rng() * 0.12) * n;
+				const square = rng() < 0.3;
+				for (let r = 0; r < n; r++) {
+					for (let c = 0; c < n; c++) {
+						const dx = (c - cx) / rx;
+						const dy = (r - cy) / ry;
+						if (square ? Math.max(Math.abs(dx), Math.abs(dy)) <= 1 : dx * dx + dy * dy <= 1) g[r * n + c] = on ? 1 : 0;
+					}
+				}
+			};
+			const blots = 3 + Math.floor(rng() * 3);
+			for (let k = 0; k < blots; k++) blot(true);
+			const holes = 1 + Math.floor(rng() * 2);
+			for (let k = 0; k < holes; k++) blot(false);
+		} else {
+			// Blobs: noise, then smoothed (a cell takes its 3 x 3 neighbourhood's majority).
+			const p = 0.44 + rng() * 0.12;
+			for (let i = 0; i < N; i++) g[i] = rng() < p ? 1 : 0;
+			const passes = n >= 15 ? 2 : 1;
+			for (let k = 0; k < passes; k++) {
+				const was = g.slice();
+				for (let r = 0; r < n; r++) {
+					for (let c = 0; c < n; c++) {
+						let on = 0;
+						let all = 0;
+						for (let dr = -1; dr <= 1; dr++) {
+							for (let dc = -1; dc <= 1; dc++) {
+								const rr = r + dr;
+								const cc = c + dc;
+								if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue;
+								all++;
+								on += was[rr * n + cc];
+							}
+						}
+						if (2 * on > all) g[r * n + c] = 1;
+						else if (2 * on < all) g[r * n + c] = 0;
+					}
+				}
+			}
+		}
+		if (mirror) for (let r = 0; r < n; r++) for (let c = half; c < n; c++) g[r * n + c] = g[r * n + (n - 1 - c)];
+		return { pic: g, mirror };
+	}
+
+	const filledOf = (pic) => pic.reduce((a, b) => a + b, 0);
+
+	/**
+	 * How much of a picture its lines give away read alone, each from blank
+	 * (a full row, a run longer than half its line): a share of the cells.
+	 * A picture past its size's EASY share is drawn again — a big solid shape
+	 * is a picture, but not a puzzle.
+	 */
+	const EASY = { 5: 0.85, 10: 0.5, 15: 0.48 };
+	function giveaway(n, clues) {
+		const seen = new Uint8Array(n * n);
+		const blank = new Int8Array(n).fill(-1);
+		lines(n).forEach((cells, li) => {
+			const out = solveLine(blank, clues[li]);
+			cells.forEach((i, k) => {
+				if (out[k] !== -1) seen[i] = 1;
+			});
+		});
+		return filledOf(seen) / (n * n);
+	}
+
+	/**
+	 * Deal a puzzle of size `size` for `key`. Returns { n, pic ("0110…", row
+	 * by row), given ("" or one of '.', '0', '1' a cell), fair, attempt }.
+	 */
+	function deal(size, key) {
+		const { n, attempts } = SIZES[size] ?? SIZES[5];
+		const N = n * n;
+		let best = null;
+		for (let attempt = 0; attempt < attempts; attempt++) {
+			const rng = streamOf(key, attempt);
+			const { pic, mirror } = drawPicture(n, rng);
+			for (let fix = 0; fix <= REPAIRS; fix++) {
+				const fill = filledOf(pic);
+				// Not a picture: (nearly) empty or (nearly) full, or mostly lines
+				// with nothing to work out (all filled or all empty).
+				if (fill < N * 0.3 || fill > N * 0.75) break;
+				if (n > 5 && lines(n).filter((cells) => cells.every((i) => pic[i]) || cells.every((i) => !pic[i])).length > n / 3) break;
+				const clues = cluesOf(n, pic);
+				if (giveaway(n, clues) > (EASY[n] ?? 1)) break;
+				const r = propagate(n, clues);
+				if (r.solved) return { n, pic: Array.from(pic).join(""), given: "", fair: true, attempt };
+				const open = [];
+				for (let i = 0; i < N; i++) if (r.grid[i] === -1) open.push(i);
+				if (!best || open.length < best.open) best = { pic: pic.slice(), open: open.length, attempt };
+				// Flip one cell the solver could not settle (and its mirror twin).
+				const i = open[Math.floor(rng() * open.length)];
+				pic[i] ^= 1;
+				const c = i % n;
+				if (mirror && c !== n - 1 - c) pic[i - c + (n - 1 - c)] = pic[i];
+			}
+		}
+		// The fallback: give the cells the solver cannot settle, one at a time, until it can.
+		best ??= { pic: drawPicture(n, streamOf(key, attempts)).pic, attempt: attempts };
+		const pic = best.pic;
+		const clues = cluesOf(n, pic);
+		const given = new Int8Array(N).fill(-1);
+		for (let k = 0; k < N; k++) {
+			const r = propagate(n, clues, given);
+			if (r.solved) break;
+			const i = r.grid.findIndex((v) => v === -1);
+			given[i] = pic[i];
+		}
+		return { n, pic: Array.from(pic).join(""), given: Array.from(given, (v) => (v === -1 ? "." : String(v))).join(""), fair: false, attempt: best.attempt };
+	}
+
+	const seedKey = (seed, match, size) => `pixel-logic:seed:${seed >>> 0}:${match}:${size}`;
+	const dailyKey = (date, size) => `pixel-logic:${date}:${size}`;
+	/** Today's puzzle at this size: the same on every phone that day. */
+	const dailyPuzzle = (date, size) => deal(size, dailyKey(date, size));
+
+	const puzzleCache = new Map();
+	/**
+	 * A puzzle from its wire form, ready to play (cached: the bots read it on
+	 * every move): { n, N, pic (Uint8Array), clues, given (Int8Array, -1
+	 * where not given), toFill (filled cells not given) }.
+	 */
+	function puzzleFrom(wire) {
+		if (!wire || typeof wire.pic !== "string") return null;
+		const k = `${wire.n}:${wire.pic}:${wire.given ?? ""}`;
+		let p = puzzleCache.get(k);
+		if (p) return p;
+		if (puzzleCache.size > 8) puzzleCache.clear();
+		const n = wire.n;
+		const N = n * n;
+		const pic = Uint8Array.from(wire.pic, (ch) => (ch === "1" ? 1 : 0));
+		const given = new Int8Array(N).fill(-1);
+		if (wire.given && wire.given.length === N) for (let i = 0; i < N; i++) if (wire.given[i] !== ".") given[i] = wire.given[i] === "1" ? 1 : 0;
+		let toFill = 0;
+		for (let i = 0; i < N; i++) if (pic[i] && given[i] !== 1) toFill++;
+		p = { n, N, pic, clues: cluesOf(n, pic), given, toFill };
+		puzzleCache.set(k, p);
+		return p;
+	}
+
+	/**
+	 * How a board stands against its puzzle. `marks`: per cell 0 empty, 1
+	 * filled, 2 crossed. Returns { right (fills on the picture, not given),
+	 * wrong (fills off it), crossedWrong (crosses on it), progress (right −
+	 * wrong, at least 0), solved }.
+	 */
+	function score(p, marks) {
+		let right = 0;
+		let wrong = 0;
+		let crossedWrong = 0;
+		for (let i = 0; i < p.N; i++) {
+			if (p.given[i] !== -1) continue;
+			if (marks[i] === 1) {
+				if (p.pic[i]) right++;
+				else wrong++;
+			} else if (marks[i] === 2 && p.pic[i]) crossedWrong++;
+		}
+		return { right, wrong, crossedWrong, progress: Math.max(0, right - wrong), solved: right === p.toFill && wrong === 0 };
+	}
+
+	/**
+	 * A stroke on a board (`marks`, changed in place): a tap is a stroke of
+	 * one cell, a drag the cells it crossed, in order. `tool`: 1 fill, 2
+	 * cross. The first cell sets what it does (Lokesh's brief, 2026-12-12):
+	 * on a cell already showing the tool's mark it takes that mark off every
+	 * cell that has it; otherwise it puts the mark on the first cell and on
+	 * every empty cell after. Given cells never change.
+	 *
+	 * `mistakes`: "unlimited" — every mark goes down, and each wrong one (a
+	 * fill off the picture, a cross on it) is a slip, shown in red;
+	 * "penalty" — a wrong mark is put right instead (the cell shows what it
+	 * really is), it is a slip, and the stroke stops there (the page locks
+	 * the board for PENALTY_MS).
+	 * Returns { target, changed: [cells], slips, stoppedAt (the corrected cell, or -1) }.
+	 */
+	function applyStroke(p, marks, cells, tool, mistakes = "unlimited") {
+		const out = { target: 0, changed: [], slips: 0, stoppedAt: -1 };
+		const first = cells.find((i) => p.given[i] === -1);
+		if (first == null) return out;
+		// Under the penalty every mark on the board is right (a wrong one was put
+		// right), so the other mark on the first cell is never swapped: nothing.
+		if (mistakes === "penalty" && marks[first] !== 0 && marks[first] !== tool) return out;
+		const target = marks[first] === tool ? 0 : tool;
+		out.target = target;
+		for (const i of cells) {
+			if (p.given[i] !== -1) continue;
+			if (target === 0) {
+				if (marks[i] === tool) {
+					marks[i] = 0;
+					out.changed.push(i);
+				}
+				continue;
+			}
+			if (marks[i] === target || (i !== first && marks[i] !== 0)) continue;
+			const wrong = target === 1 ? !p.pic[i] : !!p.pic[i];
+			if (wrong) out.slips++;
+			if (wrong && mistakes === "penalty") {
+				const truth = p.pic[i] ? 1 : 2;
+				if (marks[i] !== truth) {
+					marks[i] = truth;
+					out.changed.push(i);
+				}
+				out.stoppedAt = i;
+				return out;
+			}
+			marks[i] = target;
+			out.changed.push(i);
+		}
+		return out;
+	}
+
+	/** Does line `li` of a board show its clue exactly (its fills' runs, given ones too)? */
+	function lineDone(p, marks, li) {
+		const got = clueOf(lines(p.n)[li].map((i) => (marks[i] === 1 || p.given[i] === 1 ? 1 : 0)));
+		const want = p.clues[li];
+		return got.length === want.length && got.every((x, j) => x === want[j]);
+	}
+
+	/** "2026-12-12", in the player's own time zone. */
 	const today = (now = new Date()) =>
 		`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
@@ -56,354 +488,178 @@
 		return `${h ? h + ":" : ""}${mm}:${String(s % 60).padStart(2, "0")}`;
 	};
 
-	// ------------------------------------------------------------ line solver
+	/**
+	 * Places at the end of a race: the winner alone first, then everyone who
+	 * stayed, then those who left, each group by progress and, at the same
+	 * progress, by who got there first (`at`: ms into the race). Equal on
+	 * both share a place.
+	 */
+	function standings(players, progress, at, winner, left = {}) {
+		const rest = players.filter((id) => id !== winner);
+		const group = (ids) => {
+			const sorted = ids.slice().sort((a, b) => (progress[b] ?? 0) - (progress[a] ?? 0) || (at[a] ?? 0) - (at[b] ?? 0));
+			const places = [];
+			for (const id of sorted) {
+				const last = places[places.length - 1];
+				const was = last?.[0];
+				if (last && (progress[was] ?? 0) === (progress[id] ?? 0) && (at[was] ?? 0) === (at[id] ?? 0)) last.push(id);
+				else places.push([id]);
+			}
+			return places;
+		};
+		const places = [...group(rest.filter((id) => !left[id])), ...group(rest.filter((id) => left[id]))];
+		return winner ? [[winner], ...places] : places;
+	}
+
+	// ------------------------------------------------------------ the bots
 	//
-	// A line solver that deduces cells that MUST be filled or MUST be empty.
-	// Returns { filled: bitmask, empty: bitmask } where 1 = definite.
+	// A bot is the line solver on its own board: never a guess and never a
+	// cell it has not worked out, so it only ever fills cells of the picture.
+	// Its board ({ know, filled, queue, line }) keeps what it has worked out
+	// between moves, so each move is a slice: fill the next run it knows, or,
+	// knowing none, read up to BOT_LINES more lines (one 15 x 15 sweep, well
+	// under a millisecond; test-pixel-logic.mjs times the slowest poll).
 
-	/** Solve a single line given its clues. Returns array of length n: -1=unknown, 0=empty, 1=filled. */
-	function solveLine(line, clues) {
-		const n = line.length;
-		const result = Array(n).fill(-1);
+	const BOT_LINES = 30;
 
-		if (!clues || clues.length === 0) {
-			return Array(n).fill(0); // all empty
-		}
-
-		/** Generate all valid arrangements for clues in a line of length n. */
-		function* arrangements(n, clues, start = 0, positions = []) {
-			if (start >= clues.length) {
-				const arr = Array(n).fill(0);
-				for (let i = 0; i < positions.length; i++) {
-					const pos = positions[i];
-					const c = clues[i];
-					for (let j = 0; j < c; j++) arr[pos + j] = 1;
-				}
-				yield arr;
-				return;
-			}
-			const clue = clues[start];
-			// Minimum space needed for remaining clues
-			const minSpace = clues.slice(start).reduce((a, b) => a + b + 1, -1);
-			const maxPos = n - minSpace;
-			// Minimum position: after previous block + gap
-			const minPos = positions.length > 0 ? positions[positions.length - 1] + clues[start - 1] + 1 : 0;
-			for (let pos = minPos; pos <= maxPos; pos++) {
-				yield* arrangements(n, clues, start + 1, [...positions, pos]);
-			}
-		}
-
-		/** Get all valid arrangements. */
-		const all = [...arrangements(n, clues)];
-		if (all.length === 0) return result; // invalid clues
-
-		/** Find cells that are the same in all arrangements. */
-		for (let i = 0; i < n; i++) {
-			const vals = all.map(a => a[i]);
-			if (vals.every(v => v === 1)) result[i] = 1;
-			else if (vals.every(v => v === 0)) result[i] = 0;
-		}
-
-		return result;
+	function botBoard(p) {
+		return { know: Array.from(p.given, (v) => (v === -1 ? "." : String(v))).join(""), filled: "0".repeat(p.N), queue: Array.from({ length: 2 * p.n }, (_, i) => i), line: -1 };
 	}
 
-	/** Apply line deductions to a grid. Returns { progress: bool, grid: new grid }. */
-	function applyLineDeductions(grid, rowClues, colClues, size) {
-		let progress = false;
-		const newGrid = grid.map(row => [...row]);
-
-		// Solve rows
-		for (let r = 0; r < size; r++) {
-			const line = grid[r];
-			const solved = solveLine(line, rowClues[r]);
-			for (let c = 0; c < size; c++) {
-				if (solved[c] === 1 && newGrid[r][c] === 0) {
-					newGrid[r][c] = 1;
-					progress = true;
-				} else if (solved[c] === 0 && newGrid[r][c] === 1) {
-					newGrid[r][c] = 0;
-					progress = true;
+	/** One bot move on board `b` (changed in place): { cells, at } filled, or { thought: true }. */
+	function botStep(p, b) {
+		const know = Int8Array.from(b.know, (ch) => (ch === "." ? -1 : ch === "1" ? 1 : 0));
+		const filled = Uint8Array.from(b.filled, Number);
+		const todo = (i) => know[i] === 1 && !filled[i] && p.given[i] !== 1;
+		const L = lines(p.n);
+		const count = (li) => L[li].reduce((a, i) => a + (todo(i) ? 1 : 0), 0);
+		let li = b.line >= 0 && count(b.line) ? b.line : -1;
+		if (li < 0) {
+			// The line with the most it knows to fill, as a person works the line they just read.
+			let most = 0;
+			for (let x = 0; x < L.length; x++) {
+				const c = count(x);
+				if (c > most) {
+					most = c;
+					li = x;
 				}
 			}
 		}
-
-		// Solve columns
-		for (let c = 0; c < size; c++) {
-			const line = grid.map(row => row[c]);
-			const solved = solveLine(line, colClues[c]);
-			for (let r = 0; r < size; r++) {
-				if (solved[r] === 1 && newGrid[r][c] === 0) {
-					newGrid[r][c] = 1;
-					progress = true;
-				} else if (solved[r] === 0 && newGrid[r][c] === 1) {
-					newGrid[r][c] = 0;
-					progress = true;
-				}
-			}
+		if (li < 0) {
+			// Nothing worked out to fill: read on.
+			const r = propagate(p.n, p.clues, know, { queue: b.queue, budget: BOT_LINES });
+			if (r.contradiction) throw new Error("a bot read a contradiction");
+			b.know = Array.from(r.grid, (v) => (v === -1 ? "." : String(v))).join("");
+			b.queue = r.queue;
+			return { thought: true };
 		}
-
-		return { progress, grid: newGrid };
-	}
-
-	/** Check if grid is complete and correct. */
-	function isComplete(grid, solution, size) {
-		for (let r = 0; r < size; r++) {
-			for (let c = 0; c < size; c++) {
-				if (grid[r][c] !== solution[r][c]) return false;
-			}
-		}
-		return true;
-	}
-
-	/** Count correct cells. */
-	function countCorrect(grid, solution, size) {
-		let correct = 0;
-		for (let r = 0; r < size; r++) {
-			for (let c = 0; c < size; c++) {
-				if (grid[r][c] === solution[r][c]) correct++;
-			}
-		}
-		return correct;
-	}
-
-	/**
-	 * Count solutions using backtracking with line solver pruning.
-	 * Returns count up to limit.
-	 */
-	function countSolutions(grid, solution, rowClues, colClues, size, limit = 2) {
-		let count = 0;
-
-		function search() {
-			if (count >= limit) return;
-
-			// Check if complete
-			let empty = -1;
-			for (let r = 0; r < size && empty === -1; r++) {
-				for (let c = 0; c < size; c++) {
-					if (grid[r][c] === -1) {
-						empty = r * size + c;
-						break;
-					}
-				}
-			}
-
-			if (empty === -1) {
-				// Verify solution
-				if (isComplete(grid, solution, size)) count++;
-				return;
-			}
-
-			const r = Math.floor(empty / size);
-			const c = empty % size;
-
-			// Try filling
-			grid[r][c] = 1;
-			search();
-			if (count >= limit) return;
-
-			// Try empty
-			grid[r][c] = 0;
-			search();
-
-			// Backtrack
-			grid[r][c] = -1;
-		}
-
-		search();
-		return count;
-	}
-
-	/**
-	 * Check if puzzle has unique solution using line solver.
-	 * Returns true if unique, false otherwise.
-	 */
-	function hasUniqueSolution(solution, rowClues, colClues, size) {
-		// Start with empty grid (all unknown)
-		const grid = Array.from({ length: size }, () => Array(size).fill(-1));
-
-		// Apply line deductions iteratively
-		let changed = true;
-		while (changed) {
-			const result = applyLineDeductions(grid, rowClues, colClues, size);
-			grid.length = 0;
-			grid.push(...result.grid);
-			changed = result.progress;
-		}
-
-		// If grid is fully solved, it's unique
-		let empty = false;
-		for (let r = 0; r < size && !empty; r++) {
-			for (let c = 0; c < size && !empty; c++) {
-				if (grid[r][c] === -1) empty = true;
-			}
-		}
-
-		if (!empty) return true;
-
-		// Otherwise count solutions
-		const fullGrid = solution.map(row => [...row]);
-		const count = countSolutions(fullGrid, solution, rowClues, colClues, size, 2);
-		return count === 1;
-	}
-
-	/** Generate clues from a solution grid. */
-	function generateClues(solution, size) {
-		const rowClues = [];
-		const colClues = [];
-
-		for (let r = 0; r < size; r++) {
-			const clues = [];
-			let count = 0;
-			for (let c = 0; c < size; c++) {
-				if (solution[r][c]) count++;
-				else if (count > 0) {
-					clues.push(count);
-					count = 0;
-				}
-			}
-			if (count > 0) clues.push(count);
-			rowClues.push(clues);
-		}
-
-		for (let c = 0; c < size; c++) {
-			const clues = [];
-			let count = 0;
-			for (let r = 0; r < size; r++) {
-				if (solution[r][c]) count++;
-				else if (count > 0) {
-					clues.push(count);
-					count = 0;
-				}
-			}
-			if (count > 0) clues.push(count);
-			colClues.push(clues);
-		}
-
-		return { rowClues, colClues };
-	}
-
-	/** Generate a random solution grid. */
-	function generateSolution(size, rng) {
-		const solution = Array.from({ length: size }, () => Array(size).fill(0));
-		for (let r = 0; r < size; r++) {
-			for (let c = 0; c < size; c++) {
-				solution[r][c] = rng() < 0.5 ? 1 : 0;
-			}
-		}
-		return solution;
-	}
-
-	/** Generate a puzzle with unique solution. */
-	function generatePuzzle(size, key, rng) {
-		for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-			const attemptRng = rngFrom(hashString(`${key}:attempt:${attempt}`));
-			const solution = generateSolution(size, attemptRng);
-			const { rowClues, colClues } = generateClues(solution, size);
-
-			if (hasUniqueSolution(solution, rowClues, colClues, size)) {
-				return { solution, rowClues, colClues, attempt };
-			}
-		}
-
-		// Fallback: generate a simple pattern that's guaranteed unique
-		const fallbackRng = rngFrom(hashString(`${key}:fallback`));
-		const solution = Array.from({ length: size }, () => Array(size).fill(0));
-		// Create a simple symmetric pattern
-		for (let r = 0; r < size; r++) {
-			for (let c = 0; c < size; c++) {
-				if ((r + c) % 2 === 0 && fallbackRng() < 0.6) {
-					solution[r][c] = 1;
-				}
-			}
-		}
-		const { rowClues, colClues } = generateClues(solution, size);
-		return { solution, rowClues, colClues, attempt: -1 };
-	}
-
-	const seedKey = (seed, sizeId) => `pixel-logic:seed:${seed >>> 0}:${sizeId}`;
-	const dailyKey = (date, sizeId) => `pixel-logic:${date}:${sizeId}`;
-
-	/** Generate puzzle for a seed. */
-	function puzzleFor(seed, sizeId) {
-		const size = SIZES[sizeId]?.size;
-		if (!size) throw new Error(`Unknown size: ${sizeId}`);
-		const key = seedKey(seed, sizeId);
-		const rng = rngFrom(hashString(key));
-		return generatePuzzle(size, key, rng);
-	}
-
-	/** Generate daily puzzle. */
-	function dailyPuzzle(date, sizeId) {
-		const size = SIZES[sizeId]?.size;
-		if (!size) throw new Error(`Unknown size: ${sizeId}`);
-		const key = dailyKey(date, sizeId);
-		const rng = rngFrom(hashString(key));
-		return generatePuzzle(size, key, rng);
-	}
-
-	/** Convert solution to flat array. */
-	function solutionToFlat(solution, size) {
-		return solution.flat();
-	}
-
-	/** Convert flat array to 2D grid. */
-	function flatToSolution(flat, size) {
-		const grid = [];
-		for (let r = 0; r < size; r++) {
-			grid.push(flat.slice(r * size, (r + 1) * size));
-		}
-		return grid;
+		// The first run of cells it knows and has not filled, along that line.
+		const cells = L[li];
+		const a = cells.findIndex(todo);
+		let e = a;
+		while (e + 1 < cells.length && todo(cells[e + 1])) e++;
+		for (let k = a; k <= e; k++) filled[cells[k]] = 1;
+		b.filled = Array.from(filled).join("");
+		b.line = li;
+		return { cells: e - a + 1, at: cells.slice(a, e + 1) };
 	}
 
 	// ------------------------------------------------------------ the race
+	//
+	// SDK v2 managed state, as Defuse's race: the platform calls these on the
+	// host and sends every phone its view. The host deals one puzzle and every
+	// phone solves its own copy; the only traffic in a race is "this many
+	// cells right, this many mistakes" going to the host, and the standings
+	// coming back. Bots race too, on the host: `turn()` names the bot due
+	// next and `apply` moves every bot whose time has come.
 
-	/**
-	 * The race as managed rules.
-	 */
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
 		let s = null;
-		const pace = () => SIZES[s.sizeId]?.botMs ?? SIZES.small.botMs;
-		const nextDue = (from) => from + pace() * (0.6 + random() * 0.8);
+		const spec = () => SIZES[s.size] ?? SIZES[5];
+		const think = (from) => from + spec().botMs * (0.6 + random() * 0.8);
+		const optsOf = (o) => ({
+			size: SIZES[o?.size] ? Number(o.size) : 5,
+			mistakes: MISTAKES.includes(o?.mistakes) ? o.mistakes : "unlimited",
+			puzzle: o?.puzzle === "daily" ? "daily" : "new",
+		});
+
+		/** Deal the puzzle: "daily" (today's, at this size) or "new" (from the run's seed). */
+		function start(how) {
+			const date = today(new Date(now()));
+			const daily = how === "daily";
+			const d = daily ? dailyPuzzle(date, s.size)
+				: s.seed != null ? deal(s.size, seedKey(s.seed, s.match + 1, s.size))
+				: deal(s.size, `pixel-logic:random:${(random() * 2 ** 32) >>> 0}:${s.size}`);
+			const p = puzzleFrom(d);
+			Object.assign(s, {
+				match: s.match + 1,
+				// This race and no other: a phone's saved board is keyed by it, so a
+				// board saved in another party's race on today's puzzle never comes back.
+				race: `${((random() * 2 ** 32) >>> 0).toString(36)}${((random() * 2 ** 32) >>> 0).toString(36)}`,
+				phase: "play",
+				daily: daily ? date : null,
+				puzzle: d,
+				toFill: p.toFill,
+				progress: Object.fromEntries(s.players.map((id) => [id, 0])),
+				slips: Object.fromEntries(s.players.map((id) => [id, 0])),
+				at: {},
+				times: {},
+				winner: null,
+				next: null,
+				startedAt: now(),
+				boards: Object.fromEntries(s.bots.map((id) => [id, botBoard(p)])),
+			});
+			s.due = Object.fromEntries(s.bots.map((id) => [id, think(s.startedAt)]));
+		}
+
+		const gone = (id) => !!s.left?.[id];
+		const allGone = () => s.players.every(gone);
 
 		return {
-			init({ seats, seed }) {
+			init({ seats, seed, match }) {
+				// The host's choices: the last race's (or the next game's, picked at
+				// the end), else the host's phone's last (`last()`).
+				const prev = s;
 				let saved = null;
 				try {
-					saved = s ? { sizeId: s.sizeId, mistakes: s.mistakes } : last();
+					saved = prev ? (prev.next ?? { size: prev.size, mistakes: prev.mistakes, puzzle: "new" }) : last();
 				} catch {}
+				const o = optsOf(saved);
 				s = {
-					match: s?.match ?? 0,
-					phase: "pick",
+					match: prev?.match ?? 0, // puzzles dealt in this run
+					race: null, // this race's id (start)
+					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
-					start: null,
-					sizeId: SIZE_IDS.includes(saved?.sizeId) ? saved.sizeId : "small",
-					mistakes: MISTAKES.includes(saved?.mistakes) ? saved.mistakes : "unlimited",
-					out: {},
+					size: o.size,
+					mistakes: o.mistakes,
+					next: null, // the next game's choices, picked at the end
 					daily: null,
-					solution: null,
-					rowClues: null,
-					colClues: null,
-					size: null,
-					progress: {},
+					puzzle: null,
+					toFill: 0,
+					progress: {}, // right cells less wrong ones
+					slips: {}, // mistakes made
+					at: {},
 					times: {},
-					mistakePenalties: {},
-					attempt: null,
+					left: {}, // id → true: left the party
 					winner: null,
 					players: seats.map((p) => p.id),
-					bots: seats.filter((p) => p.bot).map((p) => p.id),
+					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
+					boards: {},
 					startedAt: 0,
 					due: {},
 				};
+				// The setup only the first time (Lokesh, 2026-11-23): PLAY AGAIN
+				// deals at once, on the same choices or the next game's.
+				if (prev && (match ?? 0) > 0) start(o.puzzle);
 			},
 
 			apply({ action, by }) {
 				const a = action ?? {};
-				if (!a.start && ("sizeId" in a || "mistakes" in a)) {
+				if (s.phase === "setup" && !a.start && ("size" in a || "mistakes" in a)) {
 					if (by !== host()) return "only the host sets up";
-					if (s.phase !== "pick") return "a race is on";
-					if ("sizeId" in a) {
-						if (!SIZES[a.sizeId]) return "no such size";
-						s.sizeId = a.sizeId;
+					if ("size" in a) {
+						if (!SIZES[a.size]) return "no such size";
+						s.size = Number(a.size);
 					}
 					if ("mistakes" in a) {
 						if (!MISTAKES.includes(a.mistakes)) return "no such setting";
@@ -413,64 +669,27 @@
 				}
 				if (a.start) {
 					if (by !== host()) return "only the host deals";
-					if (s.phase !== "pick") return "a race is on";
-					const sizeId = SIZES[a.sizeId] ? a.sizeId : SIZES[s.sizeId] ? s.sizeId : "small";
-					let made;
-					let daily = null;
-					const size = SIZES[sizeId].size;
-
-					if (a.start === "daily") {
-						const date = today(new Date(now()));
-						made = dailyPuzzle(date, sizeId);
-						daily = date;
-					} else if (a.start === "new" && s.seed != null) {
-						made = puzzleFor(s.seed, sizeId);
-					} else {
-						made = generatePuzzle(size, `pixel-logic:random:${(random() * 2 ** 32) >>> 0}:${sizeId}`, random);
-					}
-
-					Object.assign(s, {
-						match: s.match + 1,
-						phase: "play",
-						start: a.start,
-						sizeId,
-						daily,
-						solution: solutionToFlat(made.solution, size),
-						rowClues: made.rowClues,
-						colClues: made.colClues,
-						size,
-						progress: Object.fromEntries(s.players.map((id) => [id, 0])),
-						times: {},
-						mistakePenalties: {},
-						attempt: made.attempt,
-						winner: null,
-						startedAt: now(),
-					});
-					s.due = Object.fromEntries(s.bots.map((id) => [id, nextDue(s.startedAt)]));
+					if (s.phase !== "setup") return "a race is on";
+					if (a.start !== "daily" && a.start !== "new") return "deal today's puzzle or a new one";
+					start(a.start);
 					return;
 				}
 				if (a.progress) {
-					const { match, correct, total, ms, mistakes } = a.progress;
+					const { match, cells, slips, ms } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
 					if (!s.players.includes(by) || s.bots.includes(by)) return "not racing";
-					if (s.out?.[by]) return "out of the race";
-
-					s.progress[by] = correct ?? 0;
-
-					if (ms != null && correct === total) {
-						let finalMs = ms;
-						if (s.mistakes === "penalty") {
-							finalMs += (mistakes || 0) * PENALTY_MS;
-						}
-						s.times[by] = Math.max(0, finalMs);
+					if (gone(by)) return "out of the race";
+					const c = Math.max(0, Math.min(s.toFill, cells | 0));
+					// Never back down: a report that crossed a newer one must not drop it.
+					if (c > (s.progress[by] ?? 0)) {
+						s.at[by] = Math.round(now() - s.startedAt);
+						s.progress[by] = c;
+					}
+					s.slips[by] = Math.max(s.slips[by] ?? 0, Math.max(0, slips | 0));
+					if (ms != null && c === s.toFill) {
+						s.times[by] = Math.max(0, ms | 0);
 						s.winner = by;
 						s.phase = "over";
-						return;
-					}
-
-					if (s.mistakes === "penalty" && (mistakes | 0) >= 3) {
-						s.out = { ...(s.out ?? {}), [by]: true };
-						if (s.players.every((id) => s.out[id])) s.phase = "over";
 					}
 					return;
 				}
@@ -478,12 +697,18 @@
 					if (!s.bots.includes(by)) return "not a bot";
 					if (s.phase !== "play") return;
 					const t = now();
-					const total = s.size * s.size;
+					const p = puzzleFrom(s.puzzle);
 					for (const id of s.bots) {
-						if (!(s.due[id] <= t)) continue;
-						s.due[id] = Math.max(nextDue(s.due[id]), t);
-						s.progress[id] = Math.min(total, (s.progress[id] ?? 0) + 1);
-						if (s.progress[id] === total) {
+						if (gone(id) || !(s.due[id] <= t)) continue;
+						const r = botStep(p, s.boards[id]);
+						if (r.cells) {
+							s.progress[id] = Math.min(s.toFill, (s.progress[id] ?? 0) + r.cells);
+							s.at[id] = Math.round(t - s.startedAt);
+						}
+						// From when it was due, not from now: the poll's lag must not slow it.
+						const from = s.due[id] + (r.cells ?? 0) * CELL_MS;
+						s.due[id] = Math.max(r.thought ? from + spec().botMs * 0.4 * (0.6 + random() * 0.8) : think(from), t);
+						if (s.progress[id] === s.toFill) {
 							s.times[id] = Math.round(t - s.startedAt);
 							s.winner = id;
 							s.phase = "over";
@@ -497,62 +722,115 @@
 
 			view: () => ({
 				match: s.match,
+				race: s.race,
 				phase: s.phase,
-				sizeId: s.sizeId,
 				size: s.size,
-				mistakes: s.mistakes ?? "unlimited",
-				out: { ...(s.out ?? {}) },
+				mistakes: s.mistakes,
 				daily: s.daily,
-				solution: s.solution,
-				rowClues: s.rowClues,
-				colClues: s.colClues,
+				puzzle: s.puzzle,
+				toFill: s.toFill,
 				progress: { ...s.progress },
+				slips: { ...s.slips },
+				left: { ...(s.left ?? {}) },
 				times: { ...s.times },
 				winner: s.winner,
 				players: [...s.players],
 			}),
 
+			/** The bot due soonest, while a race is on: the platform polls it. */
 			turn() {
-				if (s.phase !== "play" || !s.bots.length) return [];
-				const next = s.bots.reduce((a, b) => ((s.due[b] ?? 0) < (s.due[a] ?? 0) ? b : a));
-				return [next];
+				if (s.phase !== "play") return [];
+				const live = s.bots.filter((id) => !gone(id));
+				if (!live.length) return [];
+				return [live.reduce((a, b) => ((s.due[b] ?? 0) < (s.due[a] ?? 0) ? b : a))];
 			},
 			bot: () => ({ bot: 1 }),
 
+			/**
+			 * Places at the end: the winner, then the rest by progress, then by
+			 * who got there first (the card derives "YOU WIN" / "X WINS" on each
+			 * phone). Alone, it is the time it took — never a score, so no time
+			 * shows as a "best score".
+			 */
 			result() {
 				if (s.phase !== "over") return null;
-				const total = s.size * s.size;
-				const ranking = [[s.winner], ...[...new Set(s.players.filter(id => !s.out[id] && id !== s.winner).map(id => s.progress[id]))].sort((a, b) => b - a).map(score => s.players.filter(id => s.progress[id] === score && !s.out[id] && id !== s.winner))];
-				
-				const facts = { size: s.size, daily: !!s.daily };
+				const ranking = standings(s.players, s.progress, s.at, s.winner, s.left ?? {});
+				// What game.json's achievements and records read (the arcade's docs/platform.md).
+				const facts = { size: s.size, daily: !!s.daily, mistakes: s.mistakes };
 				const seatFacts = Object.fromEntries(
-					s.players.map((id) => [id, { solved: id === s.winner, ...(s.out?.[id] ? { out: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}), mistakes: 0 }]),
+					s.players.map((id) => [
+						id,
+						{
+							solved: id === s.winner,
+							slips: s.slips[id] ?? 0,
+							...(s.left?.[id] ? { left: true } : {}),
+							...(s.times[id] != null ? { ms: s.times[id] } : {}),
+						},
+					]),
 				);
-
+				const pct = (id) => (s.toFill ? Math.round(((s.progress[id] ?? 0) / s.toFill) * 100) : 0);
+				const details = [{ label: "Puzzle", value: `${SIZES[s.size].label} · ${s.toFill} cells to fill` }];
+				if (s.daily) details.push({ label: "Today's puzzle", value: s.daily });
+				details.push({ label: "Mistakes", value: s.mistakes === "penalty" ? "+10 s each" : "shown in red" });
+				if (s.winner && s.times[s.winner] != null) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
 				if (s.players.length === 1) {
-					const ms = s.times[s.winner];
-					const title = ms != null ? `SOLVED IN ${clock(ms)}` : "UNSOLVED";
-					return { kind: "coop", ranking, facts, seatFacts, ...(ms != null ? { title, scores: { [s.winner]: Math.round(ms / 1000) } } : {}) };
+					const id = s.players[0];
+					const ms = s.times[id];
+					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `SOLVED IN ${clock(ms)}` : `${pct(id)}% SOLVED` };
 				}
-				return { kind: "ffa", ranking, scores: { ...s.progress }, facts, seatFacts };
+				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY SOLVED IT" }) };
 			},
 
-			snapshot: () => ({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt }),
+			// Clocks differ between phones, so the heir gets durations: the race's
+			// time so far, and when the copy was taken (wall clock, which phones
+			// share well enough), so the seconds between the copy and the takeover
+			// count too (at most TAKEOVER_MAX_MS: a stale copy must not jump ahead).
+			// The race's clock is wall time (no ticks), so adding that gap is right.
+			snapshot: () => JSON.parse(JSON.stringify({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt, takenAt: Date.now() })),
 			restore({ snapshot }) {
 				const t = now();
-				s = { ...snapshot, startedAt: t - (snapshot.elapsed ?? 0) };
+				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, Date.now() - snapshot.takenAt)) : 0;
+				s = { ...JSON.parse(JSON.stringify(snapshot)), startedAt: t - (snapshot.elapsed ?? 0) - since };
 				delete s.elapsed;
-				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, nextDue(t)])) : {};
+				delete s.takenAt;
+				s.left ??= {};
+				// The bots start their next move afresh, as a new host's would.
+				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, think(t)])) : {};
+			},
+
+			/**
+			 * A player left the party for good: out of this race (placed after
+			 * everyone who stayed), a bot no longer polled. Everyone gone ends it.
+			 */
+			leave({ seat }) {
+				if (!s.players.includes(seat) || s.left?.[seat]) return false;
+				// Gone before the first deal: not in this race at all (never ranked LEFT).
+				if (s.phase === "setup") {
+					s.players = s.players.filter((id) => id !== seat);
+					s.bots = s.bots.filter((id) => id !== seat);
+					return true;
+				}
+				s.left = { ...(s.left ?? {}), [seat]: true };
+				if (s.phase === "play" && allGone()) s.phase = "over";
+				return true;
+			},
+
+			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
+			nextGame: () => optsOf(s.next ?? { size: s.size, mistakes: s.mistakes, puzzle: "new" }),
+			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules); PLAY AGAIN deals with them. */
+			setNext({ size, mistakes, puzzle } = {}) {
+				if (s.phase !== "over") return "only once the game is over";
+				if (size != null && !SIZES[size]) return "no such size";
+				if (mistakes != null && !MISTAKES.includes(mistakes)) return "no such setting";
+				if (puzzle != null && puzzle !== "daily" && puzzle !== "new") return "today's puzzle or a new one";
+				const n = optsOf(s.next ?? { size: s.size, mistakes: s.mistakes, puzzle: "new" });
+				s.next = optsOf({ ...n, ...(size != null ? { size } : {}), ...(mistakes != null ? { mistakes } : {}), ...(puzzle != null ? { puzzle } : {}) });
 			},
 		};
 	}
 
 	globalThis.pixelLogicRules = {
-		SIZES, SIZE_IDS, MISTAKES, PENALTY_MS, ATTEMPTS,
-		hashString, rngFrom, shuffle, today, clock,
-		solveLine, applyLineDeductions, hasUniqueSolution, generateClues, generatePuzzle,
-		seedKey, dailyKey, puzzleFor, dailyPuzzle,
-		solutionToFlat, flatToSolution, countCorrect, isComplete,
-		race,
+		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
+		EASY, giveaway, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
 	};
 })();

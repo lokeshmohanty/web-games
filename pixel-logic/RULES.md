@@ -1,49 +1,38 @@
-# How to Play Pixel Logic
+# Pixel Logic
 
-Pixel Logic is a picture puzzle game (also known as nonogram or picture logic). Fill in cells on a grid to reveal a hidden picture.
+A grid of empty cells hides a picture. The numbers beside each row and above each column tell you how the cells in that line are filled. Work them out, fill them in, and the picture appears. Everyone races on the same puzzle, and the first to finish wins. Bots can join the race, or you can play alone against the clock.
 
-## The Clues
+## Setting up
+- The host picks before the first game. PLAY AGAIN deals a new puzzle at once on the same choices. At the end the host sees **Next game: … · CHANGE** to pick the next one.
+- **Size:** **5×5**, **10×10** or **15×15**. The 15×15 is bigger than a phone's screen, so you pan and zoom it.
+- **Mistakes:** **SHOWN IN RED** (the default: a wrong cell turns red and you carry on) or **+10 S** (a wrong cell is put right for you and your sheet locks for 10 seconds).
+- **TODAY'S PUZZLE** is the same for everyone that day at that size. **NEW PUZZLE** deals a fresh one.
 
-Numbers along the top and left of the grid tell you how many cells to fill in each row and column.
-
-- A single number like **5** means exactly 5 consecutive cells must be filled.
-- Multiple numbers like **2 3** mean there are 2 filled cells, then at least one empty cell, then 3 filled cells.
-
-## How to Play
-
-### Filling Cells
-- **Tap** a cell to fill it in.
-- **Drag** across cells to fill them quickly.
-
-### Crossing Out
-- **Long press** a cell, then drag to mark cells you know should be empty (they get an X).
-- Or toggle the **CROSS** mode and drag to cross cells.
-
-### Toggle Mode
-- Use the **FILL / CROSS** toggle to switch between filling and crossing modes.
-
-### Hints
-- When a row or column is complete, its clue dims.
-- The bot plays at human speed if you're racing against it.
-
-## Mistakes
-
-The host chooses the mistake setting before the game:
-- **Unlimited**: Wrong cells are highlighted in red.
-- **Penalty**: Each mistake adds 10 seconds to your time.
-
-## Sizes
-
-The host can choose:
-- **5×5** - Quick puzzles
-- **10×10** - Standard puzzles  
-- **15×15** - Large puzzles (may pan and zoom on small screens)
+## How to play
+- Each number is a run of filled cells in that row or column, in order, with at least one empty cell between two runs. **3 1** in a row of five is three filled, a gap, then one: `■■■□■`.
+- A row or column with no numbers (shown as **0**) is all empty.
+- **Fill** the cells you know are in the picture. **Cross** the cells you know are empty, so you remember. Crosses are only reminders: you win by filling every cell of the picture and no other.
+- A clue goes grey once its line is filled to match it.
+- Every puzzle has exactly one answer, and you can always reach it by reading one row or column at a time. The game checks each puzzle before it deals one. In the rare case it can't find one in time, it gives you a few cells (shaded) and says so under the sheet.
+- The small picture in the corner shows what you have filled so far.
+- Bars at the top show how much of the picture each racer has filled. Bots read the clues one line at a time, as you would, and fill a run every few seconds.
 
 ## Winning
+- The first to fill the whole picture, with no wrong cell, wins.
+- Everyone else is placed by how much of the picture they filled (wrong cells count against it). At the same amount, whoever got there first is placed higher. A player who leaves the party is placed last.
+- Alone, you see your time (**SOLVED IN 2:41**), and your best time for each size is kept.
+- At the end, **SEE THE BOARD** shows the whole picture: cells you missed are faint, wrong ones red.
 
-- **Alone**: Solve the puzzle as fast as you can.
-- **Race**: The first to finish wins. Others are ranked by progress (% of correct cells filled).
+## Example
+A row of five with the clue **4**: the run starts in the first or second cell, so the middle three are filled either way. Fill them. If its column says the first cell is empty, cross it, and the row is settled: `□■■■■`.
 
-## Daily Puzzle
-
-Solve today's puzzle — it's the same for everyone! Build your daily streak.
+## Controls
+- **Drag** along a row or column to fill a run. The run shows before you let go, with its length by your finger. Starting on a filled cell takes the fills off instead.
+- **Tap** a cell to fill it (or take its fill off).
+- **Small cells take two taps.** When cells are smaller than a fingertip (under 44 px, as on a phone at 10×10 and 15×15), the first tap marks a cell and lights its row and column. Tap it again to fill it. A tap on another cell moves the mark. Drags need no second tap.
+- **Hold** a cell to cross it (or take its cross off). Hold, then drag, to cross a run.
+- **FILL / CROSS** switches what a tap or a drag puts down. A hold always does the other one.
+- While your sheet is locked after a mistake you can still look around it, but you can't fill or cross.
+- **Two fingers** pinch and pan a sheet bigger than the screen, and so does a drag that starts on the numbers. **−** and **+**, or Ctrl and the mouse wheel, zoom it.
+- **Mouse:** right-click (or right-drag) to cross.
+- **Keyboard:** the arrow keys move, **Enter** or **Space** puts down the switch's mark, **F** fills, **X** crosses, **M** switches FILL and CROSS, **+** and **−** zoom, **0** fits the sheet.

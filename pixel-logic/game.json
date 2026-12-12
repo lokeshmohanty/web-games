@@ -4,8 +4,8 @@
   "id": "pixel-logic",
   "name": "PIXEL LOGIC",
   "title": "Pixel Logic",
-  "blurb": "Fill the grid to reveal the hidden picture. Race friends or solve the daily puzzle.",
-  "description": "Picture logic (nonogram) puzzles: fill cells to reveal a hidden image. Race against friends and bots on the same seeded puzzle, or solve today's daily puzzle alone. Drag across rows and columns to fill or cross out cells.",
+  "blurb": "Fill the grid from the numbers to find the hidden picture. Alone, or a race on the same puzzle.",
+  "description": "Picture logic (nonograms): each number is a run of filled cells in its row or column. Drag along a line to fill a run or cross cells out, and a picture appears. One answer, never a guess. Alone against the clock, or race friends and bots on the same puzzle; 5\u00d75 to 15\u00d715, and a daily.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",
@@ -20,6 +20,9 @@
     "alone",
     "puzzle",
     "daily"
+  ],
+  "categories": [
+    "puzzle"
   ],
   "preview": "preview.gif",
   "records": [
@@ -36,7 +39,7 @@
     },
     {
       "id": "solved",
-      "title": "Puzzles solved",
+      "title": "Pictures solved",
       "best": "count",
       "when": {
         "facts.solved": true
@@ -55,9 +58,9 @@
   "achievements": [
     {
       "id": "first-solve",
-      "title": "First Solve",
-      "description": "Solve your first puzzle.",
-      "glyph": "⭐",
+      "title": "First Picture",
+      "description": "Solve a puzzle.",
+      "glyph": "\ud83d\uddbc\ufe0f",
       "when": {
         "facts.solved": true
       }
@@ -65,51 +68,66 @@
     {
       "id": "clean-sheet",
       "title": "Clean Sheet",
-      "description": "Solve a puzzle without mistakes.",
-      "glyph": "✨",
+      "description": "Solve a puzzle without a single mistake.",
+      "glyph": "\u2728",
       "when": {
         "facts.solved": true,
-        "facts.mistakes": 0
+        "facts.slips": 0
       }
     },
     {
       "id": "speed-small",
-      "title": "Speed Solver",
-      "description": "Solve a 5×5 puzzle in under 2 minutes.",
-      "glyph": "⚡",
+      "title": "Quick Sketch",
+      "description": "Solve a 5\u00d75 in under a minute.",
+      "glyph": "\u26a1",
       "when": {
         "facts.solved": true,
         "facts.size": 5,
         "facts.ms": {
-          "<": 120000
+          "<": 60000
         }
       }
     },
     {
-      "id": "medium-master",
-      "title": "Medium Master",
-      "description": "Solve a 10×10 puzzle.",
-      "glyph": "🎯",
-      "when": {
-        "facts.solved": true,
-        "facts.size": 10
-      }
-    },
-    {
-      "id": "large-hero",
-      "title": "Large Hero",
-      "description": "Solve a 15×15 puzzle.",
-      "glyph": "🏆",
+      "id": "large",
+      "title": "Big Canvas",
+      "description": "Solve a 15\u00d715.",
+      "glyph": "\ud83c\udfa8",
       "when": {
         "facts.solved": true,
         "facts.size": 15
       }
     },
     {
+      "id": "steady",
+      "title": "Steady Hand",
+      "description": "Solve a 15\u00d715 with +10 s mistakes and none made.",
+      "glyph": "\u270d\ufe0f",
+      "when": {
+        "facts.solved": true,
+        "facts.size": 15,
+        "facts.mistakes": "penalty",
+        "facts.slips": 0
+      }
+    },
+    {
+      "id": "every-size",
+      "title": "Every Size",
+      "description": "Solve a puzzle at every size.",
+      "glyph": "\ud83e\ude9c",
+      "when": {
+        "facts.solved": true
+      },
+      "distinct": {
+        "of": "facts.size",
+        "count": 3
+      }
+    },
+    {
       "id": "daily-7",
       "title": "7-Day Streak",
       "description": "Solve today's puzzle 7 days in a row.",
-      "glyph": "📅",
+      "glyph": "\ud83d\udcc5",
       "when": {
         "facts.solved": true,
         "facts.daily": true
@@ -120,7 +138,7 @@
       "id": "race-win",
       "title": "Race Winner",
       "description": "Win a race against a bot.",
-      "glyph": "🏁",
+      "glyph": "\ud83c\udfc1",
       "when": {
         "won": true,
         "bots": {
@@ -130,9 +148,9 @@
     },
     {
       "id": "hundred",
-      "title": "100 Solved",
+      "title": "100 Pictures",
       "description": "Solve 100 puzzles.",
-      "glyph": "💯",
+      "glyph": "\ud83d\udcaf",
       "when": {
         "facts.solved": true
       },
