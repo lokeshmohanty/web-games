@@ -1,3 +1,4 @@
+// generated from shared/feel.js — edit there, then: node shared/sync.mjs
 // shared/feel.js — sounds and buzzes for the board games: a tiny synth.
 //
 // A plain script, no modules (the games load classic <script> tags). The

@@ -1,52 +1,76 @@
-// pairs/pairs-rules.js — Pairs: a shared memory board, turn-based.
+// pairs/pairs-rules.js — Pairs' rules: the deal, the turn, the bots' memory.
 //
 // No document here and no platform: pairs.js (the page) hands `game()` to the
 // platform as SDK v2 managed rules, and test-pairs.mjs loads this file alone
-// to check the rules and play games in Node.
+// to check the rules and to play whole games in Node.
 //
-// One board, all players. On your turn, flip two cards. A match scores and you
-// go again; a miss flips back and passes the turn. Bots have imperfect memory.
+// One board for everybody, turn-based. On your turn you turn over two cards.
+// Two the same are a pair: yours, they stay face up, and you go again. Two
+// different are a miss: everybody sees them, they turn back face down, and
+// the turn passes. Most pairs when the board is cleared wins; a tie shares.
 
 (() => {
-	// ------------------------------------------------------------ the grid
+	// ------------------------------------------------------------ the board
 	//
-	// Grid sizes: rows × cols, total cells must be even.
-	const GRID_IDS = ["4x4", "4x6", "6x6"];
-	const GRID_SPEC = {
-		"4x4": { rows: 4, cols: 4, pairs: 8 },
-		"4x6": { rows: 4, cols: 6, pairs: 12 },
-		"6x6": { rows: 6, cols: 6, pairs: 18 },
+	// A board is `cols × rows` cards, row by row. Each card's value is a
+	// symbol's index in its deck (0–17); every value is on exactly two cards.
+
+	/** Grids, narrow side first: they stand upright on a phone. */
+	const GRIDS = {
+		"4x4": { cols: 4, rows: 4 },
+		"4x6": { cols: 4, rows: 6 },
+		"6x6": { cols: 6, rows: 6 },
 	};
+	const GRID_IDS = Object.keys(GRIDS);
+	const pairsIn = (grid) => (GRIDS[grid].cols * GRIDS[grid].rows) / 2;
+	const gridLabel = (grid) => grid.replace("x", "×");
 
-	// Card themes: emoji and shapes.
-	const THEMES = {
-		emoji: ["🍎", "🍌", "🍇", "🍊", "🍓", "🍒", "🍑", "🥝", "🥑", "🍆", "🥕", "🌽", "🥦", "🍄", "🥜", "🥐", "🥨", "🍞"],
-		shapes: ["●", "■", "▲", "★", "◆", "⬢", "⬣", "⬟", "⬠", "⯃", "⯀", "⯂", "⯁", "⬮", "⬬", "⬪", "⬩", "⬧"],
+	/** The decks: 18 symbols each (a 6×6 board needs them all). The page draws them. */
+	const DECKS = {
+		animals: { label: "Animals", size: 18 },
+		food: { label: "Food", size: 18 },
+		shapes: { label: "Shapes", size: 18 },
 	};
+	const DECK_IDS = Object.keys(DECKS);
 
-	// Bot difficulty: probability of forgetting a seen card.
-	const DIFFICULTIES = {
-		easy: { forget: 0.4, thinkMs: [1200, 2000] },
-		normal: { forget: 0.2, thinkMs: [800, 1500] },
-		sharp: { forget: 0.08, thinkMs: [600, 1200] },
+	/**
+	 * How a bot remembers, by the host's level. Every card turned over (by
+	 * anybody) goes into each bot's memory; it holds at most `keep` cards (the
+	 * oldest go first), and at the end of every turn that misses, each card it
+	 * holds slips away with chance `forget`. Bots never see a card nobody has
+	 * turned over.
+	 */
+	const LEVELS = {
+		easy: { label: "Easy", keep: 4, forget: 0.32 },
+		normal: { label: "Normal", keep: 6, forget: 0.18 },
+		sharp: { label: "Sharp", keep: 10, forget: 0.1 },
 	};
+	const LEVEL_IDS = Object.keys(LEVELS);
 
-	const isGridId = (g) => GRID_IDS.includes(g);
-	const isTheme = (t) => THEMES[t];
-	const isDifficulty = (d) => DIFFICULTIES[d];
+	const DEFAULTS = { grid: "4x4", deck: "animals", level: "normal" };
+	const settingsOf = (x) => ({
+		grid: GRID_IDS.includes(x?.grid) ? x.grid : DEFAULTS.grid,
+		deck: DECK_IDS.includes(x?.deck) ? x.deck : DEFAULTS.deck,
+		level: LEVEL_IDS.includes(x?.level) ? x.level : DEFAULTS.level,
+	});
+	const validSettings = (x) => !!x && GRID_IDS.includes(x.grid) && DECK_IDS.includes(x.deck) && LEVEL_IDS.includes(x.level);
 
-	/** Shuffle an array in place with a seeded RNG. */
-	const shuffle = (arr, rng) => {
-		const out = [...arr];
-		for (let i = out.length - 1; i > 0; i--) {
-			const j = Math.floor(rng() * (i + 1));
-			[out[i], out[j]] = [out[j], out[i]];
-		}
-		return out;
+	// The pace, on the host's clock (ms). The platform asks a bot on turn every
+	// 0.6–1.1 s; a bot whose moment has not come answers { wait } and is asked
+	// again. So a bot turns its first card a moment after its turn starts, its
+	// second after a think, and after a miss it waits while everybody looks.
+	const PACE = {
+		start: [900, 1300], // the first card of a match
+		think: { easy: [1000, 1600], normal: [800, 1300], sharp: [600, 1000] }, // first card → second
+		pair: [1000, 1500], // after its own pair, before it goes again
+		miss: [1800, 2300], // after anybody's miss: the two cards are on show
+		skip: [700, 1000], // after a skipped or abandoned turn
 	};
+	/** A heir's clock may be off by a quiet spell before the handover; never by more than this. */
+	const QUIET_MAX_MS = 10 * 60_000;
 
-	/** Seeded RNG (mulberry32). */
-	const rngFrom = (seed) => {
+	/** A seeded generator (mulberry32), for the tests' bots and dealers. */
+	function rngFrom(seed) {
 		let a = seed >>> 0;
 		return () => {
 			a = (a + 0x6d2b79f5) >>> 0;
@@ -55,362 +79,407 @@
 			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
 			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 		};
-	};
-
-	/** Hash a string to a 32-bit number. */
-	const hashString = (text) => {
-		let h = 2166136261;
-		for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-		return h >>> 0;
-	};
-
-	/** Build a deck: pairs of card values, shuffled. */
-	function makeDeck(pairs, theme, rng) {
-		const symbols = THEMES[theme].slice(0, pairs);
-		const deck = [...symbols, ...symbols];
-		return shuffle(deck, rng);
 	}
 
-	// ----------------------------------------------------------- the game
-	//
-	// SDK v2 managed state: the platform calls these on the host and sends
-	// every phone its view. The host deals the board and turns, bots play
-	// with imperfect memory, and the result is reported when all pairs match.
-
-	/** The host's options: grid, theme, difficulty. */
-	const OPTS = { grid: "4x4", theme: "emoji", difficulty: "normal" };
-	const optsOf = (o) => ({
-		grid: isGridId(o?.grid) ? o.grid : OPTS.grid,
-		theme: isTheme(o?.theme) ? o.theme : OPTS.theme,
-		difficulty: isDifficulty(o?.difficulty) ? o.difficulty : OPTS.difficulty,
-	});
+	function shuffle(list, random) {
+		const out = list.slice();
+		for (let i = out.length - 1; i > 0; i--) {
+			const j = Math.floor(random() * (i + 1));
+			[out[i], out[j]] = [out[j], out[i]];
+		}
+		return out;
+	}
 
 	/**
-	 * Pairs as managed rules. Returns the rules object for arcade.managed().
-	 * Tests pass their own host, now, random.
+	 * Deal `pairs` pairs from a deck, drawing symbols from `pool` (the deck's
+	 * symbols not shown yet this run) so a run of small boards shows the
+	 * whole deck before any symbol comes back (memory long-play-variety).
+	 * Returns { cards, pool }: the shuffled board and what is left of the pool.
 	 */
-	function game({ host = () => null, now = () => Date.now(), random = Math.random } = {}) {
+	function deal(pairs, deckSize, pool, random) {
+		let left = Array.isArray(pool) ? pool.filter((v) => Number.isInteger(v) && v >= 0 && v < deckSize) : [];
+		const chosen = [];
+		while (chosen.length < pairs) {
+			if (!left.length) left = shuffle([...Array(deckSize).keys()].filter((v) => !chosen.includes(v)), random);
+			chosen.push(left.shift());
+		}
+		return { cards: shuffle([...chosen, ...chosen], random), pool: left };
+	}
+
+	/** Places at the end: by pairs, most first; equal pairs share a place. */
+	function standings(players, scores) {
+		const score = (id) => scores[id] ?? 0;
+		const values = [...new Set(players.map(score))].sort((a, b) => b - a);
+		return values.map((v) => players.filter((id) => score(id) === v));
+	}
+
+	// ------------------------------------------------------------ the bot
+	//
+	// What it knows is only its memory: [[card, value], …], the newest last.
+	// With a first card to turn: a pair it remembers, else a card it has not
+	// seen (else any). With a second: the match of the first, if it remembers
+	// one, else a card it has not seen (else any face-down one).
+
+	function botPick({ cards, owner, up, memory, random }) {
+		const hidden = [];
+		for (let i = 0; i < cards.length; i++) if (owner[i] == null && i !== up) hidden.push(i);
+		if (!hidden.length) return null;
+		const known = new Map();
+		for (const [i, v] of memory) if (owner[i] == null && i !== up) known.set(i, v);
+		const unseen = hidden.filter((i) => !known.has(i));
+		const any = (list) => list[Math.floor(random() * list.length)];
+		if (up == null) {
+			const byValue = new Map();
+			for (const [i, v] of known) byValue.set(v, [...(byValue.get(v) ?? []), i]);
+			const pairs = [...byValue.values()].filter((l) => l.length >= 2);
+			if (pairs.length) return any(any(pairs).slice(0, 2));
+			return any(unseen.length ? unseen : hidden);
+		}
+		const want = cards[up];
+		for (const [i, v] of known) if (v === want) return i;
+		return any(unseen.length ? unseen : hidden);
+	}
+
+	// ------------------------------------------------------------ the game
+	//
+	// SDK v2 managed state: the platform calls these on the host, sends every
+	// phone its view, polls the bot on turn, reports the result and draws the
+	// end card, and hands the game to the heir if the host leaves.
+
+	/**
+	 * Pairs as managed rules. `host()` names the party's host (the only one
+	 * who sets up), `now()` is the host's clock in ms, `random()` its dice,
+	 * `last()` the host's phone's last settings, `wall()` the wall clock a
+	 * snapshot is stamped with (the heir takes off the quiet spell since:
+	 * phones' wall clocks agree where their uptime clocks do not); tests pass
+	 * their own.
+	 */
+	function game({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null, wall = () => Date.now() } = {}) {
 		let s = null;
+		const pick = ([lo, hi]) => lo + random() * (hi - lo);
+		const active = () => s.players.filter((id) => !s.left[id]);
+		const botsIn = () => s.bots.filter((id) => !s.left[id]);
+
+		function finish(end) {
+			s.phase = "over";
+			s.end = end;
+			s.up = null;
+			s.due = 0;
+		}
+
+		/** The next player round the table after `id` who is still here. */
+		function nextAfter(id) {
+			const n = s.players.length;
+			const at = s.players.indexOf(id);
+			for (let k = 1; k <= n; k++) {
+				const next = s.players[(at + k) % n];
+				if (!s.left[next]) return next;
+			}
+			return null;
+		}
+
+		/** The turn passes (a miss, a skip, a leave): a card left face up goes back down. */
+		function pass(pause) {
+			s.up = null;
+			s.run = 0;
+			s.turn = nextAfter(s.turn);
+			s.due = now() + pick(pause);
+			if (!s.turn) finish("empty");
+		}
+
+		/** Every bot sees the card: newest last, at most its level's `keep`. */
+		function see(i) {
+			const keep = LEVELS[s.level].keep;
+			for (const id of botsIn()) {
+				const mem = (s.mem[id] ?? []).filter(([j]) => j !== i);
+				mem.push([i, s.cards[i]]);
+				s.mem[id] = mem.slice(-keep);
+			}
+		}
+
+		/** A missed turn's end: each bot's memory slips a little. */
+		function slip() {
+			const forget = LEVELS[s.level].forget;
+			for (const id of botsIn()) s.mem[id] = (s.mem[id] ?? []).filter(() => random() >= forget);
+		}
+
+		function start() {
+			const { cards, pool } = deal(pairsIn(s.grid), DECKS[s.deck].size, s.pools[s.deck], random);
+			s.pools = { ...s.pools, [s.deck]: pool };
+			Object.assign(s, {
+				match: s.match + 1,
+				phase: "play",
+				cards,
+				owner: cards.map(() => null),
+				up: null,
+				miss: null,
+				turn: s.opener,
+				run: 0,
+				n: 0, // cards turned over
+				t: 0, // turns played (each two cards)
+				scores: Object.fromEntries(s.players.map((id) => [id, 0])),
+				misses: Object.fromEntries(s.players.map((id) => [id, 0])),
+				turns: Object.fromEntries(s.players.map((id) => [id, 0])),
+				runs: Object.fromEntries(s.players.map((id) => [id, 0])),
+				mem: Object.fromEntries(s.bots.map((id) => [id, []])),
+				end: null,
+				next: null,
+				startedAt: now(),
+				due: now() + pick(PACE.start),
+			});
+			if (s.left[s.turn]) s.turn = nextAfter(s.turn);
+		}
+
+		/** One card turned over by the player on turn: refused with a reason, else nothing. */
+		function flip(i, by) {
+			if (s.phase !== "play") return "the game is not on";
+			if (by !== s.turn) return "not your turn";
+			if (!Number.isInteger(i) || i < 0 || i >= s.cards.length) return "no such card";
+			if (s.owner[i] != null) return "that pair is taken";
+			if (i === s.up) return "that card is face up";
+			s.miss = null; // the last miss is face down for good now
+			s.n += 1;
+			see(i);
+			if (s.up == null) {
+				s.up = i;
+				s.due = now() + pick(PACE.think[s.level]);
+				return;
+			}
+			const j = s.up;
+			s.up = null;
+			s.t += 1;
+			s.turns[by] = (s.turns[by] ?? 0) + 1;
+			if (s.cards[i] === s.cards[j]) {
+				s.owner[i] = s.owner[j] = by;
+				s.scores[by] = (s.scores[by] ?? 0) + 1;
+				s.run += 1;
+				s.runs[by] = Math.max(s.runs[by] ?? 0, s.run);
+				for (const id of Object.keys(s.mem)) s.mem[id] = s.mem[id].filter(([k]) => k !== i && k !== j);
+				if (s.owner.every((o) => o != null)) return finish("cleared");
+				s.due = now() + pick(PACE.pair);
+				return;
+			}
+			s.misses[by] = (s.misses[by] ?? 0) + 1;
+			s.miss = { cards: [j, i], values: [s.cards[j], s.cards[i]], by, n: s.n };
+			slip();
+			pass(PACE.miss);
+		}
 
 		return {
-			init({ seats, opts, seed }) {
-				const opts_ = optsOf(opts);
-				const spec = GRID_SPEC[opts_.grid];
-				// Seed from the platform or a random one.
-				const rng = rngFrom(seed != null ? (typeof seed === "number" ? seed >>> 0 : hashString(String(seed))) : (random() * 2 ** 32) >>> 0);
-				const deck = makeDeck(spec.pairs, opts_.theme, rng);
-
+			init({ seats, seed, first }) {
+				// The setup only the first time (memory setup-only-first-time; as
+				// Stack Up and Ludo): PLAY AGAIN goes straight in with the last
+				// settings (or the next game's, from CHANGE at the end), and so
+				// does one person at a table they have set up before. Friends at a
+				// party's first game, or a first game ever, see the setup.
+				const prev = s;
+				let saved = null;
+				try {
+					saved = prev ? { ...settingsOf(prev), ...(prev.next ?? {}) } : last();
+				} catch {}
+				const ids = seats.map((p) => p.id);
+				// People beside the host (sameDevice) are bot ids marked local: they are people.
+				const bots = seats.filter((p) => p.bot && !p.local).map((p) => p.id);
+				const persons = seats.length - bots.length;
+				const straight = prev ? prev.match > 0 : persons === 1 && validSettings(saved);
 				s = {
-					match: s?.match ?? 0,
+					match: prev?.match ?? 0, // matches dealt in this run
 					phase: "setup", // "setup" | "play" | "over"
-					grid: opts_.grid,
-					theme: opts_.theme,
-					difficulty: opts_.difficulty,
-					cards: deck, // array of card values, index = cell index
-					flipped: [], // indices of currently flipped cards (0, 1, or 2)
-					memory: {}, // seatId → Map<cardValue, count> (how many times each card seen)
-					scores: {}, // seatId → pairs matched
-					turn: seats[0]?.id ?? null, // seatId on turn (first player)
-					pending: null, // { seatId, card1, card2 } waiting to flip back
-					moves: 0, // total flips made
-					matches: 0, // total pairs matched
-					winner: null,
-					players: seats.map((p) => p.id),
-					bots: seats.filter((p) => p.bot).map((p) => p.id),
+					...settingsOf(saved),
+					players: ids,
+					bots,
+					left: {},
+					opener: ids.includes(first) ? first : (ids[0] ?? null), // the arcade's "who starts"
+					pools: prev?.pools ?? {}, // deck → symbols not shown yet this run
+					cards: [],
+					owner: [],
+					up: null,
+					miss: null,
+					turn: null,
+					run: 0,
+					n: 0,
+					t: 0,
+					scores: {},
+					misses: {},
+					turns: {},
+					runs: {},
+					mem: {},
+					end: null, // "cleared" | "empty"
+					next: null, // the next game's settings, picked at the end (CHANGE)
 					startedAt: 0,
-					first: null, // who starts (seat id)
-					remaining: spec.pairs, // pairs left to match
+					due: 0,
+					seed: Number.isInteger(seed) ? seed >>> 0 : 0,
 				};
-
-				// Set up memory for each player.
-				for (const id of s.players) s.memory[id] = new Map();
-				s.scores = Object.fromEntries(s.players.map((id) => [id, 0]));
+				if (straight) start();
 			},
 
 			apply({ action, by }) {
 				const a = action ?? {};
-
-				// Setup actions: only host, before play starts.
-				if (a.grid != null || a.theme != null || a.difficulty != null) {
+				if (a.set) {
+					// A setting, picked on the setup screen: everyone sees it.
 					if (by !== host()) return "only the host sets up";
 					if (s.phase !== "setup") return "a game is on";
-					if (a.grid != null && isGridId(a.grid)) {
-						s.grid = a.grid;
-						// Regenerate deck with new grid size.
-						const spec = GRID_SPEC[s.grid];
-						const rng = rngFrom(hashString(`${s.grid}:${s.theme}:${s.difficulty}:${s.match}`));
-						s.cards = makeDeck(spec.pairs, s.theme, rng);
-					}
-					if (a.theme != null && isTheme(a.theme)) {
-						s.theme = a.theme;
-						// Regenerate deck with new theme.
-						const spec = GRID_SPEC[s.grid];
-						const rng = rngFrom(hashString(`${s.grid}:${s.theme}:${s.difficulty}:${s.match}`));
-						s.cards = makeDeck(spec.pairs, s.theme, rng);
-					}
-					if (a.difficulty != null && isDifficulty(a.difficulty)) s.difficulty = a.difficulty;
+					const x = a.set;
+					if ("grid" in x && !GRID_IDS.includes(x.grid)) return "no such grid";
+					if ("deck" in x && !DECK_IDS.includes(x.deck)) return "no such deck";
+					if ("level" in x && !LEVEL_IDS.includes(x.level)) return "no such level";
+					for (const k of ["grid", "deck", "level"]) if (k in x) s[k] = x[k];
 					return;
 				}
-
-				// Start the game.
 				if (a.start) {
 					if (by !== host()) return "only the host starts";
-					if (s.phase !== "setup") return "already started";
-					const spec = GRID_SPEC[s.grid];
-					s.phase = "play";
-					s.flipped = [];
-					s.pending = null;
-					s.moves = 0;
-					s.matches = 0;
-					s.remaining = spec.pairs;
-					s.scores = Object.fromEntries(s.players.map((id) => [id, 0]));
-					for (const id of s.players) s.memory[id] = new Map();
-					s.startedAt = now();
+					if (s.phase !== "setup") return "a game is on";
+					start();
 					return;
 				}
-
-				// Flip a card: only during play, only by the player on turn.
-				if (a.flip != null) {
-					if (s.phase !== "play") return "game not in play";
-					if (by !== s.turn) return "not your turn";
-					if (s.pending) return "wait for cards to flip back";
-					const idx = a.flip;
-					if (!Number.isInteger(idx) || idx < 0 || idx >= s.cards.length) return "invalid card";
-					if (s.flipped.includes(idx)) return "already flipped";
-					// Flip the card.
-					s.flipped.push(idx);
-					s.moves++;
-					// Update memory for this player.
-					const cardVal = s.cards[idx];
-					const mem = s.memory[by];
-					mem.set(cardVal, (mem.get(cardVal) ?? 0) + 1);
-
-					if (s.flipped.length === 2) {
-						// Check for match.
-						const [c1, c2] = s.flipped;
-						if (s.cards[c1] === s.cards[c2]) {
-							// Match! Score and go again.
-							s.scores[by]++;
-							s.matches++;
-							s.remaining--;
-							s.flipped = [];
-							if (s.remaining === 0) {
-								s.phase = "over";
-								// Determine winner(s).
-								const maxScore = Math.max(...Object.values(s.scores));
-								const winners = s.players.filter((id) => s.scores[id] === maxScore);
-								s.winner = winners.length === 1 ? winners[0] : null; // null = tie
-							}
-							// Memory fades after a match (the cards are gone).
-							const mem_ = s.memory[by];
-							for (const [card, count] of mem_.entries()) {
-								if (card === s.cards[c1]) mem_.delete(card);
-								else mem_.set(card, Math.max(0, count - 1));
-							}
-						} else {
-							// No match: set pending to flip back and pass turn.
-							s.pending = { seatId: by, card1: c1, card2: c2 };
-						}
-					}
+				if (a.flip != null) return flip(a.flip, by);
+				if (a.wait) {
+					// A bot asked before its moment: nothing happens, and it is asked again.
+					if (!s.bots.includes(by)) return "not a bot";
 					return;
 				}
-
-				// Pass turn (called after pending flips back).
-				if (a.pass) {
-					if (s.pending) {
-						const { seatId, card1, card2 } = s.pending;
-						s.pending = null;
-						s.flipped = [card1, card2];
-						// Fade memory for all players.
-						for (const pid of s.players) {
-							const mem = s.memory[pid];
-							for (const [card, count] of mem.entries()) {
-								if (card === s.cards[card1] || card === s.cards[card2]) mem.delete(card);
-								else mem.set(card, Math.max(0, count - 1));
-							}
-						}
-						// Pass turn to next player.
-						const idx = s.players.indexOf(seatId);
-						s.turn = s.players[(idx + 1) % s.players.length];
-						s.flipped = [];
-					}
-					return;
-				}
-
-				return "unknown action";
+				return "unknown move";
 			},
 
-			turn() {
-				if (s.phase !== "play") return [];
-				// If there's pending, we wait for the host to call pass.
-				if (s.pending) return [];
-				return [s.turn];
-			},
+			view: ({ seat } = {}) => ({
+				match: s.match,
+				phase: s.phase,
+				grid: s.grid,
+				deck: s.deck,
+				level: s.level,
+				cols: GRIDS[s.grid].cols,
+				rows: GRIDS[s.grid].rows,
+				you: seat ?? null,
+				players: [...s.players],
+				bots: [...s.bots],
+				left: { ...s.left },
+				turn: s.turn,
+				up: s.up,
+				// Only what is face up: a card nobody has turned over is null on every phone.
+				cards: s.cards.map((v, i) => (s.owner[i] != null ? { v, by: s.owner[i] } : i === s.up ? { v } : null)),
+				miss: s.miss ? { cards: [...s.miss.cards], values: [...s.miss.values], by: s.miss.by, n: s.miss.n } : null,
+				n: s.n,
+				t: s.t,
+				run: s.run,
+				scores: { ...s.scores },
+				misses: { ...s.misses },
+				turns: { ...s.turns },
+				runs: { ...s.runs },
+				end: s.end,
+			}),
 
+			/** Whose move: the one player on turn while a game is on. */
+			turn: () => (s.phase === "play" && s.turn && !s.left[s.turn] ? [s.turn] : []),
+
+			/** A bot's card, once its moment has come; before, { wait }. */
 			bot({ seat }) {
-				if (s.phase !== "play") return null;
-				if (s.pending) return null; // wait for flip back
-				if (s.turn !== seat) return null;
-
-				const diff = DIFFICULTIES[s.difficulty];
-				const rng = rngFrom(hashString(`${seat}:${s.moves}:${s.matches}`));
-
-				// Bot's memory: cards it has seen and their counts.
-				const mem = s.memory[seat];
-
-				// Find all face-down cards.
-				const faceDown = s.cards.map((_, i) => i).filter((i) => !s.flipped.includes(i));
-
-				// If no cards left (shouldn't happen), pass.
-				if (faceDown.length === 0) return { pass: true };
-
-				// If one card flipped, try to match it.
-				if (s.flipped.length === 1) {
-					const target = s.cards[s.flipped[0]];
-					// Check memory for this card.
-					const count = mem.get(target) ?? 0;
-					// Forget with probability.
-					const remember = count > 0 && rng() > diff.forget;
-					if (remember) {
-						// Find a face-down card with this value.
-						const matchIdx = faceDown.find((i) => s.cards[i] === target);
-						if (matchIdx != null) return { flip: matchIdx };
-					}
-					// Otherwise, pick a random face-down card.
-					const pick = faceDown[Math.floor(rng() * faceDown.length)];
-					return { flip: pick };
-				}
-
-				// No cards flipped: pick based on memory or random.
-				// Try to find a pair in memory.
-				const cardCounts = new Map();
-				for (const [card, count] of mem.entries()) {
-					if (count > 0) {
-						const actual = faceDown.filter((i) => s.cards[i] === card).length;
-						if (actual >= 2) cardCounts.set(card, count);
-					}
-				}
-
-				if (cardCounts.size > 0 && rng() > diff.forget) {
-					// Pick a card that has a potential pair.
-					const cards = [...cardCounts.keys()];
-					const pickCard = cards[Math.floor(rng() * cards.length)];
-					const pickIdx = faceDown.filter((i) => s.cards[i] === pickCard)[0];
-					return { flip: pickIdx };
-				}
-
-				// Otherwise, pick a random face-down card.
-				const randomPick = faceDown[Math.floor(rng() * faceDown.length)];
-				return { flip: randomPick };
+				if (s.phase !== "play" || seat !== s.turn || !s.bots.includes(seat)) return null;
+				if (now() < s.due) return { wait: 1 };
+				const i = botPick({ cards: s.cards, owner: s.owner, up: s.up, memory: s.mem[seat] ?? [], random });
+				return i == null ? null : { flip: i };
 			},
 
-			view({ seat }) {
-				// Build the view for this seat.
-				const spec = GRID_SPEC[s.grid];
-				return {
-					match: s.match,
-					phase: s.phase,
-					grid: s.grid,
-					theme: s.theme,
-					difficulty: s.difficulty,
-					cols: spec.cols,
-					rows: spec.rows,
-					cards: s.cards.map((val, i) => ({
-						value: val,
-						flipped: s.flipped.includes(i),
-						matched: false, // matched cards stay flipped
-					})),
-					flipped: s.flipped.slice(),
-					pending: s.pending,
-					turn: s.turn,
-					scores: { ...s.scores },
-					moves: s.moves,
-					remaining: s.remaining,
-					winner: s.winner,
-					me: seat,
-					players: s.players,
-					bots: s.bots,
-				};
-			},
-
+			/**
+			 * Places at the end (the card derives YOU WIN / X WINS / DRAW on
+			 * each phone), with everybody's pairs; those who left, last (as
+			 * Ludo and Stack Up). Alone — one seat from the start — it is played,
+			 * with a title that says how it went.
+			 */
 			result() {
 				if (s.phase !== "over") return null;
-				const spec = GRID_SPEC[s.grid];
-				const ranking = [];
-				const scores = Object.entries(s.scores).sort((a, b) => b[1] - a[1]);
-				const maxScore = scores[0]?.[1] ?? 0;
-
-				// Group by score.
-				let i = 0;
-				let place = 1;
-				while (i < scores.length) {
-					const score = scores[i][1];
-					const group = [];
-					while (i < scores.length && scores[i][1] === score) {
-						group.push({ id: scores[i][0], score: scores[i][1] });
-						i++;
-					}
-					ranking.push({ place, group });
-					place += group.length;
+				const ids = s.players;
+				const gone = ids.filter((id) => s.left[id]);
+				const ranking = [...standings(ids.filter((id) => !s.left[id]), s.scores), ...(gone.length ? [gone] : [])];
+				const scores = Object.fromEntries(ids.map((id) => [id, s.scores[id] ?? 0]));
+				const solo = ids.length === 1;
+				// What game.json's achievements and records read (the arcade's docs/platform.md).
+				const facts = { grid: `${gridLabel(s.grid)} board`, deck: s.deck, level: s.level, solo, cleared: s.end === "cleared", turns: s.t };
+				const seatFacts = Object.fromEntries(
+					ids.map((id) => [id, { pairs: s.scores[id] ?? 0, misses: s.misses[id] ?? 0, turns: s.turns[id] ?? 0, run: s.runs[id] ?? 0 }]),
+				);
+				const details = [
+					{ label: "Board", value: gridLabel(s.grid) },
+					{ label: "Cards", value: DECKS[s.deck].label },
+					...(s.bots.length ? [{ label: "Bots", value: LEVELS[s.level].label }] : []),
+					{ label: "Turns", value: s.t },
+					{ label: "Longest run", value: `${Math.max(0, ...Object.values(s.runs))} pairs` },
+				];
+				if (solo) {
+					const id = ids[0];
+					const title = s.end === "cleared" ? `ALL ${pairsIn(s.grid)} PAIRS · ${s.misses[id] ?? 0} MISSES` : "GAME OVER";
+					return { kind: "coop", ranking: [[id]], scores, title, facts, seatFacts, details };
 				}
-
-				return {
-					kind: s.winner ? "duel" : "tie",
-					title: s.winner ? `${nameOf(s.winner)} WINS` : "TIE",
-					ranking,
-					scores: Object.fromEntries(scores),
-					facts: {
-						pairs: maxScore,
-						moves: s.moves,
-						misses: Math.floor((s.moves - 2 * s.matches) / 2),
-						grid: s.grid,
-						theme: s.theme,
-					},
-					seatFacts: Object.fromEntries(
-						s.players.map((id) => [
-							id,
-							{
-								pairs: s.scores[id],
-								moves: null, // not tracked per seat
-								misses: null,
-							},
-						])
-					),
-				};
+				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},
 
-			snapshot() {
-				// Deep copy the state for the heir.
-				return {
-					...s,
-					memory: Object.fromEntries(
-						Object.entries(s.memory).map(([id, map]) => [id, new Map(map)])
-					),
-				};
-			},
-
-			restore({ snapshot }) {
-				s = {
-					...snapshot,
-					memory: Object.fromEntries(
-						Object.entries(snapshot.memory).map(([id, map]) => [id, new Map(map)])
-					),
-				};
-			},
-
+			/** The host's SKIP TURN (or the turn timer): a card left up goes down, the turn passes. */
 			skip({ seat }) {
-				// Allow skipping a bot's turn.
-				return s.bots.includes(seat);
+				if (s.phase !== "play" || seat !== s.turn) return false;
+				pass(PACE.skip);
+				return true;
+			},
+
+			/** A player left for good: out of the turn (it passes on if it was theirs), ranked last. */
+			leave({ seat }) {
+				if (!s.players.includes(seat) || s.left[seat]) return false;
+				if (s.phase === "setup") {
+					s.players = s.players.filter((id) => id !== seat);
+					s.bots = s.bots.filter((id) => id !== seat);
+					if (s.opener === seat) s.opener = s.players[0] ?? null;
+					return true;
+				}
+				s.left[seat] = true;
+				delete s.mem[seat];
+				if (s.phase === "play") {
+					if (!active().length) finish("empty");
+					else if (s.turn === seat) pass(PACE.skip);
+				}
+				return true;
+			},
+
+			/** Not a rule: the next game's settings, for the host's page at the end ("Next game: … · CHANGE"). */
+			nextGame() {
+				return { ...settingsOf(s), ...(s.next ?? {}) };
+			},
+			/**
+			 * Not a rule: pick the next game's settings once this one is over
+			 * (the platform takes no moves after the end, so the host's page
+			 * calls this on its own rules, the live ones). PLAY AGAIN starts it.
+			 */
+			setNext(change = {}) {
+				if (s.phase !== "over") return "only once the game is over";
+				if ("grid" in change && !GRID_IDS.includes(change.grid)) return "no such grid";
+				if ("deck" in change && !DECK_IDS.includes(change.deck)) return "no such deck";
+				if ("level" in change && !LEVEL_IDS.includes(change.level)) return "no such level";
+				const next = { ...settingsOf(s), ...(s.next ?? {}) };
+				for (const k of ["grid", "deck", "level"]) if (k in change) next[k] = change[k];
+				s.next = next;
+			},
+
+			// Clocks differ between phones, so the heir gets durations, as of the
+			// snapshot, and the wall-clock time it was taken, to take off the
+			// quiet spell since (as Stack Up).
+			snapshot: () => ({
+				...JSON.parse(JSON.stringify(s)),
+				startedAt: 0,
+				elapsed: s.phase === "setup" ? 0 : now() - s.startedAt,
+				due: s.due ? s.due - now() : 0,
+				takenAt: wall(),
+			}),
+			restore({ snapshot }) {
+				const t = now();
+				const quiet = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(QUIET_MAX_MS, wall() - snapshot.takenAt)) : 0;
+				s = JSON.parse(JSON.stringify(snapshot));
+				s.startedAt = t - (snapshot.elapsed ?? 0) - quiet;
+				s.due = t + Math.max(0, (snapshot.due ?? 0) - quiet);
+				delete s.elapsed;
+				delete s.takenAt;
 			},
 		};
 	}
 
-	// Helper for result title.
-	function nameOf(id) {
-		// This will be provided by the page; for now, return the id.
-		return id;
-	}
-
-	// Export for testing.
-	globalThis.pairsRules = { game, GRID_IDS, GRID_SPEC, THEMES, DIFFICULTIES, makeDeck, rngFrom, hashString, shuffle };
+	globalThis.pairsRules = {
+		GRIDS, GRID_IDS, DECKS, DECK_IDS, LEVELS, LEVEL_IDS, DEFAULTS, PACE, QUIET_MAX_MS,
+		pairsIn, gridLabel, settingsOf, validSettings, rngFrom, shuffle, deal, standings, botPick, game,
+	};
 })();

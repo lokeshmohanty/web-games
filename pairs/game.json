@@ -4,8 +4,8 @@
   "id": "pairs",
   "name": "PAIRS",
   "title": "Pairs",
-  "blurb": "A shared memory board: flip cards, match pairs, go again on a match.",
-  "description": "Memory match on one shared board. Turn-based: flip two cards, a pair scores and you go again, a miss flips back and passes the turn. Bots have imperfect memory. Host settings: grid size and card theme.",
+  "blurb": "Turn over two cards: a pair is yours and you go again. One board, everyone in turn, or alone.",
+  "description": "A memory game on one shared board. On your turn you turn over two cards: a pair is yours and you go again; a miss goes back face down and the turn passes. Everyone sees every card. A 4×4, 4×6 or 6×6 board of animals, food or shapes, and bots that remember well, or not so well.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",
@@ -14,68 +14,59 @@
     "max": 6
   },
   "bots": true,
+  "sameDevice": "open",
   "kind": "ffa",
-  "colors": true,
   "tags": [
-    "memory",
-    "turn-based",
-    "shared-board"
+    "alone",
+    "duel",
+    "party",
+    "memory"
+  ],
+  "categories": [
+    "party"
   ],
   "preview": "preview.gif",
-  "options": [
-    {
-      "id": "grid",
-      "label": "Grid",
-      "default": "4x4",
-      "choices": [
-        { "value": "4x4", "label": "4×4" },
-        { "value": "4x6", "label": "4×6" },
-        { "value": "6x6", "label": "6×6" }
-      ]
-    },
-    {
-      "id": "theme",
-      "label": "Cards",
-      "default": "emoji",
-      "choices": [
-        { "value": "emoji", "label": "Emoji" },
-        { "value": "shapes", "label": "Shapes" }
-      ]
-    },
-    {
-      "id": "difficulty",
-      "label": "Bots",
-      "default": "normal",
-      "choices": [
-        { "value": "easy", "label": "EASY" },
-        { "value": "normal", "label": "NORMAL" },
-        { "value": "sharp", "label": "SHARP" }
-      ]
-    }
-  ],
+  "turnTimer": true,
   "records": [
     {
+      "id": "misses",
+      "title": "Fewest misses alone",
+      "of": "facts.misses",
+      "best": "min",
+      "by": "facts.grid",
+      "when": {
+        "facts.solo": true,
+        "facts.cleared": true
+      }
+    },
+    {
       "id": "pairs",
-      "title": "Most pairs",
+      "title": "Most pairs in a game",
       "of": "facts.pairs",
+      "best": "max",
+      "by": "facts.grid",
+      "when": {
+        "facts.solo": false
+      }
+    },
+    {
+      "id": "run",
+      "title": "Longest run of pairs",
+      "of": "facts.run",
       "best": "max"
     },
     {
-      "id": "moves",
-      "title": "Fewest moves",
-      "of": "facts.moves",
-      "best": "min",
-      "when": {
-        "won": true
-      }
+      "id": "played",
+      "title": "Games played",
+      "best": "count"
     }
   ],
   "achievements": [
     {
       "id": "first-pair",
       "title": "First Pair",
-      "description": "Match your first pair.",
-      "glyph": "⭐",
+      "description": "Find your first pair.",
+      "glyph": "🃏",
       "when": {
         "facts.pairs": {
           ">=": 1
@@ -83,56 +74,87 @@
       }
     },
     {
-      "id": "five-pairs",
-      "title": "Five Pairs",
-      "description": "Match five pairs in one game.",
-      "glyph": "🔥",
+      "id": "hat-trick",
+      "title": "Hat Trick",
+      "description": "Find three pairs in one turn.",
+      "glyph": "🎩",
       "when": {
-        "facts.pairs": {
+        "facts.run": {
+          ">=": 3
+        }
+      }
+    },
+    {
+      "id": "sweep",
+      "title": "Clean Sweep",
+      "description": "Find five pairs in one turn.",
+      "glyph": "🧹",
+      "when": {
+        "facts.run": {
           ">=": 5
         }
       }
     },
     {
-      "id": "perfect-memory",
-      "title": "Perfect Memory",
-      "description": "Win without missing a single turn.",
-      "glyph": "🧠",
+      "id": "sharp-eyes",
+      "title": "Sharp Eyes",
+      "description": "Clear a 4×4 board alone with four misses or fewer.",
+      "glyph": "👀",
       "when": {
-        "won": true,
-        "facts.misses": 0
-      }
-    },
-    {
-      "id": "beat-2-bots",
-      "title": "Beat 2 Bots",
-      "description": "Win against 2 or more bots.",
-      "glyph": "🤖",
-      "when": {
-        "won": true,
-        "bots": {
-          ">=": 2
+        "facts.solo": true,
+        "facts.cleared": true,
+        "facts.grid": "4×4 board",
+        "facts.misses": {
+          "<=": 4
         }
       }
     },
     {
-      "id": "marathon",
-      "title": "Marathon",
-      "description": "Match all pairs in a 6×6 game.",
-      "glyph": "💪",
+      "id": "big-board",
+      "title": "Big Board",
+      "description": "Clear a 6×6 board alone.",
+      "glyph": "🧠",
       "when": {
-        "facts.pairs": {
-          ">=": 18
+        "facts.solo": true,
+        "facts.cleared": true,
+        "facts.grid": "6×6 board"
+      }
+    },
+    {
+      "id": "beat-sharp",
+      "title": "Sharper Still",
+      "description": "Beat a sharp bot.",
+      "glyph": "🦉",
+      "when": {
+        "won": true,
+        "facts.level": "sharp",
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "full-table",
+      "title": "Full Table",
+      "description": "Win a game of five or six players.",
+      "glyph": "🎉",
+      "when": {
+        "won": true,
+        "seats": {
+          ">=": 5
         }
       }
     },
     {
       "id": "ten-wins",
       "title": "Ten Wins",
-      "description": "Win 10 games.",
+      "description": "Win ten games against someone.",
       "glyph": "🏆",
       "when": {
-        "won": true
+        "won": true,
+        "seats": {
+          ">=": 2
+        }
       },
       "count": 10
     }
