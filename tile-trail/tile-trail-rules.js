@@ -222,6 +222,57 @@
 	}
 
 	/**
+	 * An order that lifts every tile in `present` off two at a time, both free
+	 * together, found by trying them all (each board seen once): null when
+	 * there is none — the board can never be cleared, whatever its faces (the
+	 * last pair stacked one on the other, say) — or undefined past `cap` steps
+	 * (never at these sizes: a board that big has orders liftOrder finds).
+	 */
+	function exactOrder(g, present, cap = 100_000) {
+		const p = Uint8Array.from(present);
+		let left = p.reduce((a, b) => a + b, 0);
+		const seen = new Set();
+		const steps = [];
+		let nodes = 0;
+		const go = () => {
+			if (!left) return true;
+			if (++nodes > cap) return undefined;
+			const key = p.join("");
+			if (seen.has(key)) return false;
+			const free = freeTiles(g, p);
+			for (let x = 0; x < free.length; x++) {
+				for (let y = x + 1; y < free.length; y++) {
+					const [a, b] = [free[x], free[y]];
+					p[a] = 0;
+					p[b] = 0;
+					left -= 2;
+					steps.push([a, b]);
+					const r = go();
+					if (r !== false) return r;
+					steps.pop();
+					left += 2;
+					p[a] = 1;
+					p[b] = 1;
+				}
+			}
+			seen.add(key);
+			return false;
+		};
+		const r = go();
+		return r === true ? steps : r === undefined ? undefined : null;
+	}
+
+	/**
+	 * Can the tiles in `present` still be cleared by some faces (so a shuffle
+	 * can save the board)? A few quick lifting orders first, then all of them.
+	 */
+	function canClear(g, present) {
+		const rng = rngFrom(hashString(Array.from(present).join("")));
+		for (let k = 0; k < 8; k++) if (liftOrder(g, present, rng)) return true;
+		return exactOrder(g, present) !== null;
+	}
+
+	/**
 	 * Faces for the tiles in `present` from `pairs` (a list of face codes, one
 	 * per pair to place), painted on the pairs liftOrder lifts, so the board
 	 * can be cleared. Returns
@@ -232,9 +283,10 @@
 	 * the other, say, which no deal can clear).
 	 */
 	function dealInto(g, present, pairs, key) {
-		for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+		for (let attempt = 0; attempt <= ATTEMPTS; attempt++) {
 			const rng = streamOf(key, attempt);
-			const steps = liftOrder(g, present, rng);
+			// The last try is the exhaustive search: only a board no order can clear gets past it.
+			const steps = attempt < ATTEMPTS ? liftOrder(g, present, rng) : exactOrder(g, present);
 			if (!steps) continue;
 			const order = shuffled(pairs, rng);
 			const faces = Array(g.N).fill(".");
@@ -339,10 +391,23 @@
 
 	const LOOK_WIDTH = 14; // the most moves tried at each step past the first
 
+	/**
+	 * Is the board doomed by a face whose last two tiles lie one on the other?
+	 * The lower can't come free while the upper is there, and nothing else
+	 * matches the upper: the usual way to get stuck for good, cheap to see.
+	 */
+	function lockedPair(g, present, faces) {
+		const last = new Map();
+		for (let i = 0; i < g.N; i++) if (present[i]) last.set(faces[i], [...(last.get(faces[i]) ?? []), i]);
+		for (const list of last.values()) if (list.length === 2 && (g.above[list[0]].includes(list[1]) || g.above[list[1]].includes(list[0]))) return true;
+		return false;
+	}
+
 	function score(g, present, faces, depth) {
 		let left = 0;
 		for (let i = 0; i < g.N; i++) left += present[i];
 		if (!left) return 10_000;
+		if (lockedPair(g, present, faces)) return -2000 + (g.N - left);
 		const ms = matches(g, present, faces);
 		if (!ms.length) return -1000 + (g.N - left);
 		if (depth <= 0) {
@@ -362,6 +427,32 @@
 		return best;
 	}
 
+	const ENDGAME = 16; // tiles left from which a bot reads the board through to the end
+
+	/** Can this board be cleared as its faces lie (every order tried, each board once)? undefined past `cap`. */
+	function solvable(g, present, faces, cap = 20_000) {
+		const p = Uint8Array.from(present);
+		const seen = new Set();
+		let nodes = 0;
+		const go = (left) => {
+			if (!left) return true;
+			if (++nodes > cap) return undefined;
+			const key = p.join("");
+			if (seen.has(key)) return false;
+			for (const [a, b] of matches(g, p, faces)) {
+				p[a] = 0;
+				p[b] = 0;
+				const r = go(left - 2);
+				p[a] = 1;
+				p[b] = 1;
+				if (r !== false) return r;
+			}
+			seen.add(key);
+			return false;
+		};
+		return go(p.reduce((x, y) => x + y, 0));
+	}
+
 	/** The pair a bot takes on this board (looking `depth` moves ahead), or null when none can be taken. */
 	function plan(g, present, faces, random = Math.random, depth = 2) {
 		const ms = matches(g, present, faces);
@@ -369,10 +460,15 @@
 		const p = Uint8Array.from(present);
 		let best = null;
 		let bestV = -Infinity;
+		let left = p.reduce((x, y) => x + y, 0) - 2;
 		for (const [a, b] of ms) {
 			p[a] = 0;
 			p[b] = 0;
-			const v = score(g, p, faces, depth - 1) + random() * 0.5;
+			// Near the end it reads the board through: never a pair that leaves it
+			// unclearable (worst, the last two stacked one on the other, which no
+			// shuffle saves), when another pair does not.
+			const dead = left > 0 && left <= ENDGAME && solvable(g, p, faces) === false;
+			const v = score(g, p, faces, depth - 1) + random() * 0.5 - (dead ? 50_000 : 0);
 			p[a] = 1;
 			p[b] = 1;
 			if (v > bestV) {
@@ -417,6 +513,9 @@
 			const g = geometry(d.layout);
 			Object.assign(s, {
 				match: s.match + 1,
+				// This race and no other: a phone's saved board is keyed by it, so a
+				// board saved in another party's race on today's deal never comes back.
+				race: `${((random() * 2 ** 32) >>> 0).toString(36)}${((random() * 2 ** 32) >>> 0).toString(36)}`,
 				phase: "play",
 				daily: daily ? date : null,
 				deal: d,
@@ -442,11 +541,18 @@
 			const g = geometry(s.deal.layout);
 			const b = s.boards[id];
 			const present = Uint8Array.from(b.present, Number);
-			const pair = plan(g, present, b.faces, random);
+			const next = b.plan?.find(([a, c]) => present[a] && present[c]);
+			const pair = next && canMatch(g, present, b.faces, next[0], next[1]) ? next : plan(g, present, b.faces, random);
 			if (!pair) {
 				const used = s.used[id] ?? 0;
-				if (used < s.shuffles) {
-					b.faces = reshuffle(g, present, b.faces, shuffleKey(s.deal, id, used + 1));
+				// A shuffle only when one can save the board: what is left stacked so
+				// that no order clears it (the last pair one on the other) is out at once.
+				if (used < s.shuffles && canClear(g, present)) {
+					const r = reshuffle(g, present, b.faces, shuffleKey(s.deal, id, used + 1), true);
+					b.faces = r.faces;
+					// After a shuffle the bot follows the way the shuffle was dealt, so it
+					// needs one at most: a race of bots with any shuffles always ends.
+					b.plan = r.solution;
 					s.used[id] = used + 1;
 					return { shuffled: true, open: matches(g, present, b.faces).length };
 				}
@@ -473,6 +579,7 @@
 				const o = optsOf(saved);
 				s = {
 					match: prev?.match ?? 0, // deals dealt in this run
+					race: null, // this race's id (start)
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					layout: o.layout,
@@ -572,6 +679,7 @@
 
 			view: () => ({
 				match: s.match,
+				race: s.race,
 				phase: s.phase,
 				layout: s.layout,
 				shuffles: s.shuffles,
@@ -656,6 +764,12 @@
 			 */
 			leave({ seat }) {
 				if (!s.players.includes(seat) || s.left?.[seat]) return false;
+				// Gone before the first deal: not in this race at all (never ranked LEFT).
+				if (s.phase === "setup") {
+					s.players = s.players.filter((id) => id !== seat);
+					s.bots = s.bots.filter((id) => id !== seat);
+					return true;
+				}
 				s.left = { ...(s.left ?? {}), [seat]: true };
 				if (s.phase === "play" && allGone()) s.phase = "over";
 				return true;
@@ -677,7 +791,7 @@
 
 	globalThis.tileTrailRules = {
 		LAYOUTS, LAYOUT_IDS, SUITS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, ATTEMPTS, faceCode, faceIndex,
-		geometry, isFree, freeTiles, matches, canMatch, rngFrom, hashString, streamOf, liftOrder, dealInto, deal, reshuffle,
+		geometry, isFree, freeTiles, matches, canMatch, rngFrom, hashString, streamOf, liftOrder, exactOrder, canClear, solvable, lockedPair, dealInto, deal, reshuffle,
 		seedKey, dailyKey, dailyDeal, shuffleKey, today, clock, standings, plan, race,
 	};
 })();

@@ -13,7 +13,7 @@ Glazed garden tiles stacked in layers. Take them off two at a time, matching pai
 - Take two free tiles with the same picture. They lift off and the tiles under and beside them may come free.
 - There are four suits of five pictures (Garden, Sea, Sky, Orchard), and each suit has its own colour in the corner. Each picture is on four tiles, so it makes two pairs.
 - Every deal can be cleared: the game plays each deal through before it deals it. But taking the wrong pair can still leave you stuck, so look at what a pair frees before you take it.
-- When no pair is open, **SHUFFLE** deals the tiles you have left again, in a way that can be cleared if the tiles left allow it. The board locks for 15 seconds while it does. With no shuffles left and no pair open, you are stuck, and your race is over.
+- When no pair is open, **SHUFFLE** deals the tiles you have left again, in a way that can be cleared if the tiles left allow it. The board locks for 15 seconds while it does. With no shuffles left and no pair open, you are stuck, and your race is over. If what is left can't be cleared in any order whatever its pictures (the last two tiles lying one on the other), no shuffle can help: you are stuck at once, and the game says why.
 - **PAIRS** at the top counts the pairs still on your board. Bars show how much each racer has cleared.
 - Bots play their own copy of the deal, looking two pairs ahead. They take a pair every few seconds, slower when few are open, and shuffle when they are stuck.
 

@@ -240,6 +240,70 @@ console.log("\nthe shuffle");
 	check("shuffles allowed: a stuck bot shuffles instead (used 1)", one.view().used.bot_1 === 1 && !one.view().out.bot_1);
 }
 
+{
+	// A board no shuffle can save: the last pair stacked, Lantern's (4,4,1) on (4,4,0).
+	const g = geometry("lantern");
+	const top = indexOf(g, 4, 4, 1);
+	const under = indexOf(g, 4, 4, 0);
+	const p = new Uint8Array(g.N);
+	p[top] = 1;
+	p[under] = 1;
+	check("the last pair stacked: no order clears it (canClear false, exactOrder null)", top >= 0 && under >= 0 && R.canClear(g, p) === false && R.exactOrder(g, p) === null);
+	const q = new Uint8Array(g.N);
+	q[indexOf(g, 0, 4, 0)] = 1;
+	q[indexOf(g, 12, 4, 0)] = 1;
+	check("two apart on the bottom: clearable", R.canClear(g, q) === true);
+	check("a whole layout: clearable, and quickly", LAYOUT_IDS.every((id) => R.canClear(geometry(id), all(geometry(id)))));
+	// The bot on that board, with any shuffles: out at once, not shuffling for ever.
+	let t = 0;
+	const rules = R.race({ host: () => "host", now: () => t, random: R.rngFrom(3) });
+	rules.init({ seats: [{ id: "bot_1", bot: true }], seed: 1, match: 0 });
+	rules.apply({ action: { layout: "lantern", shuffles: 99 }, by: "host" });
+	rules.apply({ action: { start: "new" }, by: "host" });
+	const snap = rules.snapshot();
+	const faces = Array(g.N).fill("a");
+	snap.boards.bot_1 = { present: Array.from(p).join(""), faces: faces.join("") };
+	snap.progress.bot_1 = g.N - 2;
+	rules.restore({ snapshot: snap });
+	t = 10 ** 7;
+	rules.apply({ action: { bot: 1 }, by: "bot_1" });
+	check("a bot left the stacked last pair, any shuffles: out at once, no shuffle, the race over", rules.view().out.bot_1 === true && (rules.view().used.bot_1 ?? 0) === 0 && rules.view().phase === "over");
+}
+
+{
+	// Bots-only races always end: 200 seeds a layout, with any shuffles and with 3.
+	for (const shuffles of [99, 3]) {
+		for (const layout of LAYOUT_IDS) {
+			let ended = 0;
+			let longest = 0;
+			let worst = 0;
+			const SEEDS = 200;
+			for (let k = 0; k < SEEDS; k++) {
+				let t = 0;
+				const rules = R.race({ host: () => "host", now: () => t, random: R.rngFrom(1000 + k) });
+				rules.init({ seats: [{ id: "host", bot: false }, { id: "bot_1", bot: true }, { id: "bot_2", bot: true }], seed: k, match: 0 });
+				rules.apply({ action: { layout, shuffles }, by: "host" });
+				rules.apply({ action: { start: "new" }, by: "host" });
+				// The person is stuck at once: the bots race on alone.
+				rules.apply({ action: { progress: { match: 1, cleared: 0, stuck: true } }, by: "host" });
+				let polls = 0;
+				while (rules.view().phase === "play" && polls < 20_000) {
+					const [who] = rules.turn();
+					if (!who) break;
+					t += 600 + ((polls * 37) % 500);
+					const a = performance.now();
+					rules.apply({ action: { bot: 1 }, by: who });
+					worst = Math.max(worst, performance.now() - a);
+					polls++;
+				}
+				if (rules.view().phase === "over") ended++;
+				longest = Math.max(longest, t);
+			}
+			check(`${LAYOUTS[layout].label}, ${shuffles === 99 ? "any" : shuffles} shuffles: ${SEEDS} bots-only races all end (longest ${clock(longest)}, worst poll ${worst.toFixed(1)} ms)`, ended === SEEDS && longest < 15 * 60_000 && worst < 20, `${ended} ended`);
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 console.log("\nthe race");
 
@@ -380,6 +444,32 @@ console.log("\nthe race");
 	const v = h.view();
 	h.apply({ action: { progress: { match: v.match, cleared: 2 } }, by: "you" });
 	check("…and a report after the takeover is timed on it", Math.abs(h.snapshot().at.you - 30_000) < 200, h.snapshot().at);
+}
+
+{
+	// The race's own id: a phone's saved board is keyed by it.
+	const mount = (r) => {
+		const rules = R.race({ host: () => "me", now: () => 0, random: R.rngFrom(r) });
+		rules.init({ seats: [{ id: "me", bot: false }], seed: 5, match: 0 });
+		rules.apply({ action: { start: "daily" }, by: "me" });
+		return rules;
+	};
+	const a = mount(1);
+	const b = mount(2);
+	check("each race has an id of its own, even two parties' first race on today's deal", typeof a.view().race === "string" && a.view().race.length > 4 && a.view().race !== b.view().race && a.view().match === b.view().match && a.view().deal.faces === b.view().deal.faces);
+	const heir = R.race({ host: () => "me", now: () => 0 });
+	heir.restore({ snapshot: JSON.parse(JSON.stringify(a.snapshot())) });
+	check("…carried to the heir", heir.view().race === a.view().race);
+	const v = a.view();
+	a.apply({ action: { progress: { match: v.match, cleared: v.toClear, ms: 1 } }, by: "me" });
+	a.init({ seats: [{ id: "me", bot: false }], seed: 6, match: 1 });
+	check("…and PLAY AGAIN's race another", a.view().phase === "play" && a.view().race !== v.race);
+	// A leave on the setup screen: not in the race at all.
+	const s = R.race({ host: () => "pA", now: () => 0 });
+	s.init({ seats: [{ id: "pA", bot: false }, { id: "pB", bot: false }, { id: "bot_3", bot: true }], seed: 2, match: 0 });
+	check("a leave during the setup drops the seat from the race", s.leave({ seat: "pB" }) === true && s.leave({ seat: "bot_3" }) === true && JSON.stringify(s.view().players) === '["pA"]' && !s.view().left.pB);
+	s.apply({ action: { start: "new" }, by: "pA" });
+	check("…so the race is dealt to those still here, no bot polled, nobody ranked LEFT", JSON.stringify(Object.keys(s.view().progress)) === '["pA"]' && JSON.stringify(s.turn()) === "[]");
 }
 
 {

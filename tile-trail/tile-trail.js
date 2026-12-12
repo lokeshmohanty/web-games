@@ -19,7 +19,7 @@
 // (arrows), picks and takes (Enter / Space), and shuffles (S).
 
 const TR = tileTrailRules;
-const { LAYOUTS, LAYOUT_IDS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, geometry, isFree, matches, canMatch, reshuffle, shuffleKey, today, clock } = TR;
+const { LAYOUTS, LAYOUT_IDS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, geometry, isFree, matches, canMatch, canClear, reshuffle, shuffleKey, today, clock } = TR;
 
 // The host's phone's last choices (layout, shuffles) open a first game's setup.
 let storage = {};
@@ -94,7 +94,9 @@ style.textContent = `
 	.tt-shuffle.urge { animation: tt-urge 1.2s ease-in-out infinite; }
 	@keyframes tt-urge { 50% { box-shadow: 0 0 0 6px color-mix(in oklch, var(--accent) 35%, transparent); } }
 	@media (prefers-reduced-motion: reduce) { .tt-shuffle.urge { animation: none; outline: 3px solid var(--accent); } }
-	.tt-msg { min-height: 1.2em; font-size: 0.78rem; color: var(--ink-2); text-align: center; }
+	/* Two lines, always: a message that changes length must not move the board (a tile picked up said less than none). */
+	.tt-msg { height: 2.6em; line-height: 1.3; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden;
+		font-size: 0.78rem; color: var(--ink-2); text-align: center; max-width: 420px; }
 	/* The setup (the host's; everyone else sees it, disabled), and the next game's line at the end. */
 	.tt-setup { display: flex; flex-direction: column; gap: 12px; align-items: center; width: 100%; max-width: 380px; overflow-y: auto; max-height: 100%; }
 	.tt-setup[hidden] { display: none; }
@@ -166,7 +168,7 @@ document.body.append(stage, fx);
 // `state` is this phone's view of the race; the tiles this phone has taken
 // and how its board is shuffled are its own (`board`).
 
-let state = { match: 0, phase: "setup", layout: "pond", shuffles: 3, daily: null, deal: null, toClear: 0, progress: {}, used: {}, out: {}, left: {}, times: {}, winner: null, players: [] };
+let state = { match: 0, race: null, phase: "setup", layout: "pond", shuffles: 3, daily: null, deal: null, toClear: 0, progress: {}, used: {}, out: {}, left: {}, times: {}, winner: null, players: [] };
 
 const store = {
 	get: (key) => storage[key],
@@ -200,15 +202,20 @@ const shufflesLeft = () => (board ? (allowed() === ANY ? Infinity : Math.max(0, 
  * This race's board as saved on this phone (`current`), so a reload mid-race
  * picks up where it was: the tiles taken, the faces after any shuffle, the
  * shuffles used, the clock (still running while the frame reloaded) and what
- * is left of a lock. Keyed by the race (match, deal); any other is ignored.
+ * is left of a lock. Keyed by the race's own id (the host draws one per
+ * deal, so another party's race on today's deal never matches), and
+ * dropped after SAVED_MS whatever it says.
  */
-const boardKey = () => `${state.match}:${state.daily ?? "new"}:${state.deal?.layout}:${state.deal?.faces}`;
+const boardKey = () => `${state.race}:${state.deal?.layout}:${state.deal?.faces}`;
+const SAVED_MS = 60 * 60_000;
 const bits = (text, n) => (typeof text === "string" && text.length === n ? Uint8Array.from(text, (ch) => (ch === "1" ? 1 : 0)) : null);
 
 function openBoard() {
 	const g = geometry(state.deal.layout);
 	const saved = store.get("current");
-	const resume = saved?.key === boardKey() ? saved : null;
+	const fresh = Number.isFinite(saved?.savedAt) && Date.now() - saved.savedAt < SAVED_MS;
+	const resume = state.race && saved?.key === boardKey() && fresh ? saved : null;
+	if (saved && !resume) store.set("current", null);
 	const away = resume ? Math.max(0, Date.now() - (resume.savedAt ?? Date.now())) : 0;
 	board = {
 		match: state.match,
@@ -217,6 +224,7 @@ function openBoard() {
 		faces: resume && typeof resume.faces === "string" && resume.faces.length === g.N ? resume.faces : state.deal.faces,
 		used: resume?.used | 0,
 		stuck: !!resume?.stuck,
+		why: typeof resume?.why === "string" ? resume.why : null,
 		startedAt: now() - (resume ? (resume.elapsed ?? 0) + away : 0),
 		doneMs: Number.isFinite(resume?.doneMs) ? resume.doneMs : null,
 		lockUntil: resume ? now() + Math.max(0, (resume.lockLeft ?? 0) - away) : 0,
@@ -249,6 +257,7 @@ function save() {
 		faces: board.faces,
 		used: board.used,
 		stuck: board.stuck,
+		why: board.why ?? null,
 		elapsed: Math.round(elapsed()),
 		lockLeft: Math.max(0, Math.round(board.lockUntil - now())),
 		doneMs: board.doneMs == null ? null : Math.round(board.doneMs),
@@ -280,6 +289,15 @@ function catchUp() {
 	if (behind) report();
 }
 
+/** Why what is left can never be cleared (no shuffle helps), or null. */
+function deadEnd() {
+	const { g, present } = board;
+	if (canClear(g, present)) return null;
+	const left = [];
+	for (let i = 0; i < g.N; i++) if (present[i]) left.push(i);
+	return left.length === 2 ? "These can't be matched: the last pair is stacked, one on the other." : "What is left is stacked so that no order can clear it.";
+}
+
 /** After a pair or a shuffle: cleared, or nothing left to take. */
 function afterMove() {
 	if (cleared() === state.toClear) {
@@ -289,6 +307,16 @@ function afterMove() {
 		return;
 	}
 	if (openPairs() > 0) return;
+	const dead = deadEnd();
+	if (dead) {
+		// No shuffle can save it: stuck at once, however many are left.
+		board.stuck = true;
+		board.why = dead;
+		say(dead, 6000);
+		feel.crash();
+		feel.buzz(60);
+		return;
+	}
 	if (shufflesLeft() > 0) {
 		say("No pairs open. SHUFFLE to deal what is left again (+15 s).", 4000);
 		feel.tap();
@@ -612,11 +640,11 @@ function renderMsg() {
 		text = !playing() ? "Watching the race."
 			: board.doneMs != null ? "Cleared!"
 			: state.left?.[me()] ? "You left this race."
-			: out() ? (players().length > 1 ? "Stuck: no pairs and no shuffles left. The race goes on." : "Stuck: no pairs and no shuffles left.")
+			: out() ? (board.why ?? (players().length > 1 ? "Stuck: no pairs and no shuffles left. The race goes on." : "Stuck: no pairs and no shuffles left."))
 			: locked() ? "Shuffling: the tiles are dealt again."
 			: n === 0 ? (shufflesLeft() > 0 ? "No pairs open. SHUFFLE (+15 s)." : "No pairs open.")
 			: sel >= 0 ? `Now its twin: another ${SYMBOLS[TR.faceIndex(board.faces[sel])]?.name ?? "one"}.`
-			: `${n} ${n === 1 ? "pair" : "pairs"} open. Tap two free tiles that match, or drag one onto its twin.`;
+			: `${n} ${n === 1 ? "pair" : "pairs"} open. Tap two free tiles alike, or drag one onto its twin.`;
 	} else if (state.phase === "over" && board) {
 		const b = best[state.layout];
 		text = `${LAYOUTS[state.layout]?.label}${state.daily ? " · today's deal" : ""}${b ? ` · your best ${clock(b)}` : ""}`;
@@ -1025,6 +1053,7 @@ arcade.init.then((init) => {
 arcade.debug = () => ({
 	phase: state.phase,
 	match: state.match,
+	race: state.race,
 	layout: state.layout,
 	shuffles: state.shuffles,
 	daily: state.daily,
