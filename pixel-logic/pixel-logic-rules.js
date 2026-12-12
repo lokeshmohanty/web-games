@@ -16,13 +16,13 @@
 	//
 	// Lokesh's brief (2026-12-12): 5 x 5, 10 x 10 and 15 x 15. A bot thinks
 	// `botMs` (± 40%) before each run of cells it fills, and takes CELL_MS a
-	// cell to fill it: measured 2026-12-12, about 0:50, 3:20 and 9:00 a
+	// cell to fill it: measured 2026-12-12, about 0:50, 3:00 and 7:50 a
 	// puzzle (test-pixel-logic.mjs holds each size's pace).
 
 	const SIZES = {
 		5: { label: "5×5", n: 5, botMs: 5600, attempts: 60 },
-		10: { label: "10×10", n: 10, botMs: 7000, attempts: 40 },
-		15: { label: "15×15", n: 15, botMs: 7600, attempts: 30 },
+		10: { label: "10×10", n: 10, botMs: 10500, attempts: 40 },
+		15: { label: "15×15", n: 15, botMs: 9800, attempts: 30 },
 	};
 	const SIZE_IDS = [5, 10, 15];
 	const CELL_MS = 600;
@@ -244,23 +244,62 @@
 	// given on the board (`given`, the same for everyone), so it is still
 	// unique and still needs no guess.
 
-	function drawPicture(n, rng) {
+	/** The styles a picture is drawn in, and how often each is picked at a size (Lokesh's brief: "look like something"). */
+	const STYLES = {
+		5: { sprite: 0.6, shape: 0.2, blobs: 0.2 },
+		// A shape passes the dealer's filters least often (its solid parts give
+		// lines away), so it is drawn most: dealt, the three come out near even.
+		10: { sprite: 0.2, shape: 0.6, blobs: 0.2 },
+		15: { sprite: 0.2, shape: 0.6, blobs: 0.2 },
+	};
+
+	/**
+	 * Draw a picture: `style` "sprite" (random cells mirrored down the middle:
+	 * an invader, a mask; at 10 and 15 drawn at half the size and doubled, so
+	 * it reads as chunky pixels, not noise), "shape" (ovals and bars laid
+	 * over each other, one or two cut out: eyes, a mouth; mostly mirrored) or
+	 * "blobs" (noise smoothed into clumps; mostly mirrored). Without `style`,
+	 * one is picked by the size's STYLES.
+	 */
+	function drawPicture(n, rng, style = null) {
 		const N = n * n;
 		const g = new Uint8Array(N);
-		const style = rng();
-		const mirror = style < 0.85 || n === 5;
+		if (!style) {
+			const mix = STYLES[n] ?? STYLES[10];
+			let x = rng();
+			style = "blobs";
+			for (const [k, w] of Object.entries(mix)) {
+				if (x < w) {
+					style = k;
+					break;
+				}
+				x -= w;
+			}
+		}
+		const mirror = style === "sprite" || rng() < 0.8;
 		const half = Math.ceil(n / 2);
-		if (style < 0.35) {
-			// A sprite: the left half at random, mirrored.
+		if (style === "sprite") {
+			// Cells of `k` x `k` (doubled past 7 across), the left half at random.
+			const k = n > 7 ? 2 : 1;
 			const p = 0.5 + rng() * 0.14;
-			for (let r = 0; r < n; r++) for (let c = 0; c < half; c++) g[r * n + c] = rng() < p ? 1 : 0;
-		} else if (style < 0.7) {
-			// A shape: a few ovals and bars laid over each other, one or two cut out (eyes, a mouth).
+			const cols = Math.ceil(half / k);
+			const rows = Math.ceil(n / k);
+			for (let r = 0; r < rows; r++) {
+				for (let c = 0; c < cols; c++) {
+					if (rng() >= p) continue;
+					for (let dr = 0; dr < k; dr++) for (let dc = 0; dc < k; dc++) {
+						const rr = r * k + dr;
+						const cc = c * k + dc;
+						if (rr < n && cc < half) g[rr * n + cc] = 1;
+					}
+				}
+			}
+		} else if (style === "shape") {
 			const blot = (on) => {
-				const cx = rng() * (n - 1);
-				const cy = rng() * (n - 1);
-				const rx = (on ? 0.14 + rng() * 0.22 : 0.07 + rng() * 0.12) * n;
-				const ry = (on ? 0.14 + rng() * 0.22 : 0.07 + rng() * 0.12) * n;
+				const cx = (0.08 + rng() * 0.84) * (n - 1);
+				const cy = (0.08 + rng() * 0.84) * (n - 1);
+				const rx = (on ? 0.12 + rng() * 0.16 : 0.06 + rng() * 0.1) * n;
+				const ry = (on ? 0.12 + rng() * 0.16 : 0.06 + rng() * 0.1) * n;
 				const square = rng() < 0.3;
 				for (let r = 0; r < n; r++) {
 					for (let c = 0; c < n; c++) {
@@ -270,12 +309,12 @@
 					}
 				}
 			};
-			const blots = 3 + Math.floor(rng() * 3);
+			const blots = 4 + Math.floor(rng() * 4);
 			for (let k = 0; k < blots; k++) blot(true);
-			const holes = 1 + Math.floor(rng() * 2);
+			const holes = 1 + Math.floor(rng() * 3);
 			for (let k = 0; k < holes; k++) blot(false);
 		} else {
-			// Blobs: noise, then smoothed (a cell takes its 3 x 3 neighbourhood's majority).
+			// Noise, then smoothed (a cell takes its 3 x 3 neighbourhood's majority).
 			const p = 0.44 + rng() * 0.12;
 			for (let i = 0; i < N; i++) g[i] = rng() < p ? 1 : 0;
 			const passes = n >= 15 ? 2 : 1;
@@ -301,10 +340,24 @@
 			}
 		}
 		if (mirror) for (let r = 0; r < n; r++) for (let c = half; c < n; c++) g[r * n + c] = g[r * n + (n - 1 - c)];
-		return { pic: g, mirror };
+		return { pic: g, mirror, style };
 	}
 
 	const filledOf = (pic) => pic.reduce((a, b) => a + b, 0);
+
+	/**
+	 * Not mostly lines with nothing to work out: at most n/5 lines all filled
+	 * and 0.4 n all empty (a shape's margins are fine; stripes are not).
+	 */
+	function linesFit(n, pic) {
+		let full = 0;
+		let empty = 0;
+		for (const cells of lines(n)) {
+			if (cells.every((i) => pic[i])) full++;
+			else if (cells.every((i) => !pic[i])) empty++;
+		}
+		return full <= Math.floor(n / 5) && empty <= Math.floor(0.4 * n);
+	}
 
 	/**
 	 * How much of a picture its lines give away read alone, each from blank
@@ -335,17 +388,17 @@
 		let best = null;
 		for (let attempt = 0; attempt < attempts; attempt++) {
 			const rng = streamOf(key, attempt);
-			const { pic, mirror } = drawPicture(n, rng);
+			const { pic, mirror, style } = drawPicture(n, rng);
 			for (let fix = 0; fix <= REPAIRS; fix++) {
 				const fill = filledOf(pic);
 				// Not a picture: (nearly) empty or (nearly) full, or mostly lines
 				// with nothing to work out (all filled or all empty).
 				if (fill < N * 0.3 || fill > N * 0.75) break;
-				if (n > 5 && lines(n).filter((cells) => cells.every((i) => pic[i]) || cells.every((i) => !pic[i])).length > n / 3) break;
+				if (n > 5 && !linesFit(n, pic)) break;
 				const clues = cluesOf(n, pic);
 				if (giveaway(n, clues) > (EASY[n] ?? 1)) break;
 				const r = propagate(n, clues);
-				if (r.solved) return { n, pic: Array.from(pic).join(""), given: "", fair: true, attempt };
+				if (r.solved) return { n, pic: Array.from(pic).join(""), given: "", fair: true, attempt, style };
 				const open = [];
 				for (let i = 0; i < N; i++) if (r.grid[i] === -1) open.push(i);
 				if (!best || open.length < best.open) best = { pic: pic.slice(), open: open.length, attempt };
@@ -357,7 +410,17 @@
 			}
 		}
 		// The fallback: give the cells the solver cannot settle, one at a time, until it can.
-		best ??= { pic: drawPicture(n, streamOf(key, attempts)).pic, attempt: attempts };
+		if (!best) {
+			// No draw even passed the filters: draw on (bounded) for one that is a
+			// picture at least, else a fixed one (two cells in three, no line
+			// all filled or all empty).
+			for (let k = 0; k < 200 && !best; k++) {
+				const { pic } = drawPicture(n, streamOf(key, attempts + k));
+				const fill = filledOf(pic);
+				if (fill >= N * 0.3 && fill <= N * 0.75 && (n <= 5 || linesFit(n, pic))) best = { pic, attempt: attempts + k };
+			}
+			best ??= { pic: Uint8Array.from({ length: N }, (_, i) => ((Math.floor(i / n) + (i % n)) % 3 ? 1 : 0)), attempt: -1 };
+		}
 		const pic = best.pic;
 		const clues = cluesOf(n, pic);
 		const given = new Int8Array(N).fill(-1);
@@ -602,6 +665,7 @@
 				toFill: p.toFill,
 				progress: Object.fromEntries(s.players.map((id) => [id, 0])),
 				slips: Object.fromEntries(s.players.map((id) => [id, 0])),
+				seq: {},
 				at: {},
 				times: {},
 				winner: null,
@@ -643,6 +707,9 @@
 					left: {}, // id → true: left the party
 					winner: null,
 					players: seats.map((p) => p.id),
+					// Seated at the start: alone is one seat, even if a friend leaves
+					// during the setup (the Worker takes only an ffa result for a race).
+					seated: seats.length,
 					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
 					boards: {},
 					startedAt: 0,
@@ -675,16 +742,20 @@
 					return;
 				}
 				if (a.progress) {
-					const { match, cells, slips, ms } = a.progress;
+					const { match, cells, slips, ms, seq } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
 					if (!s.players.includes(by) || s.bots.includes(by)) return "not racing";
 					if (gone(by)) return "out of the race";
+					// The phone's latest word, wrong fills taken off too (RULES.md): a
+					// report older than one already taken (`seq`, rising on the phone,
+					// across a reload) is not.
+					s.seq ??= {};
+					if (Number.isFinite(seq) && seq <= (s.seq[by] ?? -Infinity)) return;
+					if (Number.isFinite(seq)) s.seq[by] = seq;
 					const c = Math.max(0, Math.min(s.toFill, cells | 0));
-					// Never back down: a report that crossed a newer one must not drop it.
-					if (c > (s.progress[by] ?? 0)) {
-						s.at[by] = Math.round(now() - s.startedAt);
-						s.progress[by] = c;
-					}
+					// `at`: when it got this far, so only a rise moves it.
+					if (c > (s.progress[by] ?? 0)) s.at[by] = Math.round(now() - s.startedAt);
+					s.progress[by] = c;
 					s.slips[by] = Math.max(s.slips[by] ?? 0, Math.max(0, slips | 0));
 					if (ms != null && c === s.toFill) {
 						s.times[by] = Math.max(0, ms | 0);
@@ -773,7 +844,7 @@
 				if (s.daily) details.push({ label: "Today's puzzle", value: s.daily });
 				details.push({ label: "Mistakes", value: s.mistakes === "penalty" ? "+10 s each" : "shown in red" });
 				if (s.winner && s.times[s.winner] != null) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
-				if (s.players.length === 1) {
+				if ((s.seated ?? s.players.length) === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
 					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `SOLVED IN ${clock(ms)}` : `${pct(id)}% SOLVED` };
@@ -831,6 +902,6 @@
 
 	globalThis.pixelLogicRules = {
 		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
-		EASY, giveaway, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
+		EASY, giveaway, linesFit, STYLES, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
 	};
 })();

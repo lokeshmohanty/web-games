@@ -189,6 +189,42 @@ for (const size of SIZE_IDS) {
 }
 
 {
+	// Pictures that look like something: every style dealt at 10 and 15, none most of the time.
+	for (const size of [10, 15]) {
+		const mix = { sprite: 0, shape: 0, blobs: 0 };
+		let chunky = 0;
+		for (let k = 0; k < 300; k++) {
+			const d = deal(size, `mix:${size}:${k}`);
+			mix[d.style]++;
+			if (d.style === "sprite") {
+				// Drawn at half size and doubled: rows come in pairs (the last alone on 15).
+				const n = d.n;
+				// The dealer's repairs flip a few single cells; the rest stays in 2 x 2 blocks.
+				let same = 0;
+				let all = 0;
+				for (let r = 0; r + 1 < n; r += 2) for (let c = 0; c < n; c++) {
+					all++;
+					if (d.pic[r * n + c] === d.pic[(r + 1) * n + c]) same++;
+				}
+				if (same / all >= 0.85) chunky++;
+			}
+		}
+		check(`${SIZES[size].label}: the styles dealt are mixed — ${JSON.stringify(mix)} of 300 — each 20–50%`, Object.values(mix).every((x) => x >= 60 && x <= 150));
+		check(`${SIZES[size].label}: a sprite is chunky pixels (doubled), not noise: rows pair up in ${chunky} of ${mix.sprite}`, chunky >= mix.sprite * 0.95);
+	}
+}
+
+{
+	// The fallback with nothing even passing the filters still deals a picture, never an empty one.
+	const save = SIZES[10].attempts;
+	SIZES[10].attempts = 0;
+	const fills = [];
+	for (let k = 0; k < 20; k++) fills.push([...deal(10, `fb:${k}`).pic].filter((c) => c === "1").length);
+	SIZES[10].attempts = save;
+	check(`the fallback's pictures are pictures: 30–75% filled (${Math.min(...fills)}–${Math.max(...fills)} of 100)`, fills.every((f) => f >= 30 && f <= 75));
+}
+
+{
 	// The fallback: no attempt allowed, so the closest picture is dealt with cells given.
 	const save = SIZES[10].attempts;
 	SIZES[10].attempts = 0;
@@ -296,7 +332,16 @@ const fills = (v) => {
 	v = rules.view();
 	check("progress and slips reach the host", v.progress.pB === 4 && v.slips.pB === 2 && v.phase === "play");
 	check("a phone's slips never go down", rules.apply({ action: { progress: { match: v.match, cells: 5, slips: 0 } }, by: "pB" }) == null && rules.view().slips.pB === 2);
-	check("progress never goes back (a report that crossed a newer one)", rules.apply({ action: { progress: { match: v.match, cells: 1, slips: 2 } }, by: "pB" }) == null && rules.view().progress.pB === 5);
+	rules.apply({ action: { progress: { match: v.match, cells: 5, slips: 2, seq: 100 } }, by: "pB" });
+	check("a report older than one taken (its seq) changes nothing", rules.apply({ action: { progress: { match: v.match, cells: 1, slips: 2, seq: 99 } }, by: "pB" }) == null && rules.view().progress.pB === 5);
+	const atWas = rules.snapshot().at.pB;
+	t = 5_200;
+	rules.apply({ action: { progress: { match: v.match, cells: 3, slips: 3, seq: 101 } }, by: "pB" });
+	check("the latest report is taken: wrong fills made later count against progress (RULES.md)", rules.view().progress.pB === 3 && rules.view().slips.pB === 3);
+	check("…and a drop does not move when it got there", rules.snapshot().at.pB === atWas);
+	t = 5_500;
+	rules.apply({ action: { progress: { match: v.match, cells: 5, slips: 3, seq: 102 } }, by: "pB" });
+	check("…a rise does", rules.view().progress.pB === 5 && rules.snapshot().at.pB === 5_500);
 	t = 6_000;
 	rules.apply({ action: { progress: { match: v.match, cells: 5, slips: 0 } }, by: "pC" });
 	check("cells are capped at the cells to fill, and are no finish without a time", rules.apply({ action: { progress: { match: v.match, cells: 9999, slips: 0 } }, by: "pA" }) == null && rules.view().progress.pA === v.toFill && rules.view().phase === "play");
@@ -305,7 +350,24 @@ const fills = (v) => {
 	const r = rules.result();
 	check("the first to finish wins; the rest by progress, then by who got there first", rules.view().winner === "pA" && JSON.stringify(r.ranking) === '[["pA"],["pB"],["pC"]]', JSON.stringify(r?.ranking));
 	check("…scored by the share solved, a free-for-all the Worker takes (kind ffa)", r.kind === "ffa" && r.scores.pA === 100 && r.scores.pB === Math.round((5 / v.toFill) * 100), JSON.stringify(r.scores));
-	check("…with the slips in the facts", r.seatFacts.pB.slips === 2 && r.facts.mistakes === "penalty");
+	check("…with the slips in the facts", r.seatFacts.pB.slips === 3 && r.facts.mistakes === "penalty");
+}
+
+{
+	// A friend who leaves during the setup: still a race (seated two), never "alone" (coop),
+	// which the Worker refuses for this ffa game.
+	const rules = R.race({ host: () => "pA", now: () => 0 });
+	rules.init({ seats: [{ id: "pA", bot: false }, { id: "pB", bot: false }], seed: 5, match: 0 });
+	rules.leave({ seat: "pB" });
+	rules.apply({ action: { start: "new" }, by: "pA" });
+	const v = rules.view();
+	rules.apply({ action: { progress: { match: v.match, cells: v.toFill, slips: 0, ms: 5000 } }, by: "pA" });
+	const r = rules.result();
+	check("seated two, one left in the setup: the result is still a race (ffa, scored), not alone", r.kind === "ffa" && v.players.length === 1 && JSON.stringify(r.ranking) === '[["pA"]]', JSON.stringify(r));
+	rules.init({ seats: [{ id: "pA", bot: false }], seed: 5, match: 1 });
+	const v2 = rules.view();
+	rules.apply({ action: { progress: { match: v2.match, cells: v2.toFill, slips: 0, ms: 5000 } }, by: "pA" });
+	check("…and a rematch seated alone is alone again (coop, no score)", rules.result().kind === "coop" && !("scores" in rules.result()));
 }
 
 {

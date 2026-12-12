@@ -88,7 +88,7 @@ style.textContent = `
 	.pl-cc, .pl-rc { position: sticky; z-index: 2; background: var(--pl-strip); color: var(--ink); font-weight: 700; }
 	.pl-cc { top: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 4px 0 3px;
 		box-shadow: inset 0 -2px 0 var(--pl-line-5), inset calc(-1 * var(--bw, 1px)) 0 0 var(--bc, var(--pl-line)); }
-	.pl-rc { left: 0; display: flex; justify-content: flex-end; align-items: center; gap: 0.45em; padding: 0 6px 0 8px; white-space: nowrap;
+	.pl-rc { left: 0; display: flex; justify-content: flex-end; align-items: center; gap: var(--gap, 0.45em); padding: 0 6px 0 8px; white-space: nowrap;
 		box-shadow: inset -2px 0 0 var(--pl-line-5), inset 0 calc(-1 * var(--bw, 1px)) 0 var(--bc, var(--pl-line)); }
 	/* Done: dimmer, thinner and struck through, still 4.5:1 on a lit strip in every theme. */
 	.pl-cc.done, .pl-rc.done { color: color-mix(in oklch, var(--ink-2) 75%, var(--ink)); font-weight: 400; }
@@ -112,7 +112,7 @@ style.textContent = `
 	.pl-cell.f.bad::before { background: repeating-linear-gradient(-45deg, var(--danger) 0 4px, color-mix(in oklch, var(--danger) 60%, var(--pl-paper)) 4px 7px); box-shadow: none; }
 	.pl-cell.x.bad::after { --pl-cross: var(--danger); inset: 22%; }
 	/* Given at the start (only on a puzzle the dealer had to help): pinned. */
-	.pl-cell.g { cursor: default; }
+	.pl-cell.g, .pl-grid.over .pl-cell { cursor: default; }
 	.pl-cell.g.f::before { background: var(--ink-2); box-shadow: none; }
 	/* The end: the picture shown, what you missed faint. */
 	.pl-cell.ghost::before { inset: calc(var(--cs) * 0.09 + 1px); border-radius: calc(var(--cs) * 0.08); background: color-mix(in oklch, var(--pl-fill) 30%, var(--pl-paper)); }
@@ -131,7 +131,7 @@ style.textContent = `
 	@keyframes pl-scratch { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 	.pl-cell.reveal::before { animation: pl-reveal 380ms ease-out both; animation-delay: var(--d, 0ms); }
 	@keyframes pl-reveal { 0% { scale: 1; } 45% { scale: 1.25; filter: brightness(1.25); } 100% { scale: 1; } }
-	@media (prefers-reduced-motion: reduce) { .pl-cell.stamp::before, .pl-cell.scratch::after, .pl-cell.reveal::before { animation: none; } .pl-sheet { transform: none; } }
+	@media (prefers-reduced-motion: reduce) { .pl-cell.stamp::before, .pl-cell.scratch::after, .pl-cell.reveal::before { animation: none; } .pl-sheet { transform: none; } .pl-bar i { transition: none; } }
 	/* The count of a run being dragged, by the finger. */
 	.pl-count { position: fixed; z-index: 30; min-width: 30px; padding: 3px 7px; border-radius: 13px; text-align: center; pointer-events: none;
 		font-family: var(--pl-mono); font-size: 0.95rem; font-weight: 700; background: var(--ink); color: var(--bg); translate: -50% -100%; }
@@ -344,23 +344,27 @@ function save() {
 }
 
 let reportedAt = -Infinity;
+let reportSeq = 0;
 /** Tell the host how far I have got; finishing is just "all of them, none wrong". */
 function report() {
 	if (!board || !playing() || state.phase !== "play" || gone()) return;
 	const sc = scored();
 	if (sc.solved && board.doneMs == null) board.doneMs = elapsed();
 	reportedAt = now();
-	arcade.act({ progress: { match: state.match, cells: sc.progress, slips: board.slips, ms: sc.solved ? Math.round(board.doneMs) : null } });
+	// `seq`: this phone's wall clock, rising across reloads, so the host takes
+	// the newest report even when an older one arrives after it.
+	reportSeq = Math.max(reportSeq + 1, Date.now());
+	arcade.act({ progress: { match: state.match, cells: sc.progress, slips: board.slips, ms: sc.solved ? Math.round(board.doneMs) : null, seq: reportSeq } });
 }
 /**
- * Report again when the host's view is behind this phone (a report lost to
- * a dropped link, a new host, a reload): further on, more mistakes, or done
- * here but not there. At most once a second while one may be in flight.
+ * Report again when the host's view differs from this phone (a report lost
+ * to a dropped link, a new host, a reload): another progress, more mistakes,
+ * or done here but not there. At most once a second while one may be in flight.
  */
 function catchUp() {
 	if (!board || !playing() || state.phase !== "play" || gone() || now() - reportedAt < 1000) return;
 	const self = me();
-	const behind = scored().progress > (state.progress?.[self] ?? 0) || board.slips > (state.slips?.[self] ?? 0) || board.doneMs != null;
+	const behind = scored().progress !== (state.progress?.[self] ?? 0) || board.slips > (state.slips?.[self] ?? 0) || board.doneMs != null;
 	if (behind) report();
 }
 
@@ -686,10 +690,10 @@ function renderMsg() {
 			: gone() ? "You left this race."
 			: board.doneMs != null ? (players().length > 1 ? "Solved! Waiting for the race to end." : "Solved!")
 			: locked() ? "A mistake: the sheet is locked for a moment."
-			: state.puzzle?.fair === false ? "A few cells were given (shaded) so the puzzle has only one answer."
+			: state.puzzle?.fair === false ? "A few cells were given (grey, or crossed) so the puzzle has only one answer."
 			: tool === 2 ? "CROSS: a tap or a drag crosses cells out. A hold fills."
-			: cs < TWO_TAP_CS ? "Drag along a row or column to fill a run. Small cells take two taps; a hold crosses."
-			: "Tap or drag along a row or column to fill. A hold crosses.";
+			: cs < TWO_TAP_CS ? "Drag along a line to fill; slide off the sheet to cancel. Small cells: two taps. Hold to cross."
+			: "Tap or drag along a line to fill; slide off the sheet to cancel. Hold to cross.";
 	} else if (state.phase === "over" && board) {
 		const b = best[state.size];
 		text = `${SIZES[state.size].label}${state.daily ? " · today's puzzle" : ""}${b ? ` · your best ${clock(b)}` : ""}`;
@@ -745,6 +749,8 @@ function build() {
 	grid.style.setProperty("--cs", `${cs}px`);
 	grid.style.setProperty("--n", String(n));
 	grid.style.setProperty("--clue", n <= 5 ? "17px" : n <= 10 ? "14px" : "13px");
+	// 15 x 15's row clues run to eight numbers: closer set, so more of the sheet shows.
+	grid.style.setProperty("--gap", n >= 15 ? "0.32em" : "0.45em");
 	grid.setAttribute("aria-rowcount", String(n + 1));
 	grid.setAttribute("aria-colcount", String(n + 1));
 	const frag = document.createDocumentFragment();
@@ -859,6 +865,8 @@ function renderCells() {
 		clueShown[li] = cls;
 	}
 	grid.classList.toggle("solved", done);
+	// Over: the sheet is to look at, nothing to tap.
+	grid.classList.toggle("over", over);
 }
 
 // ------------------------------------------------------------ feel: motion
@@ -903,10 +911,11 @@ function shake() {
 // (24 px) to start with, so 5 x 5 and 10 x 10 fit a phone whole and 15 x 15
 // is bigger than one: two fingers pinch and pan it, a drag that starts on
 // the clues pans it, and − / + (or Ctrl and the wheel, or the keys) zoom it,
-// down to MIN_CS (the column clues' two digits still fit) or the whole sheet.
+// down to MIN_CS (20 px: a mis-aimed stroke is still easy to see and to
+// slide off) or the whole sheet.
 
 const MIN_FIT = 24;
-const MIN_CS = 16;
+const MIN_CS = 20;
 const MAX_CS = 64;
 let cs = 40;
 let fitCs = 40; // the whole sheet on screen
@@ -1098,6 +1107,20 @@ scroller.addEventListener("pointermove", (e) => {
 		return;
 	}
 	if (!canAct()) return endStroke();
+	// Off the sheet: let go there and nothing goes down.
+	if (offSheet(e.clientX, e.clientY)) {
+		if (!stroke?.off) {
+			stroke = { ...(stroke ?? {}), off: true, preview: [] };
+			feel.tap();
+			renderCells();
+		}
+		countEl.textContent = "CANCEL";
+		countEl.style.left = `${e.clientX}px`;
+		countEl.style.top = `${e.clientY - 34}px`;
+		countEl.hidden = false;
+		return;
+	}
+	if (stroke?.off) stroke.off = false;
 	const to = cellAt(e.clientX, e.clientY);
 	if (to >= 0) {
 		const run = runTo(press.cell, to);
@@ -1106,6 +1129,12 @@ scroller.addEventListener("pointermove", (e) => {
 	}
 	edgeScroll(e.clientX, e.clientY);
 });
+
+/** Is (x, y) off the sheet's scroll box? A stroke let go there is cancelled. */
+function offSheet(x, y) {
+	const b = scroller.getBoundingClientRect();
+	return x < b.left || x > b.right || y < b.top || y > b.bottom;
+}
 
 /** A run dragged to the edge of a sheet bigger than the screen scrolls it on. */
 function edgeScroll(x, y) {
@@ -1157,10 +1186,16 @@ function lift(e, cancelled) {
 	if (!press || press.id !== e.pointerId) return;
 	const p = press;
 	const run = stroke?.cells;
+	const off = !!stroke?.off || offSheet(e.clientX, e.clientY);
 	endStroke();
 	if (cancelled || p.pan || p.cell < 0) return;
-	if (p.moved && run?.length) return commit(run, p.which);
-	if (p.moved) return;
+	// A stroke or a hold let go off the sheet, or a drag brought back to its
+	// first cell, is cancelled: nothing goes down (a miss under +10 s costs 10 s).
+	if (off) return say("Cancelled.", 1400);
+	if (p.moved) {
+		if (run?.length > 1) return commit(run, p.which);
+		return say("Cancelled.", 1400);
+	}
 	// Held (or a right click): the other mark, at once. Else a tap.
 	if (p.held) return commit([p.cell], p.which);
 	tap(p.cell);
@@ -1176,6 +1211,9 @@ toolBtn.addEventListener("click", () => {
 
 addEventListener("keydown", (e) => {
 	if (state.phase !== "play" || !board) return;
+	// A focused button (the switch, the zoom), field or link takes its own keys:
+	// Enter or Space presses it, never a cell.
+	if (e.target?.closest?.("button, input, select, textarea, a[href], [role=button], [role=switch]")) return;
 	const n = board.p.n;
 	const move = (dr, dc) => {
 		keys = true;
@@ -1233,6 +1271,8 @@ new ResizeObserver(() => {
 }).observe(bay);
 setInterval(() => {
 	if (state.phase !== "play" || !board) return;
+	// A report lost on the way (the last one above all) is sent again; catchUp throttles itself.
+	catchUp();
 	const wasLocked = !lock.hidden;
 	renderHud();
 	renderLock();
