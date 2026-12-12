@@ -915,12 +915,13 @@ function setCs(next, anchor) {
 	const lo = Math.min(MIN_CS, fitCs);
 	const v = Math.round(Math.max(lo, Math.min(MAX_CS, next)));
 	if (v === cs && !anchor?.force) return;
-	// Keep the point under `anchor` (client x, y) where it is.
+	// Keep the point under `anchor` (client x, y) where it is; without one, the view's middle.
 	const box = scroller.getBoundingClientRect();
-	const ax = anchor ? anchor.x - box.left : scroller.clientWidth / 2;
-	const ay = anchor ? anchor.y - box.top : scroller.clientHeight / 2;
-	const fx0 = (scroller.scrollLeft + ax - 3) / cs;
-	const fy0 = (scroller.scrollTop + ay - 3) / cs;
+	const ax = anchor?.x != null ? anchor.x - box.left : scroller.clientWidth / 2;
+	const ay = anchor?.y != null ? anchor.y - box.top : scroller.clientHeight / 2;
+	const was = cs || v;
+	const fx0 = (scroller.scrollLeft + ax - 3) / was;
+	const fy0 = (scroller.scrollTop + ay - 3) / was;
 	cs = v;
 	grid.style.setProperty("--cs", `${cs}px`);
 	scroller.scrollLeft = fx0 * cs + 3 - ax;
@@ -934,7 +935,8 @@ function fitZoom(reset = false) {
 	fitCs = Math.max(12, Math.floor(Math.min(w / board.f.cols, h / board.f.rows)));
 	if (reset) zoomed = false;
 	const want = zoomed ? cs : Math.max(MIN_CS, Math.min(48, fitCs));
-	cs = 0;
+	// The view keeps its middle (2026-12-12: an anchor without a point and a
+	// zero size made every refit scroll the field back to its corner).
 	setCs(want, { force: true });
 }
 function centreOn(i) {
