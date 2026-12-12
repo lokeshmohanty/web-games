@@ -1159,7 +1159,14 @@ arcade.on("roster", () => {
 });
 arcade.on("rejected", (m) => m?.reason && say(m.reason));
 addEventListener("resize", () => fitZoom());
-new ResizeObserver(() => fitZoom()).observe(bay);
+// The refit waits a frame: fitting resizes the grid inside the bay, and a
+// resize inside the observer's own callback is a "ResizeObserver loop"
+// error (WebKit reports it as a page error; test-taps, 2026-12-12).
+let refit = 0;
+new ResizeObserver(() => {
+	cancelAnimationFrame(refit);
+	refit = requestAnimationFrame(() => fitZoom());
+}).observe(bay);
 setInterval(() => {
 	if (state.phase !== "play" || !board) return;
 	const wasLocked = !lock.hidden;
