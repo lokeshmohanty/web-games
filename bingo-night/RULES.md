@@ -1,62 +1,36 @@
-# How to Play Bingo Night
+# Bingo Night
 
-## The Game
+Classic 75-ball bingo. Everyone has a card of their own. The caller draws the balls one at a time; daub the numbers called on your card, and the first to call **BINGO** with the pattern complete wins. Play against bots, or with friends.
 
-Bingo Night is classic 75-ball bingo. The host calls numbers from B-I-N-G-O columns, and you daub matching numbers on your card. First to complete the pattern wins!
+## Setting up
+- The host picks before the first game. PLAY AGAIN deals new cards at once, on the same choices. At the end the host sees **Next game: … · CHANGE** to pick the next one.
+- **Calls:** **Slow** (a ball every 7 seconds), **Normal** (every 5) or **Fast** (every 3).
+- **Pattern:** **Any line** (a row, a column or a diagonal), **4 corners**, or **Full house** (all 24 numbers).
 
-## The Card
+## The card
+- Five columns: **B** holds numbers from 1 to 15, **I** 16 to 30, **N** 31 to 45, **G** 46 to 60, **O** 61 to 75.
+- The middle is a **free** space: it counts for every pattern.
+- Every card is different, and you get a new one every game.
 
-- A 5×5 grid with columns B-I-N-G-O
-- **B**: numbers 1-15
-- **I**: numbers 16-30  
-- **N**: numbers 31-45 (center is FREE)
-- **G**: numbers 46-60
-- **O**: numbers 61-75
-- Your card is seeded, so it's the same every time you play with the same seed
+## How to play
+- A ball comes every few seconds, shown big at the top with the last few before it. **ALL CALLS** shows every ball called so far.
+- **Tap** a number on your card when it has been called to daub it. A number that hasn't been called can't be daubed.
+- When the pattern is complete, tap **BINGO!**
+- The caller checks your card against the balls called. A good claim stops the caller. A **false call** locks you out for 5 seconds, and everyone sees it.
+- Your daubs are there to help you see: the caller checks the balls, not your daubs.
+- Bots daub at a person's pace and call BINGO when they have it, sometimes a little late.
 
-## How to Play
+## Winning
+- The first good claim wins.
+- Claims on the same ball, a moment apart, share the win.
+- Everyone else shares the next place. A player who leaves is placed last.
+- If all 75 balls are called and nobody calls BINGO within a few seconds, nobody wins.
+- Alone, the end says how many calls it took: **BINGO IN 23 CALLS**.
 
-1. **Wait for calls** - The host calls numbers one at a time (B7, I22, N38, etc.)
-2. **Daub your card** - Tap any number on your card that matches a called number
-   - You'll see a satisfying dauber splat animation
-   - You can only daub numbers that have been called
-3. **Watch for patterns** - The host sets the winning pattern:
-   - **ANY LINE**: Complete any row, column, or diagonal
-   - **4 CORNERS**: Mark all four corner cells
-   - **FULL HOUSE**: Mark every cell on your card
-4. **Shout BINGO!** - When you have the pattern, tap the BINGO button
-   - Your claim is validated by the host
-   - False claims give you a short lockout (5 seconds)
-
-## Bots
-
-- Bots play alongside you at human speed
-- They daub numbers with small realistic delays
-- They claim BINGO when they have it (sometimes they're slow!)
-- First valid claim wins; simultaneous valid claims share the win
-
-## Settings (Host Only)
-
-Set these before the first game:
-
-- **Call Speed**: How fast numbers are called
-  - SLOW: Relaxed pace
-  - NORMAL: Standard pace  
-  - FAST: Quick game
-- **Pattern**: What wins the game
-  - ANY LINE: Any row, column, or diagonal
-  - 4 CORNERS: Just the four corners
-  - FULL HOUSE: Every cell
-
-## Tips
-
-- Keep your eye on the called numbers
-- Daub quickly when you see a match
-- Watch the call history to track what's been called
-- Don't claim too early - false claims cost time!
+## Example
+The pattern is any line. Your top row is B4, I19, N33, G50 and O66. The caller has called B4, N33, G50 and O66, and you have daubed them. Then the caller draws **I19**: daub it and tap BINGO. Your top row is complete, and the claim is good.
 
 ## Controls
-
-- **Tap** a number to daub it
-- **BINGO button** to claim when you have the pattern
-- **Keyboard**: Arrow keys to navigate, Enter to daub, Space for BINGO
+- **Tap** a called number to daub it. The ink lands where your finger does, and a longer press makes a bigger splat.
+- **BINGO!** claims. While you are locked out it counts down.
+- **Keyboard:** the arrow keys move over the card, **Enter** or **Space** daubs, **B** calls BINGO, **C** opens every ball called, **Esc** closes it.

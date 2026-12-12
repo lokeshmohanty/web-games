@@ -1,53 +1,33 @@
-// bingo-night/bingo-night-rules.js — Bingo Night's rules and bot.
+// bingo-night/bingo-night-rules.js — Bingo Night's rules: the cards, the caller, the claims, the bots.
 //
-// Classic 75-ball bingo: host calls numbers, players daub their cards,
-// first to complete the pattern wins.
+// No document here and no platform: bingo-night.js (the page) hands
+// `bingo()` to the platform as SDK v2 managed rules, and test-bingo-night.mjs
+// loads this file alone to check the cards, the patterns and whole games in
+// Node.
 //
-// No document, no platform: bingo-night.js (the page) hands `game()` to the
-// platform as SDK v2 managed rules, and test-bingo-night.mjs loads this file
-// alone to check correctness and seeded determinism.
+// Classic 75-ball bingo. Each player has a 5×5 card: column B holds five of
+// 1–15, I five of 16–30, N four of 31–45 round a free centre, G five of
+// 46–60, O five of 61–75. The host's caller draws the balls one at a time on
+// a clock; players daub the called numbers on their own card, and the first
+// to claim BINGO with the game's pattern complete wins.
+//
+// What decides a claim is the card and the balls called, never the daubs: a
+// phone's daubs are its own (they help its player see), and the host checks
+// a claim against the numbers it has called. A wrong claim locks that player
+// out for LOCKOUT_MS.
 
 (() => {
-	// ------------------------------------------------------------ constants
-	const COLUMNS = ['B', 'I', 'N', 'G', 'O'];
-	const COL_RANGES = [
-		{ min: 1, max: 15 },    // B
-		{ min: 16, max: 30 },   // I
-		{ min: 31, max: 45 },   // N
-		{ min: 46, max: 60 },   // G
-		{ min: 61, max: 75 },   // O
-	];
-	const FREE_CELL = 12; // center cell (row 2, col 2)
-	const CELL_COUNT = 25;
-	
-	// Patterns
-	const PATTERNS = ['any-line', 'four-corners', 'full-house'];
-	const PATTERNS_OPTS = {
-		'any-line': true,
-		'four-corners': true,
-		'full-house': true,
-	};
-	
-	// Call speeds (ms between calls)
-	const SPEEDS = {
-		slow: 8000,
-		normal: 5000,
-		fast: 3000,
-	};
-	
-	// False claim lockout
-	const LOCKOUT_MS = 5000;
-	
-	// Bot claim delay after getting bingo (ms)
-	const BOT_CLAIM_DELAY = 2000;
-	
-	// Bot daub delay after number called (ms)
-	const BOT_DAUB_DELAY_BASE = 800;
-	const BOT_DAUB_DELAY_VARIANCE = 1200;
-	
-	// ------------------------------------------------------------ helpers
-	
-	/** Seeded random (mulberry32). */
+	// ------------------------------------------------------------ the card
+
+	const LETTERS = ["B", "I", "N", "G", "O"];
+	/** Column k holds 15k+1 … 15k+15. */
+	const colOf = (n) => Math.floor((n - 1) / 15);
+	/** "B7", "N38": a ball as it is called. */
+	const callName = (n) => (n >= 1 && n <= 75 ? `${LETTERS[colOf(n)]}${n}` : "");
+	/** The free centre: row 3, column N. */
+	const FREE = 12;
+
+	/** A seeded generator (mulberry32). */
 	function rngFrom(seed) {
 		let a = seed >>> 0;
 		return () => {
@@ -58,528 +38,416 @@
 			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 		};
 	}
-	
-	/** 32-bit hash of string. */
+
+	/** A 32-bit hash of a string, for seeding. */
 	function hashString(text) {
 		let h = 2166136261;
 		for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
 		return h >>> 0;
 	}
-	
-	/** Shuffle array in place with rng. */
-	function shuffle(arr, rng) {
-		const out = [...arr];
+
+	function shuffle(list, rng) {
+		const out = list.slice();
 		for (let i = out.length - 1; i > 0; i--) {
 			const j = Math.floor(rng() * (i + 1));
 			[out[i], out[j]] = [out[j], out[i]];
 		}
 		return out;
 	}
-	
-	/** Generate a bingo card from seed. Returns 25 numbers (24 + free center). */
-	function generateCard(seed) {
-		const rng = rngFrom(seed);
-		const card = new Array(25).fill(0);
-		
-		for (let col = 0; col < 5; col++) {
-			const { min, max } = COL_RANGES[col];
-			const nums = shuffle(
-				Array.from({ length: max - min + 1 }, (_, i) => min + i),
-				rng
-			);
-			// Take 5 numbers for this column, but skip center for N column
-			let idx = 0;
-			for (let row = 0; row < 5; row++) {
-				const cell = row * 5 + col;
-				if (cell === FREE_CELL) {
-					card[cell] = 0; // free cell
-				} else {
-					card[cell] = nums[idx++];
-				}
+
+	/**
+	 * A card from a key: 25 numbers, row by row, 0 at the free centre. Each
+	 * column is five different numbers of its own fifteen (four in N), in a
+	 * random order. The same key always gives the same card.
+	 */
+	function makeCard(key) {
+		const rng = rngFrom(hashString(`bingo-card:${key}`));
+		const card = Array(25).fill(0);
+		for (let c = 0; c < 5; c++) {
+			const pick = shuffle(Array.from({ length: 15 }, (_, i) => c * 15 + i + 1), rng);
+			let k = 0;
+			for (let r = 0; r < 5; r++) {
+				const i = r * 5 + c;
+				card[i] = i === FREE ? 0 : pick[k++];
 			}
 		}
-		
 		return card;
 	}
-	
-	/** Get column letter for a number. */
-	function colForNumber(num) {
-		for (let i = 0; i < COL_RANGES.length; i++) {
-			const { min, max } = COL_RANGES[i];
-			if (num >= min && num <= max) return COLUMNS[i];
-		}
-		return null;
-	}
-	
-	/** Format number as B7, I22, etc. */
-	function formatCall(num) {
-		if (num == null) return '';
-		return (colForNumber(num) || '?') + num;
-	}
-	
-	/** Check if a cell is a corner. */
-	function isCorner(cellIdx) {
-		return cellIdx === 0 || cellIdx === 4 || cellIdx === 20 || cellIdx === 24;
-	}
-	
-	/** Check if player has winning pattern. */
-	function hasPattern(card, daubed, pattern) {
-		// Free cell is always daubed
-		const isDaubed = (i) => i === FREE_CELL || daubed[i];
-		
-		if (pattern === 'four-corners') {
-			return isDaubed(0) && isDaubed(4) && isDaubed(20) && isDaubed(24);
-		}
-		
-		if (pattern === 'full-house') {
-			return daubed.every((d, i) => i === FREE_CELL || d);
-		}
-		
-		// any-line: check all rows, columns, diagonals
-		// Rows
-		for (let row = 0; row < 5; row++) {
-			if ([0, 1, 2, 3, 4].every(off => isDaubed(row * 5 + off))) return true;
-		}
-		// Columns
-		for (let col = 0; col < 5; col++) {
-			if ([0, 1, 2, 3, 4].every(off => isDaubed(off * 5 + col))) return true;
-		}
-		// Diagonals
-		if ([0, 6, 12, 18, 24].every(isDaubed)) return true;
-		if ([4, 8, 12, 16, 20].every(isDaubed)) return true;
-		
-		return false;
-	}
-	
-	/** Get all winning lines for display. */
-	function getWinningLines(card, daubed, pattern) {
-		const isDaubed = (i) => i === FREE_CELL || daubed[i];
-		const lines = [];
-		
-		if (pattern === 'full-house') {
-			// Return all rows, cols, diagonals that are complete
-			for (let row = 0; row < 5; row++) {
-				const rowCells = [0, 1, 2, 3, 4].map(off => row * 5 + off);
-				if (rowCells.every(isDaubed)) lines.push(rowCells);
-			}
-			for (let col = 0; col < 5; col++) {
-				const colCells = [0, 1, 2, 3, 4].map(off => off * 5 + col);
-				if (colCells.every(isDaubed)) lines.push(colCells);
-			}
-			const diag1 = [0, 6, 12, 18, 24];
-			const diag2 = [4, 8, 12, 16, 20];
-			if (diag1.every(isDaubed)) lines.push(diag1);
-			if (diag2.every(isDaubed)) lines.push(diag2);
-			return lines;
-		}
-		
-		if (pattern === 'four-corners') {
-			return [[0, 4, 20, 24]];
-		}
-		
-		// any-line
-		for (let row = 0; row < 5; row++) {
-			const rowCells = [0, 1, 2, 3, 4].map(off => row * 5 + off);
-			if (rowCells.every(isDaubed)) lines.push(rowCells);
-		}
-		for (let col = 0; col < 5; col++) {
-			const colCells = [0, 1, 2, 3, 4].map(off => off * 5 + col);
-			if (colCells.every(isDaubed)) lines.push(colCells);
-		}
-		const diag1 = [0, 6, 12, 18, 24];
-		const diag2 = [4, 8, 12, 16, 20];
-		if (diag1.every(isDaubed)) lines.push(diag1);
-		if (diag2.every(isDaubed)) lines.push(diag2);
-		
-		return lines;
-	}
-	
-	/** Check if a number has been called. */
-	function isCalled(num, calledSet) {
-		return calledSet.has(num);
-	}
-	
-	// ------------------------------------------------------------ the game
-	
+	/** Seat `id`'s card in game `match` of a run seeded `seed`. */
+	const cardFor = (seed, match, id) => makeCard(`${seed >>> 0}:${match}:${id}`);
+
 	/**
-	 * The managed rules. `now()` returns host clock in ms. `random()` for
-	 * drawing numbers. `last()` returns host's last settings.
+	 * The balls in the order they will be called. Drawn from `drawSeed`, a
+	 * number the host picks at random for each game and keeps to itself: it
+	 * is not the run's seed, which the cards are made from, so no card can
+	 * lead back to it, and no view carries it.
 	 */
-	function game({ now = () => Date.now(), random = Math.random, last = () => null } = {}) {
+	const drawOrder = (drawSeed) => shuffle(Array.from({ length: 75 }, (_, i) => i + 1), rngFrom(drawSeed));
+
+	// ------------------------------------------------------------ the patterns
+
+	const LINES = [
+		...[0, 1, 2, 3, 4].map((r) => [0, 1, 2, 3, 4].map((c) => r * 5 + c)),
+		...[0, 1, 2, 3, 4].map((c) => [0, 1, 2, 3, 4].map((r) => r * 5 + c)),
+		[0, 6, 12, 18, 24],
+		[4, 8, 12, 16, 20],
+	];
+	const CORNERS = [0, 4, 20, 24];
+	const ALL = Array.from({ length: 25 }, (_, i) => i);
+
+	/** The host's patterns (the agreed spec, 2026-12-12). */
+	const PATTERNS = {
+		line: { label: "Any line", short: "ANY LINE", hint: "row, column or diagonal" },
+		corners: { label: "Four corners", short: "4 CORNERS", hint: "the four corners" },
+		full: { label: "Full house", short: "FULL HOUSE", hint: "all 24 numbers" },
+	};
+	const PATTERN_IDS = Object.keys(PATTERNS);
+
+	/** The time between calls, by the host's speed. */
+	const SPEEDS = {
+		slow: { label: "Slow", ms: 7000 },
+		normal: { label: "Normal", ms: 5000 },
+		fast: { label: "Fast", ms: 3000 },
+	};
+	const SPEED_IDS = Object.keys(SPEEDS);
+
+	/**
+	 * The cells that make `pattern` on a card where `has(i)` says which are
+	 * covered (the free centre always is): the first complete line (any line),
+	 * the corners, or all of them. null when the pattern is not there.
+	 */
+	function patternCells(pattern, has) {
+		const on = (i) => i === FREE || has(i);
+		if (pattern === "corners") return CORNERS.every(on) ? CORNERS.slice() : null;
+		if (pattern === "full") return ALL.every(on) ? ALL.slice() : null;
+		return LINES.find((l) => l.every(on))?.slice() ?? null;
+	}
+	/** The pattern's cells on `card` from the balls in `called` (a Set), or null. */
+	const madeWith = (card, called, pattern) => patternCells(pattern, (i) => called.has(card[i]));
+	/** Whether cell `i` of `card` may be daubed: a number (not the free centre) that has been called (`called`, a Set). */
+	const canDaub = (card, called, i) => Number.isInteger(i) && i >= 0 && i < 25 && i !== FREE && called.has(card[i]);
+
+	// ------------------------------------------------------------ timing
+
+	/** A false claim locks its player out this long. */
+	const LOCKOUT_MS = 5000;
+	/** After the first good claim, others on the same ball still count this long ("at the same moment": a phone's claim crosses a network). */
+	const SAME_MOMENT_MS = 1500;
+	/** Before the first ball: a moment to look at the card. */
+	const READY_MS = 2000;
+	/** After the 75th ball, the longest the caller waits for a claim before the game ends with nobody. */
+	const LAST_CALL_MS = 10_000;
+	/** A bot daubs a called number of its own after this long (ms), now and then slower. */
+	const BOT_DAUB = [700, 2400];
+	const BOT_DAUB_SLOW = [2400, 4200];
+	/** A bot claims this long after its card is made, now and then slower. */
+	const BOT_CLAIM = [500, 1700];
+	const BOT_CLAIM_SLOW = [1800, 4000];
+	/** The most a takeover adds to the caller's clock for the time since the heir's copy was taken. */
+	const TAKEOVER_MAX_MS = 60_000;
+
+	// ------------------------------------------------------------ the game
+	//
+	// SDK v2 managed state with a fixed tick (manifest "tick"): the platform
+	// steps `tick({ dt })` a few times a second on the host. Time is the
+	// ticks' `dt`, never a clock: while the host is out of the app the
+	// platform stops ticking and pauses everyone, and the caller pauses with
+	// it. The bots live in `tick` too (their daubs and claims are the host's
+	// own, on cards only the host sees); `bot()` gives no input.
+	//
+	// A person's claim is an action, `{ claim: { match, k } }`: `k` counts
+	// that phone's claims, so a claim sent twice (resent after a lost link or
+	// a new host) is taken once.
+
+	function bingo({ host = () => null, random = Math.random, last = () => null } = {}) {
 		let s = null;
-		
+		const between = ([a, b]) => a + random() * (b - a);
+		const optsOf = (o) => ({
+			speed: SPEEDS[o?.speed] ? o.speed : "normal",
+			pattern: PATTERNS[o?.pattern] ? o.pattern : "line",
+		});
+		const interval = () => SPEEDS[s.speed].ms;
+		const live = (id) => s.players.includes(id) && !s.left[id];
+
+		/** Deal: every player's card, the balls in their order, the caller's clock. */
+		function start() {
+			s.match += 1;
+			const seed = s.seed ?? (random() * 2 ** 32) >>> 0;
+			Object.assign(s, {
+				phase: "play",
+				cards: Object.fromEntries(s.players.map((id) => [id, cardFor(seed, s.match, id)])),
+				pool: drawOrder((random() * 2 ** 32) >>> 0),
+				called: [],
+				t: 0,
+				nextAt: READY_MS,
+				endAt: null,
+				lockUntil: {},
+				fouls: {},
+				seen: {},
+				claims: {},
+				firstAt: null,
+				winners: [],
+				lines: {},
+				next: null,
+				daubs: Object.fromEntries(s.bots.map((id) => [id, []])),
+				due: Object.fromEntries(s.bots.map((id) => [id, []])),
+				claimAt: {},
+			});
+		}
+
+		/** Call the next ball; each bot that has it on its card will daub it, in its own time. */
+		function call() {
+			const n = s.pool[s.called.length];
+			s.called.push(n);
+			s.nextAt = s.t + interval();
+			for (const id of s.bots) {
+				if (!live(id)) continue;
+				const i = s.cards[id].indexOf(n);
+				if (i < 0) continue;
+				const slow = random() < 0.12;
+				s.due[id].push({ i, at: s.t + Math.round(between(slow ? BOT_DAUB_SLOW : BOT_DAUB)) });
+			}
+			if (s.called.length === 75) s.endAt = s.t + Math.max(LAST_CALL_MS, 2 * interval());
+		}
+
+		/** A claim by `id`, checked against the balls called. Returns a refusal, or nothing. */
+		function claim(id) {
+			if ((s.lockUntil[id] ?? -Infinity) > s.t) return "wait for the lockout to end";
+			if (s.claims[id]) return;
+			const cells = madeWith(s.cards[id], new Set(s.called), s.pattern);
+			if (!cells) {
+				s.fouls[id] = (s.fouls[id] ?? 0) + 1;
+				s.lockUntil[id] = s.t + LOCKOUT_MS;
+				return;
+			}
+			s.claims[id] = { at: s.t, calls: s.called.length };
+			s.lines[id] = cells;
+			s.winners.push(id);
+			if (s.firstAt == null) s.firstAt = s.t;
+		}
+
+		/** A bot: daub what is due, and claim once its daubs make the pattern. */
+		function botStep(id) {
+			const due = s.due[id] ?? [];
+			if (due.some((d) => d.at <= s.t)) {
+				for (const d of due) if (d.at <= s.t) s.daubs[id][d.i] = 1;
+				s.due[id] = due.filter((d) => d.at > s.t);
+				if (s.claimAt[id] == null && !s.claims[id] && patternCells(s.pattern, (i) => !!s.daubs[id][i])) {
+					s.claimAt[id] = s.t + Math.round(between(random() < 0.2 ? BOT_CLAIM_SLOW : BOT_CLAIM));
+				}
+			}
+			if (s.claimAt[id] != null && s.claimAt[id] <= s.t) {
+				delete s.claimAt[id];
+				claim(id);
+			}
+		}
+
+		function end() {
+			s.phase = "over";
+			s.due = {};
+			s.claimAt = {};
+		}
+
 		return {
-			init({ seats, seed, match, first, options }) {
-				const ids = seats.map(p => p.id);
-				const bots = ids.filter(id => seats.find(seat => seat.id === id)?.bot);
-				
-				// Get saved settings or defaults
-				const saved = last?.() || {};
-				const speed = SPEEDS[saved.speed] ? saved.speed : 'normal';
-				const pattern = PATTERNS.includes(saved.pattern) ? saved.pattern : 'any-line';
-				
-				// Seed for card generation (from platform seed or hash of match)
-				const cardSeed = seed != null ? seed >>> 0 : hashString(`bingo:${match ?? 0}`);
-				
+			init({ seats, seed, match }) {
+				// The host's choices: the last game's (or the next game's, picked
+				// at the end), else the host's phone's last (`last()`).
+				const prev = s;
+				let saved = null;
+				try {
+					saved = prev ? (prev.next ?? { speed: prev.speed, pattern: prev.pattern }) : last();
+				} catch {}
+				const o = optsOf(saved);
 				s = {
-					match: match ?? 0,
-					phase: 'setup', // 'setup' | 'calling' | 'paused' | 'over'
-					speed,
-					pattern,
-					callInterval: SPEEDS[speed],
-					cardSeed,
-					called: [], // sequence of called numbers
-					calledSet: new Set(), // for fast lookup
-					nextDrawIdx: 0, // next number to draw from shuffled 1-75
-					drawPool: [], // shuffled 1-75
-					currentCall: null, // the most recent call { num, col, idx }
-					callTime: null, // when current call was made
-					cards: {}, // seatId -> 25 numbers
-					daubed: {}, // seatId -> 25 booleans
-					claims: {}, // seatId -> { claimedAt, valid }
-					lockouts: {}, // seatId -> unlockTime
-					winner: null,
-					winners: [], // all valid claimers (simultaneous wins)
-					winLines: {}, // seatId -> winning lines
-					startedAt: 0,
-					dueDaubs: {}, // bot -> when they daub next
-					dueClaim: {}, // bot -> when they claim bingo
-					callDue: null, // when next call is due
+					match: prev?.match ?? 0, // games dealt in this run
+					phase: "setup", // "setup" | "play" | "over"
+					seed: Number.isInteger(seed) ? seed >>> 0 : null,
+					speed: o.speed,
+					pattern: o.pattern,
+					next: null, // the next game's choices, picked at the end
+					players: seats.map((p) => p.id),
+					names: Object.fromEntries(seats.map((p) => [p.id, String(p.name ?? "").slice(0, 16)])),
+					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
+					left: {}, // id → true: left the party
+					cards: {}, // id → 25 numbers (0: the free centre)
+					pool: [], // every ball, in the order it will be called: the host's alone
+					called: [],
+					t: 0, // the caller's clock: ms of ticks since the deal
+					nextAt: 0, // when the next ball is due
+					endAt: null, // after the 75th ball: when the game ends with nobody
+					lockUntil: {}, // id → t: locked out after a false claim
+					fouls: {}, // id → false claims
+					seen: {}, // id → the last claim `k` taken from that phone
+					claims: {}, // id → { at, calls }: a good claim
+					firstAt: null, // t of the first good claim
+					winners: [],
+					lines: {}, // id → the cells of the winning pattern
+					daubs: {}, // bot → its daubs
+					due: {}, // bot → [{ i, at }]: daubs to come
+					claimAt: {}, // bot → when it will claim
 				};
-				
-				// Generate cards for all players
-				for (const id of ids) {
-					s.cards[id] = generateCard(cardSeed + id.length + id.charCodeAt(0) + (id.charCodeAt(0) << 8));
-					s.daubed[id] = new Array(25).fill(false);
-					s.daubed[id][FREE_CELL] = true; // free cell always daubed
-					s.claims[id] = null;
-					s.lockouts[id] = 0;
-					s.winLines[id] = [];
-				}
-				
-				// Initialize draw pool (1-75 shuffled)
-				s.drawPool = shuffle(Array.from({ length: 75 }, (_, i) => i + 1), rngFrom(cardSeed + 9999));
+				// The setup only the first time (Lokesh, 2026-11-23): PLAY AGAIN
+				// deals at once, on the same choices or the next game's.
+				if (prev && (match ?? 0) > 0) start();
 			},
-			
+
 			apply({ action, by }) {
-				const a = action || {};
-				const t = now();
-				
-				// Setup phase: host sets options
-				if (s.phase === 'setup') {
-					if (a.start) {
-						s.phase = 'calling';
-						s.startedAt = t;
-						// First call is due immediately
-						s.callDue = t;
-						return;
-					}
-					if (a.speed && SPEEDS[a.speed]) {
-						s.speed = a.speed;
-						s.callInterval = SPEEDS[a.speed];
-						return;
-					}
-					if (a.pattern && PATTERNS.includes(a.pattern)) {
-						s.pattern = a.pattern;
-						return;
-					}
-					return 'unknown setup action';
-				}
-				
-				// Game over: only reset allowed
-				if (s.phase === 'over') {
-					if (a.reset) {
-						s.phase = 'setup';
-						s.winner = null;
-						s.winners = [];
-						s.called = [];
-						s.calledSet = new Set();
-						s.currentCall = null;
-						s.nextDrawIdx = 0;
-						s.drawPool = shuffle(Array.from({ length: 75 }, (_, i) => i + 1), rngFrom(s.cardSeed + 9999));
-						for (const id of s.daubed) {
-							s.daubed[id] = new Array(25).fill(false);
-							s.daubed[id][FREE_CELL] = true;
-							s.claims[id] = null;
-							s.winLines[id] = [];
-						}
-						s.lockouts = {};
-						for (const id of Object.keys(s.cards)) {
-							s.lockouts[id] = 0;
-							s.claims[id] = null;
-						}
-						return;
-					}
-					return 'game over, reset first';
-				}
-				
-				// Player actions
-				const seat = s.cards[by];
-				if (!seat) return 'not a player';
-				
-				// Check lockout
-				if (s.lockouts[by] && t < s.lockouts[by]) {
-					return 'on lockout';
-				}
-				
-				// Daub a cell
-				if (a.daub != null) {
-					if (s.phase !== 'calling' && s.phase !== 'paused') return 'not calling';
-					const cellIdx = a.daub | 0;
-					if (cellIdx < 0 || cellIdx >= 25) return 'invalid cell';
-					if (s.daubed[by][cellIdx]) return 'already daubed';
-					
-					const num = s.cards[by][cellIdx];
-					if (num === 0) return 'free cell'; // free cell can't be daubed
-					
-					if (!isCalled(num, s.calledSet)) {
-						return 'number not called';
-					}
-					
-					s.daubed[by][cellIdx] = true;
-					
-					// Check if bot now has bingo
-					if (s.bots?.includes(by) && !s.dueClaim[by]) {
-						if (hasPattern(s.cards[by], s.daubed[by], s.pattern)) {
-							s.dueClaim[by] = t + BOT_CLAIM_DELAY;
-						}
-					}
-					
+				const a = action ?? {};
+				if ("speed" in a || "pattern" in a) {
+					if (s.phase !== "setup") return "the game has started";
+					if (by !== host()) return "only the host sets up";
+					if ("speed" in a && !SPEEDS[a.speed]) return "no such speed";
+					if ("pattern" in a && !PATTERNS[a.pattern]) return "no such pattern";
+					if ("speed" in a) s.speed = a.speed;
+					if ("pattern" in a) s.pattern = a.pattern;
 					return;
 				}
-				
-				// Claim bingo
-				if (a.bingo) {
-					if (s.phase !== 'calling' && s.phase !== 'paused') return 'not calling';
-					
-					// Check if they actually have it
-					if (!hasPattern(s.cards[by], s.daubed[by], s.pattern)) {
-						// False claim: lockout
-						s.lockouts[by] = t + LOCKOUT_MS;
-						return 'false claim';
-					}
-					
-					// Valid claim!
-					s.claims[by] = { claimedAt: t, valid: true };
-					s.winLines[by] = getWinningLines(s.cards[by], s.daubed[by], s.pattern);
-					
-					// Check if this is the first valid claim
-					if (!s.winner) {
-						s.winner = by;
-						s.winners = [by];
-						s.phase = 'over';
-					} else if (s.winners.includes(by)) {
-						// Already claimed, ignore
-					} else {
-						// Simultaneous claim
-						s.winners.push(by);
-					}
-					
+				if (a.start) {
+					if (by !== host()) return "only the host deals";
+					if (s.phase !== "setup") return "a game is on";
+					start();
 					return;
 				}
-				
-				// Bot actions
-				if (s.bots?.includes(by)) {
-					// Bot daubs numbers
-					if (s.phase === 'calling' || s.phase === 'paused') {
-						const dueTime = s.dueDaubs[by];
-						if (dueTime && t >= dueTime) {
-							// Daub all called but undaubed numbers
-							let didSomething = false;
-							for (let i = 0; i < 25; i++) {
-								if (i === FREE_CELL) continue;
-								if (s.daubed[by][i]) continue;
-								const num = s.cards[by][i];
-								if (isCalled(num, s.calledSet)) {
-									s.daubed[by][i] = true;
-									didSomething = true;
-								}
-							}
-							
-							// Schedule next daub (if there are more to daub)
-							let hasMore = false;
-							for (let i = 0; i < 25; i++) {
-								if (i === FREE_CELL) continue;
-								if (!s.daubed[by][i]) {
-									const num = s.cards[by][i];
-									if (isCalled(num, s.calledSet)) {
-										hasMore = true;
-										break;
-									}
-								}
-							}
-							
-							if (hasMore) {
-								s.dueDaubs[by] = t + BOT_DAUB_DELAY_BASE + random() * BOT_DAUB_DELAY_VARIANCE;
-							} else {
-								delete s.dueDaubs[by];
-							}
-							
-							// Check for bingo after daubing
-							if (hasPattern(s.cards[by], s.daubed[by], s.pattern) && !s.dueClaim[by]) {
-								s.dueClaim[by] = t + BOT_CLAIM_DELAY;
-							}
-						}
-					}
-					
-					// Bot claims bingo
-					if (s.dueClaim[by] && t >= s.dueClaim[by]) {
-						if (hasPattern(s.cards[by], s.daubed[by], s.pattern)) {
-							s.claims[by] = { claimedAt: t, valid: true };
-							s.winLines[by] = getWinningLines(s.cards[by], s.daubed[by], s.pattern);
-							
-							if (!s.winner) {
-								s.winner = by;
-								s.winners = [by];
-								s.phase = 'over';
-							} else if (!s.winners.includes(by)) {
-								s.winners.push(by);
-							}
-						}
-						delete s.dueClaim[by];
-					}
-					
-					return;
+				if (a.claim) {
+					const { match, k } = a.claim;
+					if (s.phase !== "play" || match !== s.match) return "that game is over";
+					if (!s.players.includes(by) || s.bots.includes(by)) return "not playing";
+					if (s.left[by]) return "you left this game";
+					if (!Number.isInteger(k) || k < 1) return "no such claim";
+					// Already taken (a claim resent after a lost link): nothing more.
+					if (k <= (s.seen[by] ?? 0)) return;
+					s.seen[by] = k;
+					return claim(by);
 				}
-				
-				return 'unknown action';
+				return "unknown move";
 			},
-			
-			view: ({ seat }) => {
-				const isPlayer = seat != null && s.cards[seat] != null;
-				const isBot = s.bots?.includes(seat);
-				
+
+			tick({ dt }) {
+				if (s.phase !== "play") return;
+				s.t += Math.max(0, Math.min(1, Number(dt) || 0)) * 1000;
+				if (s.firstAt != null) {
+					// A good claim is in: no more balls; others on this one still count for a moment.
+					if (s.t >= s.firstAt + SAME_MOMENT_MS) return end();
+					for (const id of s.bots) if (live(id)) botStep(id);
+					return;
+				}
+				if (s.called.length < 75 && s.t >= s.nextAt) call();
+				for (const id of s.bots) if (live(id)) botStep(id);
+				if (s.firstAt == null && s.endAt != null && s.t >= s.endAt) end();
+			},
+
+			/**
+			 * What `seat` sees: the balls called so far (never the ones to come),
+			 * its own card, and who has claimed, fouled or left. Other cards only
+			 * once the game is over: the winners', with their patterns.
+			 */
+			view({ seat }) {
+				const mine = seat != null && s.players.includes(seat) && !s.bots.includes(seat);
+				const locked = {};
+				for (const [id, until] of Object.entries(s.lockUntil)) if (until > s.t) locked[id] = true;
+				const over = s.phase === "over";
 				return {
+					match: s.match,
 					phase: s.phase,
 					speed: s.speed,
 					pattern: s.pattern,
-					match: s.match,
-					called: [...s.called],
-					currentCall: s.currentCall,
-					callTime: s.callTime,
-					card: isPlayer ? [...s.cards[seat]] : null,
-					daubed: isPlayer ? [...s.daubed[seat]] : null,
-					winner: s.winner,
-					winners: [...s.winners],
-					winLines: isPlayer ? s.winLines[seat] : [],
-					lockoutEnd: isPlayer ? s.lockouts[seat] : 0,
-					callsRemaining: 75 - s.called.length,
-					you: seat,
+					interval: SPEEDS[s.speed].ms,
+					called: s.called.slice(),
+					players: s.players.slice(),
+					left: { ...s.left },
+					fouls: { ...s.fouls },
+					locked,
+					claimed: Object.fromEntries(Object.entries(s.claims).map(([id, c]) => [id, c.calls])),
+					closing: s.phase === "play" && s.firstAt != null,
+					lastCall: s.phase === "play" && s.called.length === 75,
+					you: mine ? seat : null,
+					card: mine && s.cards[seat] ? s.cards[seat].slice() : null,
+					// This seat's last claim the host has taken (the page resends until it is).
+					seen: mine ? (s.seen[seat] ?? 0) : 0,
+					winners: over ? s.winners.slice() : [],
+					wins: over ? Object.fromEntries(s.winners.map((id) => [id, { card: s.cards[id].slice(), cells: s.lines[id].slice(), calls: s.claims[id].calls }])) : {},
 				};
 			},
-			
-			turn: () => {
-				if (s.phase !== 'calling') return [];
-				
-				// Check for bot claims
-				const t = now();
-				for (const bot of s.bots || []) {
-					if (s.dueClaim[bot] && t >= s.dueClaim[bot]) {
-						return [bot];
-					}
-				}
-				
-				// Check for bot daubs
-				for (const bot of s.bots || []) {
-					if (s.dueDaubs[bot] && t >= s.dueDaubs[bot]) {
-						return [bot];
-					}
-				}
-				
-				// Check for next call
-				if (s.callDue && t >= s.callDue) {
-					return ['__call__'];
-				}
-				
-				return [];
+
+			// Nobody waits on a turn: the caller runs on its clock.
+			turn: () => [],
+			bot: () => null,
+
+			/**
+			 * The first good claim wins; good claims at the same moment share
+			 * first place. Everyone else shares the next place, and those who
+			 * left come last. Always "ffa" (the arcade's record of the game's
+			 * kind), never with scores: there is no score in bingo.
+			 */
+			result() {
+				if (s.phase !== "over") return null;
+				const rest = s.players.filter((id) => !s.winners.includes(id) && !s.left[id]);
+				const gone = s.players.filter((id) => !s.winners.includes(id) && s.left[id]);
+				let ranking;
+				if (s.winners.length) ranking = [s.winners.slice(), rest, gone].filter((p) => p.length);
+				// Nobody claimed: alone, a loss (an empty first place: the caller won);
+				// with others, a draw, those who left behind.
+				else if (s.players.length === 1) ranking = [[], s.players.slice()];
+				else if (rest.length && gone.length) ranking = [rest, gone];
+				else ranking = [s.players.slice()];
+				const calls = s.winners.length ? s.claims[s.winners[0]].calls : s.called.length;
+				// What game.json's achievements and records read (the arcade's docs/platform.md).
+				const facts = { pattern: s.pattern, speed: s.speed };
+				const seatFacts = Object.fromEntries(
+					s.players.map((id) => [id, { won: s.winners.includes(id), fouls: s.fouls[id] ?? 0, ...(s.claims[id] ? { calls: s.claims[id].calls, shared: s.winners.length > 1 } : {}) }]),
+				);
+				const details = [
+					{ label: "Pattern", value: PATTERNS[s.pattern].label },
+					{ label: "Calls", value: `${SPEEDS[s.speed].label}, every ${SPEEDS[s.speed].ms / 1000} s` },
+					{ label: "Balls called", value: `${s.called.length} of 75` },
+				];
+				if (s.winners.length) details.push({ label: "Winning ball", value: `${callName(s.called[calls - 1])}, call ${calls}` });
+				const fouled = s.players.filter((id) => s.fouls[id]).map((id) => `${s.names[id] || "Player"} ×${s.fouls[id]}`);
+				if (fouled.length) details.push({ label: "False calls", value: fouled.join(", ").slice(0, 40) });
+				const title = !s.winners.length ? "NO BINGO" : s.players.length === 1 ? `BINGO IN ${calls} CALLS` : null;
+				return { kind: "ffa", ranking, facts, seatFacts, details, ...(title ? { title } : {}) };
 			},
-			
-			bot: ({ seat }) => {
-				// Bot actions are handled in apply, this is just to trigger turn
-				return null;
+
+			// Phones' clocks differ, so the heir gets the caller's own time (`t`,
+			// the ticks so far) and when the copy was taken (wall clock, which
+			// phones share well enough): the seconds between the copy and the
+			// takeover count too, at most TAKEOVER_MAX_MS, so the next ball is as
+			// due on the heir as it would have been on the host.
+			snapshot: () => JSON.parse(JSON.stringify({ ...s, takenAt: Date.now() })),
+			restore({ snapshot }) {
+				s = JSON.parse(JSON.stringify(snapshot));
+				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, Date.now() - snapshot.takenAt)) : 0;
+				delete s.takenAt;
+				if (s.phase === "play") s.t += since;
+				s.left ??= {};
 			},
-			
-			result: () => {
-				if (s.phase !== 'over' || !s.winner) return null;
-				
-				const isSolo = s.bots?.length === s.cards.length - 1 && !s.bots.includes(s.winner);
-				const ranking = s.winners.length === 1 
-					? [[s.winners[0]], s.bots?.filter(b => b !== s.winner) || []]
-					: [s.winners, (Object.keys(s.cards).filter(id => !s.winners.includes(id)))];
-				
-				// Seat facts for achievements
-				const seatFacts = {};
-				for (const id of Object.keys(s.cards)) {
-					const won = s.winners.includes(id);
-					seatFacts[id] = {
-						won,
-						callsToWin: won ? s.called.length : null,
-						pattern: s.pattern,
-					};
-				}
-				
-				const facts = {
-					pattern: s.pattern,
-					calls: s.called.length,
-				};
-				
-				let title = 'BINGO!';
-				if (s.winners.length === 1) {
-					title = `${COLUMNS[s.cards[s.winners[0]].length % 5]}INGO!`; // rough approximation
-				} else {
-					title = 'SHARED BINGO!';
-				}
-				
-				return {
-					kind: isSolo ? 'coop' : 'ffa',
-					ranking,
-					title,
-					details: [
-						{ label: 'Pattern', value: s.pattern.replace('-', ' ').toUpperCase() },
-						{ label: 'Calls', value: s.called.length },
-					],
-					facts,
-					seatFacts,
-				};
+
+			/**
+			 * A player left the party for good: their card is out of play (a bot
+			 * no longer daubs), and they are placed last. Nobody left ends it.
+			 */
+			leave({ seat }) {
+				if (!s.players.includes(seat) || s.left[seat]) return false;
+				s.left = { ...s.left, [seat]: true };
+				if (s.phase === "play" && s.players.every((id) => s.left[id])) end();
+				return true;
 			},
-			
-			snapshot: () => {
-				// Convert sets to arrays for serialization
-				return {
-					...s,
-					calledSet: [...s.calledSet],
-					daubed: Object.fromEntries(Object.entries(s.daubed).map(([k, v]) => [k, [...v]])),
-				};
-			},
-			
-			restore: ({ snapshot }) => {
-				s = {
-					...snapshot,
-					calledSet: new Set(snapshot.calledSet),
-					daubed: Object.fromEntries(
-						Object.entries(snapshot.daubed).map(([k, v]) => [k, Array.isArray(v) ? v : [...v]])
-					),
-				};
+
+			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
+			nextGame: () => optsOf(s.next ?? { speed: s.speed, pattern: s.pattern }),
+			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules); PLAY AGAIN deals with them. */
+			setNext({ speed, pattern } = {}) {
+				if (s.phase !== "over") return "only once the game is over";
+				if (speed != null && !SPEEDS[speed]) return "no such speed";
+				if (pattern != null && !PATTERNS[pattern]) return "no such pattern";
+				const n = optsOf(s.next ?? { speed: s.speed, pattern: s.pattern });
+				s.next = optsOf({ ...n, ...(speed != null ? { speed } : {}), ...(pattern != null ? { pattern } : {}) });
 			},
 		};
 	}
-	
-	// Expose for testing
+
 	globalThis.bingoNightRules = {
-		COLUMNS,
-		COL_RANGES,
-		FREE_CELL,
-		PATTERNS,
-		SPEEDS,
-		generateCard,
-		colForNumber,
-		formatCall,
-		isCorner,
-		hasPattern,
-		getWinningLines,
-		isCalled,
-		game,
-		rngFrom,
-		hashString,
+		LETTERS, FREE, LINES, CORNERS, PATTERNS, PATTERN_IDS, SPEEDS, SPEED_IDS, LOCKOUT_MS, SAME_MOMENT_MS, READY_MS, LAST_CALL_MS,
+		colOf, callName, rngFrom, hashString, makeCard, cardFor, drawOrder, patternCells, madeWith, canDaub, bingo,
 	};
 })();

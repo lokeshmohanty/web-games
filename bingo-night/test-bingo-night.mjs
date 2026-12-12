@@ -1,365 +1,444 @@
-// test-bingo-night.mjs — Bingo Night rules tests
-//
-// Tests: card generation, pattern checking, seeded determinism, call formatting.
-// Run: node test-bingo-night.mjs
+#!/usr/bin/env node
+/**
+ * test-bingo-night.mjs — the cards, the caller, the patterns, the claims, the bots.
+ *
+ *   node bingo-night/test-bingo-night.mjs
+ *
+ * What Bingo Night must never do: call a ball a phone could have seen
+ * coming, take a claim the balls called do not make, or hang with nobody
+ * able to end it. Whole games are played here through the same managed
+ * rules the platform runs on the host (SDK v2), ticked as the platform
+ * ticks them.
+ */
+import { readFileSync } from "node:fs";
 
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+// The rules alone: no document, no platform.
+new Function(readFileSync(new URL("./bingo-night-rules.js", import.meta.url), "utf8"))();
+const R = globalThis.bingoNightRules;
+const { FREE, LINES, CORNERS, SPEEDS, LOCKOUT_MS, SAME_MOMENT_MS, READY_MS, LAST_CALL_MS, colOf, callName, makeCard, cardFor, drawOrder, patternCells, madeWith, canDaub } = R;
+const manifest = JSON.parse(readFileSync(new URL("./game.json", import.meta.url), "utf8"));
+const TICK_MS = 1000 / manifest.tick;
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+let failures = 0;
+const check = (label, ok, detail = "") => {
+	console.log(`  ${ok ? "ok  " : "FAIL"} ${label}${ok || !detail ? "" : ` — ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+	if (!ok) failures++;
+};
 
-// Load rules
-const rulesCode = readFileSync(join(__dirname, 'bingo-night-rules.js'), 'utf8');
-eval(rulesCode);
+/** A game as the platform runs it: rules on the host, ticked at the manifest's rate. */
+function table({ people = ["me"], bots = 0, seed = 7, random = R.rngFrom(seed), host = people[0] ?? "host", speed, pattern, last = () => null } = {}) {
+	const seats = [...people.map((id) => ({ id, name: id.toUpperCase(), bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, name: `BOT${i + 1}`, bot: true }))];
+	const rules = R.bingo({ host: () => host, random, last });
+	rules.init({ seats, seed, match: 0 });
+	if (speed) rules.apply({ action: { speed }, by: host });
+	if (pattern) rules.apply({ action: { pattern }, by: host });
+	return {
+		rules,
+		start: () => rules.apply({ action: { start: 1 }, by: host }),
+		tick: (n = 1) => {
+			for (let k = 0; k < n; k++) rules.tick({ inputs: {}, dt: TICK_MS / 1000 });
+		},
+		/** Tick until `ok(view)` or `ms` of game time pass. */
+		until(ok, ms = 600_000, seat = people[0] ?? null) {
+			for (let t = 0; t < ms && !ok(rules.view({ seat })); t += TICK_MS) rules.tick({ inputs: {}, dt: TICK_MS / 1000 });
+			return rules.view({ seat });
+		},
+		claim: (by, k) => rules.apply({ action: { claim: { match: rules.view({ seat: by }).match, k } }, by }),
+		snap: () => rules.snapshot(),
+	};
+}
+/** The ball (its place in the draw) that first makes a line on `card`. */
+const lineAt = (card, pool) => Math.min(...LINES.map((l) => Math.max(...l.filter((i) => i !== FREE).map((i) => pool.indexOf(card[i])))));
 
-const {
-	COLUMNS,
-	COL_RANGES,
-	FREE_CELL,
-	PATTERNS,
-	SPEEDS,
-	generateCard,
-	colForNumber,
-	formatCall,
-	isCorner,
-	hasPattern,
-	getWinningLines,
-	isCalled,
-	rngFrom,
-} = globalThis.bingoNightRules;
+// ---------------------------------------------------------------------------
+console.log("\nthe cards");
 
-let passed = 0;
-let failed = 0;
+{
+	let bad = "";
+	for (let k = 0; k < 300 && !bad; k++) {
+		const card = makeCard(`t:${k}`);
+		if (card.length !== 25 || card[FREE] !== 0) bad = `card ${k}: ${card}`;
+		for (let i = 0; i < 25; i++) {
+			const c = i % 5;
+			if (i !== FREE && !(card[i] >= c * 15 + 1 && card[i] <= c * 15 + 15)) bad = `card ${k} cell ${i}: ${card[i]}`;
+		}
+		if (new Set(card.filter(Boolean)).size !== 24) bad = `card ${k} repeats a number`;
+	}
+	check("300 cards: each column five of its own fifteen (N four), no repeats, a free centre", !bad, bad);
+	check("a card is seeded: the same seed, game and seat give the same card", JSON.stringify(cardFor(9, 1, "a")) === JSON.stringify(cardFor(9, 1, "a")));
+	check("…each seat its own, and each game a new one", JSON.stringify(cardFor(9, 1, "a")) !== JSON.stringify(cardFor(9, 1, "b")) && JSON.stringify(cardFor(9, 1, "a")) !== JSON.stringify(cardFor(9, 2, "a")));
+	const seen = Array.from({ length: 5 }, () => new Set());
+	for (let k = 0; k < 400; k++) makeCard(`spread:${k}`).forEach((n, i) => n && seen[i % 5].add(n));
+	check("over many cards each column uses all fifteen of its numbers, and no others", seen.every((s, c) => s.size === 15 && [...s].every((n) => colOf(n) === c)));
+	check("balls are named by column: B7, I16, N45, G46, O75", ["B7", "I16", "N45", "G46", "O75"].join() === [7, 16, 45, 46, 75].map(callName).join());
+}
 
-function test(name, fn) {
-	try {
-		fn();
-		console.log(`✓ ${name}`);
-		passed++;
-	} catch (err) {
-		console.error(`✗ ${name}`);
-		console.error(`  ${err.message}`);
-		failed++;
+// ---------------------------------------------------------------------------
+console.log("\nthe patterns");
+
+{
+	const card = makeCard("patterns");
+	const covered = (cells) => (i) => cells.includes(i);
+	check("12 lines: five rows, five columns, two diagonals", LINES.length === 12 && LINES.every((l) => l.length === 5));
+	for (const [name, line] of [["a row", LINES[1]], ["a column", LINES[7]], ["a diagonal", LINES[10]], ["the other diagonal", LINES[11]]]) {
+		check(`any line: ${name} is a line`, JSON.stringify(patternCells("line", covered(line))) === JSON.stringify(line));
+	}
+	check("any line: the middle row needs only four (the free centre)", !!patternCells("line", covered([10, 11, 13, 14])));
+	check("any line: four of a row is not a line", patternCells("line", covered([0, 1, 2, 3])) === null);
+	check("any line: the four corners are not a line", patternCells("line", covered(CORNERS)) === null);
+	check("four corners: the corners alone", JSON.stringify(patternCells("corners", covered(CORNERS))) === JSON.stringify(CORNERS));
+	check("four corners: three corners and a line are not", patternCells("corners", covered([0, 4, 20, 5, 6, 7, 8, 9])) === null && patternCells("corners", covered([...LINES[0], 20])) === null);
+	const all = Array.from({ length: 25 }, (_, i) => i).filter((i) => i !== FREE);
+	check("full house: all 24 numbers", patternCells("full", covered(all))?.length === 25);
+	check("full house: 23 of them are not", patternCells("full", covered(all.slice(1))) === null);
+	check("full house: four lines are not", patternCells("full", covered([...LINES[0], ...LINES[4], ...LINES[5], ...LINES[9]])) === null);
+	const row = LINES[0].map((i) => card[i]);
+	check("a pattern is made by the balls called (the card's numbers)", !!madeWith(card, new Set(row), "line") && madeWith(card, new Set(row.slice(1)), "line") === null);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe caller");
+
+{
+	const order = drawOrder(123);
+	check("the draw is all 75 balls, each once", order.length === 75 && new Set(order).size === 75 && order.every((n) => n >= 1 && n <= 75));
+	check("the draw is seeded by the host's own draw seed", JSON.stringify(drawOrder(123)) === JSON.stringify(order) && JSON.stringify(drawOrder(124)) !== JSON.stringify(order));
+
+	const g = table({ people: ["me"], speed: "normal" });
+	g.start();
+	const pool = g.snap().pool;
+	let v = g.rules.view({ seat: "me" });
+	check("dealt: no ball yet, my card in my view", v.phase === "play" && v.called.length === 0 && v.card?.length === 25);
+	g.tick(Math.floor((READY_MS - 1) / TICK_MS));
+	check("a moment to look at the card before the first ball", g.rules.view({ seat: "me" }).called.length === 0);
+	v = g.until((x) => x.called.length === 1);
+	check("then the first ball", v.called.length === 1 && v.called[0] === pool[0]);
+	const t1 = g.snap().t;
+	v = g.until((x) => x.called.length === 2);
+	check(`…and one every ${SPEEDS.normal.ms / 1000} s at normal speed`, Math.abs(g.snap().t - t1 - SPEEDS.normal.ms) <= TICK_MS);
+	v = g.until((x) => x.called.length === 10);
+	check("balls are called in the draw's order", JSON.stringify(v.called) === JSON.stringify(pool.slice(0, 10)));
+
+	// No phone ever sees a ball to come: the view carries what has been called and nothing of the draw.
+	const keys = Object.keys(v).sort().join();
+	check("the view has no draw, no seed, no other card, no bot's daubs", !/pool|seed|draw|cards|daubs|due|nextAt|lockUntil/.test(keys), keys);
+	const text = JSON.stringify(v);
+	check("no run of balls to come anywhere in the view", !text.includes(pool.slice(v.called.length, v.called.length + 2).join(",")));
+	const a = table({ people: ["me", "you"] });
+	a.start();
+	const mine = a.rules.view({ seat: "me" });
+	check("my view holds my card and not yours", JSON.stringify(mine.card) === JSON.stringify(a.snap().cards.me) && !JSON.stringify(mine).includes(a.snap().cards.you.join(",")));
+	check("a spectator gets no card", a.rules.view({ seat: null }).card === null);
+	// The same seed, a different draw: the balls are not derived from anything a phone holds.
+	const b1 = table({ people: ["me"], seed: 5, random: R.rngFrom(1) });
+	const b2 = table({ people: ["me"], seed: 5, random: R.rngFrom(2) });
+	b1.start();
+	b2.start();
+	check("the same run seed gives the same card but not the same draw", JSON.stringify(b1.snap().cards.me) === JSON.stringify(b2.snap().cards.me) && JSON.stringify(b1.snap().pool) !== JSON.stringify(b2.snap().pool));
+
+	for (const [speed, { ms }] of Object.entries(SPEEDS)) {
+		const s = table({ people: ["me"], speed });
+		s.start();
+		s.until((x) => x.called.length === 1);
+		const at = s.snap().t;
+		s.until((x) => x.called.length === 2);
+		check(`${speed}: a ball every ${ms / 1000} s`, Math.abs(s.snap().t - at - ms) <= TICK_MS);
 	}
 }
 
-function assert(cond, msg) {
-	if (!cond) throw new Error(msg || 'Assertion failed');
+// ---------------------------------------------------------------------------
+console.log("\ndaubing");
+
+{
+	const card = makeCard("daub");
+	const called = new Set([card[0], card[7]]);
+	check("a called number can be daubed", canDaub(card, called, 0) && canDaub(card, called, 7));
+	check("an uncalled number cannot", !canDaub(card, called, 1));
+	check("nor the free centre, nor off the card", !canDaub(card, new Set([0]), FREE) && !canDaub(card, called, 25) && !canDaub(card, called, -1));
+	const g = table({ people: ["me"] });
+	g.start();
+	check("the host takes no daubs: a claim is judged on the balls called", typeof g.rules.apply({ action: { daub: 3 }, by: "me" }) === "string");
 }
 
-function assertEq(a, b, msg) {
-	if (a !== b) throw new Error(msg || `Expected ${b} but got ${a}`);
+// ---------------------------------------------------------------------------
+console.log("\nclaims");
+
+{
+	const g = table({ people: ["me", "you"], speed: "fast" });
+	g.start();
+	g.until((x) => x.called.length === 3);
+	check("a false claim is taken (the host finds it false)", g.claim("me", 1) === undefined);
+	let v = g.rules.view({ seat: "me" });
+	check("…a foul, and a lockout everyone sees", v.fouls.me === 1 && v.locked.me === true && g.rules.view({ seat: "you" }).locked.me === true && v.seen === 1);
+	check("…and the game goes on", v.phase === "play" && !Object.keys(v.claimed).length);
+	check("a claim while locked out is refused", typeof g.claim("me", 2) === "string" && g.rules.view({ seat: "me" }).fouls.me === 1);
+	g.tick(Math.ceil(LOCKOUT_MS / TICK_MS));
+	v = g.rules.view({ seat: "me" });
+	check(`the lockout ends after ${LOCKOUT_MS / 1000} s`, !v.locked.me);
+	check("the same claim resent (a lost reply, a new host) is taken once", g.claim("me", 1) === undefined && g.rules.view({ seat: "me" }).fouls.me === 1);
+	check("a claim for another game is refused", typeof g.rules.apply({ action: { claim: { match: 99, k: 5 } }, by: "me" }) === "string");
+	check("a stranger's claim is refused", typeof g.rules.apply({ action: { claim: { match: v.match, k: 9 } }, by: "nobody" }) === "string");
 }
 
-function assertDeepEq(a, b, msg) {
-	if (JSON.stringify(a) !== JSON.stringify(b)) {
-		throw new Error(msg || `Expected ${JSON.stringify(b)} but got ${JSON.stringify(a)}`);
+{
+	// A good claim ends it; it stands on the balls called, whatever was daubed.
+	let seed = 1;
+	let g;
+	let cards;
+	let pool;
+	for (; seed < 50; seed++) {
+		g = table({ people: ["me", "you"], speed: "fast", seed });
+		g.start();
+		({ cards, pool } = g.snap());
+		if (lineAt(cards.you, pool) > lineAt(cards.me, pool) + 2) break;
 	}
+	const at = lineAt(cards.me, pool); // the index of the ball that makes my line
+	g.until((x) => x.called.length === at);
+	check("one ball short of my first line: a claim is false", g.claim("me", 1) === undefined && g.rules.view({ seat: "me" }).fouls.me === 1);
+	g.until((x) => !x.locked.me);
+	g.until((x) => x.called.length === at + 1 || x.phase !== "play");
+	const n = g.rules.view({ seat: "me" }).called.length;
+	check("later, the balls make it, and the claim is good", g.claim("me", 2) === undefined && g.rules.view({ seat: "me" }).claimed.me === n);
+	g.tick(Math.ceil(SAME_MOMENT_MS / TICK_MS) + 2);
+	const v = g.rules.view({ seat: "me" });
+	check("no more balls once a good claim is in; then it is over", v.phase === "over" && v.called.length === n && JSON.stringify(v.winners) === '["me"]');
+	const r = g.rules.result();
+	check("the first good claim wins, the others share the next place", JSON.stringify(r.ranking) === '[["me"],["you"]]' && r.kind === "ffa" && !("scores" in r), r);
+	check("the winners' cards and patterns are in the view at the end", JSON.stringify(v.wins.me.card) === JSON.stringify(cards.me) && v.wins.me.cells.length === 5 && v.wins.me.cells.every((i) => i === FREE || v.called.includes(cards.me[i])));
+	check("…and the winning ball in the details", r.details.some((d) => d.label === "Winning ball" && d.value === `${callName(v.called[n - 1])}, call ${n}`), r.details);
+	check("…and the false call", r.details.some((d) => d.label === "False calls" && d.value === "ME ×1"), r.details);
+	check("a claim after the end is refused", typeof g.claim("you", 1) === "string");
 }
 
-// ============================================================= tests
-
-console.log('\n=== Bingo Night Tests ===\n');
-
-// Column ranges
-test('B column is 1-15', () => {
-	assertEq(COL_RANGES[0].min, 1);
-	assertEq(COL_RANGES[0].max, 15);
-});
-
-test('I column is 16-30', () => {
-	assertEq(COL_RANGES[1].min, 16);
-	assertEq(COL_RANGES[1].max, 30);
-});
-
-test('N column is 31-45', () => {
-	assertEq(COL_RANGES[2].min, 31);
-	assertEq(COL_RANGES[2].max, 45);
-});
-
-test('G column is 46-60', () => {
-	assertEq(COL_RANGES[3].min, 46);
-	assertEq(COL_RANGES[3].max, 60);
-});
-
-test('O column is 61-75', () => {
-	assertEq(COL_RANGES[4].min, 61);
-	assertEq(COL_RANGES[4].max, 75);
-});
-
-// Column for number
-test('colForNumber(7) = B', () => {
-	assertEq(colForNumber(7), 'B');
-});
-
-test('colForNumber(22) = I', () => {
-	assertEq(colForNumber(22), 'I');
-});
-
-test('colForNumber(38) = N', () => {
-	assertEq(colForNumber(38), 'N');
-});
-
-test('colForNumber(52) = G', () => {
-	assertEq(colForNumber(52), 'G');
-});
-
-test('colForNumber(70) = O', () => {
-	assertEq(colForNumber(70), 'O');
-});
-
-// Format call
-test('formatCall(7) = B7', () => {
-	assertEq(formatCall(7), 'B7');
-});
-
-test('formatCall(22) = I22', () => {
-	assertEq(formatCall(22), 'I22');
-});
-
-test('formatCall(75) = O75', () => {
-	assertEq(formatCall(75), 'O75');
-});
-
-// Card generation
-test('generateCard returns 25 numbers', () => {
-	const card = generateCard(12345);
-	assertEq(card.length, 25);
-});
-
-test('center cell is 0 (free)', () => {
-	const card = generateCard(12345);
-	assertEq(card[FREE_CELL], 0);
-});
-
-test('B column numbers are 1-15', () => {
-	const card = generateCard(12345);
-	for (let row = 0; row < 5; row++) {
-		const num = card[row * 5 + 0]; // B column
-		if (num !== 0) {
-			assert(num >= 1 && num <= 15, `B column number ${num} out of range`);
-		}
-	}
-});
-
-test('I column numbers are 16-30', () => {
-	const card = generateCard(12345);
-	for (let row = 0; row < 5; row++) {
-		const num = card[row * 5 + 1]; // I column
-		if (num !== 0) {
-			assert(num >= 16 && num <= 30, `I column number ${num} out of range`);
-		}
-	}
-});
-
-test('N column numbers are 31-45 (excluding center)', () => {
-	const card = generateCard(12345);
-	for (let row = 0; row < 5; row++) {
-		const idx = row * 5 + 2; // N column
-		if (idx !== FREE_CELL) {
-			const num = card[idx];
-			assert(num >= 31 && num <= 45, `N column number ${num} out of range`);
-		}
-	}
-});
-
-test('G column numbers are 46-60', () => {
-	const card = generateCard(12345);
-	for (let row = 0; row < 5; row++) {
-		const num = card[row * 5 + 3]; // G column
-		if (num !== 0) {
-			assert(num >= 46 && num <= 60, `G column number ${num} out of range`);
-		}
-	}
-});
-
-test('O column numbers are 61-75', () => {
-	const card = generateCard(12345);
-	for (let row = 0; row < 5; row++) {
-		const num = card[row * 5 + 4]; // O column
-		if (num !== 0) {
-			assert(num >= 61 && num <= 75, `O column number ${num} out of range`);
-		}
-	}
-});
-
-test('no duplicates in columns', () => {
-	for (let col = 0; col < 5; col++) {
-		const nums = [];
-		for (let row = 0; row < 5; row++) {
-			const idx = row * 5 + col;
-			if (idx !== FREE_CELL) {
-				nums.push(generateCard(12345)[idx]);
-			}
-		}
-		const unique = new Set(nums);
-		assertEq(unique.size, nums.length, `Duplicate in column ${col}`);
-	}
-});
-
-// Seeded determinism
-test('same seed produces same card', () => {
-	const card1 = generateCard(99999);
-	const card2 = generateCard(99999);
-	assertDeepEq(card1, card2);
-});
-
-test('different seeds produce different cards', () => {
-	const card1 = generateCard(11111);
-	const card2 = generateCard(22222);
-	assert(card1.some((n, i) => n !== card2[i]), 'Cards should differ');
-});
-
-// Corner detection
-test('isCorner(0) = true', () => {
-	assert(isCorner(0));
-});
-
-test('isCorner(4) = true', () => {
-	assert(isCorner(4));
-});
-
-test('isCorner(20) = true', () => {
-	assert(isCorner(20));
-});
-
-test('isCorner(24) = true', () => {
-	assert(isCorner(24));
-});
-
-test('isCorner(12) = false', () => {
-	assert(!isCorner(12));
-});
-
-test('isCorner(1) = false', () => {
-	assert(!isCorner(1));
-});
-
-// Pattern: four-corners
-test('four-corners: all corners daubed = win', () => {
-	const daubed = new Array(25).fill(false);
-	daubed[0] = true;
-	daubed[4] = true;
-	daubed[20] = true;
-	daubed[24] = true;
-	assert(hasPattern(null, daubed, 'four-corners'));
-});
-
-test('four-corners: one corner missing = no win', () => {
-	const daubed = new Array(25).fill(false);
-	daubed[0] = true;
-	daubed[4] = true;
-	daubed[20] = true;
-	// Missing 24
-	assert(!hasPattern(null, daubed, 'four-corners'));
-});
-
-// Pattern: full-house
-test('full-house: all daubed = win', () => {
-	const daubed = new Array(25).fill(true);
-	assert(hasPattern(null, daubed, 'full-house'));
-});
-
-test('full-house: one non-free cell missing = no win', () => {
-	const daubed = new Array(25).fill(true);
-	daubed[0] = false;
-	assert(!hasPattern(null, daubed, 'full-house'));
-});
-
-test('full-house: free cell not required', () => {
-	const daubed = new Array(25).fill(true);
-	daubed[FREE_CELL] = false; // Should still count as daubed
-	assert(hasPattern(null, daubed, 'full-house'));
-});
-
-// Pattern: any-line
-test('any-line: top row daubed = win', () => {
-	const daubed = new Array(25).fill(false);
-	for (let i = 0; i < 5; i++) daubed[i] = true;
-	assert(hasPattern(null, daubed, 'any-line'));
-});
-
-test('any-line: middle column daubed = win', () => {
-	const daubed = new Array(25).fill(false);
-	for (let row = 0; row < 5; row++) daubed[row * 5 + 2] = true;
-	assert(hasPattern(null, daubed, 'any-line'));
-});
-
-test('any-line: main diagonal daubed = win', () => {
-	const daubed = new Array(25).fill(false);
-	daubed[0] = true;
-	daubed[6] = true;
-	daubed[12] = true; // free
-	daubed[18] = true;
-	daubed[24] = true;
-	assert(hasPattern(null, daubed, 'any-line'));
-});
-
-test('any-line: anti-diagonal daubed = win', () => {
-	const daubed = new Array(25).fill(false);
-	daubed[4] = true;
-	daubed[8] = true;
-	daubed[12] = true; // free
-	daubed[16] = true;
-	daubed[20] = true;
-	assert(hasPattern(null, daubed, 'any-line'));
-});
-
-test('any-line: not enough = no win', () => {
-	const daubed = new Array(25).fill(false);
-	for (let i = 0; i < 4; i++) daubed[i] = true; // Only 4 in row
-	assert(!hasPattern(null, daubed, 'any-line'));
-});
-
-// Winning lines
-test('getWinningLines returns correct lines for full row', () => {
-	const daubed = new Array(25).fill(false);
-	for (let i = 0; i < 5; i++) daubed[i] = true;
-	const lines = getWinningLines(null, daubed, 'any-line');
-	assert(lines.some(l => l[0] === 0 && l[1] === 1 && l[2] === 2 && l[3] === 3 && l[4] === 4));
-});
-
-test('getWinningLines returns corner line for four-corners', () => {
-	const daubed = new Array(25).fill(false);
-	daubed[0] = daubed[4] = daubed[20] = daubed[24] = true;
-	const lines = getWinningLines(null, daubed, 'four-corners');
-	assert(lines.length >= 1);
-	assert(lines[0].includes(0) && lines[0].includes(4) && lines[0].includes(20) && lines[0].includes(24));
-});
-
-// isCalled
-test('isCalled finds called number', () => {
-	const calledSet = new Set([7, 22, 38]);
-	assert(isCalled(7, calledSet));
-	assert(isCalled(22, calledSet));
-	assert(isCalled(38, calledSet));
-});
-
-test('isCalled rejects uncalled number', () => {
-	const calledSet = new Set([7, 22, 38]);
-	assert(!isCalled(1, calledSet));
-	assert(!isCalled(50, calledSet));
-});
-
-// Speeds
-test('SPEEDS has slow, normal, fast', () => {
-	assert(SPEEDS.slow != null);
-	assert(SPEEDS.normal != null);
-	assert(SPEEDS.fast != null);
-});
-
-// ============================================================= summary
-
-console.log('\n=== Summary ===\n');
-console.log(`Passed: ${passed}`);
-console.log(`Failed: ${failed}`);
-
-if (failed > 0) {
-	console.log('\n❌ Some tests failed');
-	process.exit(1);
-} else {
-	console.log('\n✅ All tests passed!');
-	process.exit(0);
+{
+	// Claims at the same moment share; one after the moment does not.
+	const g = table({ people: ["a", "b", "c"], speed: "fast", pattern: "full" });
+	g.start();
+	g.until((x) => x.called.length === 75 || x.phase !== "play");
+	const { cards, called } = g.snap();
+	check("after 75 balls every card is a full house", ["a", "b", "c"].every((id) => !!madeWith(cards[id], new Set(called), "full")));
+	g.claim("a", 1);
+	g.tick(2); // a moment later: inside SAME_MOMENT_MS
+	g.claim("b", 1);
+	g.tick(Math.ceil(SAME_MOMENT_MS / TICK_MS) + 1);
+	const v = g.rules.view({ seat: "c" });
+	check("two good claims within the moment share the win", v.phase === "over" && JSON.stringify(v.winners) === '["a","b"]', v.winners);
+	check("…and a claim after it is too late", typeof g.claim("c", 1) === "string");
+	const r = g.rules.result();
+	check("…ranked [[a, b], [c]], shared in their seat facts", JSON.stringify(r.ranking) === '[["a","b"],["c"]]' && r.seatFacts.a.shared === true && r.seatFacts.c.won === false);
 }
+
+// ---------------------------------------------------------------------------
+console.log("\nthe end of the balls");
+
+{
+	const g = table({ people: ["a", "b"], speed: "fast" });
+	g.start();
+	let v = g.until((x) => x.called.length === 75);
+	check("all 75 balls are called, once each", new Set(v.called).size === 75 && v.lastCall);
+	v = g.until((x) => x.phase !== "play", LAST_CALL_MS - TICK_MS * 2);
+	check(`nobody claims: the caller waits ${LAST_CALL_MS / 1000} s after the last ball`, v.phase === "play");
+	v = g.until((x) => x.phase !== "play", TICK_MS * 4);
+	const r = g.rules.result();
+	check("…then it is over: NO BINGO, a draw", v.phase === "over" && r.title === "NO BINGO" && JSON.stringify(r.ranking) === '[["a","b"]]', r);
+	const solo = table({ people: ["me"], speed: "fast" });
+	solo.start();
+	solo.until((x) => x.phase !== "play");
+	const rs = solo.rules.result();
+	check("alone and no claim: NO BINGO, and not a win (an empty first place)", rs.title === "NO BINGO" && JSON.stringify(rs.ranking) === '[[],["me"]]');
+	const w = table({ people: ["a", "b"], speed: "fast" });
+	w.start();
+	w.until((x) => x.called.length === 75);
+	w.tick(3);
+	w.claim("b", 1);
+	w.until((x) => x.phase !== "play");
+	check("a claim in the wait after the last ball still wins", JSON.stringify(w.rules.result().ranking) === '[["b"],["a"]]');
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe bots");
+
+/** A game of bots (dealt by a host who is not playing) to its end, watching every bot daub. */
+function botGame({ bots = 4, people = [], seed = 3, pattern = "line", speed = "normal" } = {}) {
+	const g = table({ people, bots, seed, host: "host", pattern, speed });
+	g.start();
+	const { cards } = g.snap();
+	const badDaub = [];
+	const lags = [];
+	let was = {};
+	const calledAt = {};
+	for (let steps = 0; g.rules.view({ seat: null }).phase === "play" && steps < 200_000; steps++) {
+		g.tick();
+		const s = g.snap();
+		for (const n of s.called) if (!(n in calledAt)) calledAt[n] = s.t;
+		for (const [id, d] of Object.entries(s.daubs)) {
+			d.forEach((on, i) => {
+				if (!on || was[id]?.[i]) return;
+				if (!s.called.includes(cards[id][i])) badDaub.push(`${id} ${i}`);
+				else lags.push(s.t - calledAt[cards[id][i]]);
+			});
+		}
+		was = JSON.parse(JSON.stringify(s.daubs));
+	}
+	return { g, v: g.rules.view({ seat: null }), r: g.rules.result(), badDaub, lags, cards, s: g.snap() };
+}
+
+{
+	const { v, r, badDaub, lags, s } = botGame({ bots: 4 });
+	check("bots only: the game reaches a result", v.phase === "over" && r?.ranking?.[0]?.length >= 1 && r.ranking[0].every((id) => id.startsWith("bot_")), r?.ranking);
+	check("a bot daubs only numbers called, on its own card", lags.length > 5 && !badDaub.length, badDaub.slice(0, 4));
+	const lo = Math.min(...lags);
+	const avg = lags.reduce((a, b) => a + b, 0) / lags.length;
+	check(`a bot daubs at a person's pace (at least ${Math.round(lo)} ms, ${Math.round(avg)} on average)`, lo >= 600 && avg >= 900 && avg <= 2800, { lo, avg });
+	const w = r.ranking[0][0];
+	check("a bot claims only with the pattern daubed and made by the balls", !!patternCells("line", (i) => !!s.daubs[w][i]) && !!madeWith(s.cards[w], new Set(s.called), "line"));
+	check("bots never foul", !Object.keys(s.fouls).length);
+}
+
+{
+	// How late a bot claims: balls between the one that made its line and its claim.
+	const late = [];
+	for (let k = 0; k < 30; k++) {
+		const { s, cards } = botGame({ bots: 1, seed: 100 + k, speed: "normal" });
+		if (!s.claims.bot_1) continue;
+		late.push(s.claims.bot_1.calls - 1 - lineAt(cards.bot_1, s.pool));
+	}
+	check(`at normal speed a bot claims on the ball that made its line, sometimes a ball or two late (${late.join(" ")})`, late.length === 30 && late.every((d) => d >= 0 && d <= 3) && late.filter((d) => d === 0).length >= 15 && late.some((d) => d > 0));
+}
+
+for (const pattern of ["corners", "full"]) {
+	const { v, r } = botGame({ bots: 3, pattern, speed: "fast", seed: 11 });
+	check(`bots only, ${R.PATTERNS[pattern].label.toLowerCase()}: a result`, v.phase === "over" && r.ranking[0].length >= 1 && r.details[0].value === R.PATTERNS[pattern].label);
+}
+
+{
+	const { r } = botGame({ bots: 1, people: ["me"], seed: 21 });
+	check("a person who never claims loses to the bot", JSON.stringify(r.ranking) === '[["bot_1"],["me"]]', r.ranking);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nleaving, and the heir");
+
+{
+	const g = table({ people: ["me", "you"], bots: 1, speed: "fast", seed: 31 });
+	g.start();
+	g.until((x) => x.called.length === 4);
+	check("a player leaves: taken once", g.rules.leave({ seat: "you" }) === true && g.rules.leave({ seat: "you" }) === false);
+	check("…the game goes on without them", g.rules.view({ seat: "me" }).phase === "play" && g.rules.view({ seat: "me" }).left.you === true);
+	check("…and they claim no more", typeof g.claim("you", 1) === "string");
+	g.until((x) => x.phase !== "play");
+	const r = g.rules.result();
+	check("…placed last", r.ranking.at(-1).length === 1 && r.ranking.at(-1)[0] === "you", r.ranking);
+	const b = table({ people: ["me"], bots: 2, speed: "fast" });
+	b.start();
+	b.until((x) => x.called.length === 2);
+	b.rules.leave({ seat: "bot_1" });
+	const before = JSON.stringify(b.snap().daubs.bot_1);
+	b.until((x) => x.called.length === 40 || x.phase !== "play");
+	check("a bot that left daubs and claims no more", JSON.stringify(b.snap().daubs.bot_1) === before && !b.snap().claims.bot_1);
+	const all = table({ people: ["a", "b"], speed: "fast" });
+	all.start();
+	all.rules.leave({ seat: "a" });
+	all.rules.leave({ seat: "b" });
+	check("everyone gone: it ends", all.rules.view({ seat: null }).phase === "over");
+}
+
+{
+	// The host leaves mid-game: the heir carries on the caller, the cards and the bots.
+	const g = table({ people: ["me", "you"], bots: 2, speed: "normal", seed: 41 });
+	g.start();
+	g.until((x) => x.called.length === 6);
+	g.claim("you", 1); // a false claim: its lockout and its count travel too
+	const snap = JSON.parse(JSON.stringify(g.snap()));
+	const heir = R.bingo({ host: () => "you", random: R.rngFrom(77) });
+	heir.restore({ snapshot: snap });
+	const a = g.rules.view({ seat: "you" });
+	const b = heir.view({ seat: "you" });
+	check("the heir's view is the host's: the card, the balls, the lockout", JSON.stringify(a) === JSON.stringify(b));
+	check("…and a claim the old host took is not taken again", heir.apply({ action: { claim: { match: b.match, k: 1 } }, by: "you" }) === undefined && heir.view({ seat: "you" }).fouls.you === 1);
+	let n = 0;
+	while (heir.view({ seat: "me" }).called.length < 12 && n++ < 10_000) heir.tick({ inputs: {}, dt: TICK_MS / 1000 });
+	check("…the heir calls on, in the same order", JSON.stringify(heir.view({ seat: "me" }).called) === JSON.stringify(snap.pool.slice(0, 12)));
+	while (heir.view({ seat: "me" }).phase === "play" && n++ < 100_000) heir.tick({ inputs: {}, dt: TICK_MS / 1000 });
+	check("…and the game reaches its end on the heir, its bots claiming", heir.view({ seat: "me" }).phase === "over" && heir.result()?.ranking[0].some((id) => id.startsWith("bot_")));
+
+	const clockOn = (lag) => {
+		const h = R.bingo({ host: () => "you" });
+		h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snap)), takenAt: Date.now() - lag } });
+		return h.snapshot().t - snap.t;
+	};
+	check("a takeover 3 s after the copy: the caller's clock is 3 s on (takenAt)", Math.abs(clockOn(3000) - 3000) < 200, String(clockOn(3000)));
+	check("an hour-old copy adds at most a minute", Math.abs(clockOn(3_600_000) - 60_000) < 200);
+	const h = R.bingo({ host: () => "you" });
+	h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snap)), takenAt: Date.now() - 6000 } });
+	const was = h.view({ seat: "me" }).called.length;
+	h.tick({ inputs: {}, dt: TICK_MS / 1000 });
+	check("…so a ball overdue on the heir is called on its first tick, and only one", h.view({ seat: "me" }).called.length === was + 1);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe setup only the first time");
+
+{
+	const seats = [{ id: "me", bot: false }, { id: "bot_2", bot: true }];
+	const rules = R.bingo({ host: () => "me" });
+	rules.init({ seats, seed: 30, match: 0 });
+	let v = rules.view({ seat: "me" });
+	check("a first game opens on the setup, at normal speed and any line", v.phase === "setup" && v.speed === "normal" && v.pattern === "line");
+	check("only the host sets up or deals", typeof rules.apply({ action: { speed: "fast" }, by: "bot_2" }) === "string" && typeof rules.apply({ action: { start: 1 }, by: "bot_2" }) === "string");
+	check("no such speed or pattern", typeof rules.apply({ action: { speed: "warp" }, by: "me" }) === "string" && typeof rules.apply({ action: { pattern: "x" }, by: "me" }) === "string");
+	rules.apply({ action: { speed: "fast", pattern: "corners" }, by: "me" });
+	check("the next game cannot be picked before the end", typeof rules.setNext({ speed: "slow" }) === "string");
+	rules.apply({ action: { start: 1 }, by: "me" });
+	check("dealt on the host's choices", rules.view({ seat: "me" }).speed === "fast" && rules.view({ seat: "me" }).pattern === "corners");
+	check("the choices are fixed once dealt", typeof rules.apply({ action: { speed: "slow" }, by: "me" }) === "string");
+	const first = rules.view({ seat: "me" });
+	rules.leave({ seat: "me" });
+	rules.leave({ seat: "bot_2" });
+	check("at the end, the next game is this one's choices", JSON.stringify(rules.nextGame()) === JSON.stringify({ speed: "fast", pattern: "corners" }));
+	rules.init({ seats, seed: 30, match: 1 });
+	v = rules.view({ seat: "me" });
+	check("PLAY AGAIN deals at once, on the same choices, a new card", v.phase === "play" && v.speed === "fast" && v.pattern === "corners" && v.match === first.match + 1 && JSON.stringify(v.card) !== JSON.stringify(first.card));
+	rules.leave({ seat: "me" });
+	rules.leave({ seat: "bot_2" });
+	check("CHANGE refuses what is not a choice", typeof rules.setNext({ speed: "warp" }) === "string");
+	rules.setNext({ speed: "slow" });
+	rules.setNext({ pattern: "full" });
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ speed: "slow", pattern: "full" }));
+	rules.init({ seats, seed: 30, match: 2 });
+	v = rules.view({ seat: "me" });
+	check("…and PLAY AGAIN deals it", v.phase === "play" && v.speed === "slow" && v.pattern === "full");
+	const fresh = R.bingo({ host: () => "me", last: () => ({ speed: "slow", pattern: "corners" }) });
+	fresh.init({ seats, seed: 33, match: 0 });
+	check("a fresh mount opens on the setup again, with the phone's last choices", fresh.view({ seat: "me" }).phase === "setup" && fresh.view({ seat: "me" }).speed === "slow" && fresh.view({ seat: "me" }).pattern === "corners");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe result");
+
+{
+	const g = table({ people: ["me"], speed: "fast" });
+	g.start();
+	const { cards, pool } = g.snap();
+	const at = lineAt(cards.me, pool);
+	g.until((x) => x.called.length === at + 1);
+	g.claim("me", 1);
+	g.until((x) => x.phase !== "play");
+	const r = g.rules.result();
+	check(`alone: BINGO IN ${at + 1} CALLS, a win, no score ("Best score")`, r.title === `BINGO IN ${at + 1} CALLS` && JSON.stringify(r.ranking) === '[["me"]]' && !("scores" in r));
+	check("always the manifest's kind, ffa (the arcade's Worker takes no other)", r.kind === manifest.kind && manifest.kind === "ffa");
+	check("seat facts for the records: won, calls, fouls", r.seatFacts.me.won === true && r.seatFacts.me.calls === at + 1 && r.seatFacts.me.fouls === 0);
+	check("facts: pattern and speed", r.facts.pattern === "line" && r.facts.speed === "fast");
+	check("at most eight details, short", r.details.length <= 8 && r.details.every((d) => d.label.length <= 32 && String(d.value).length <= 40));
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe manifest");
+
+check("ticking, with views at the tick", Number.isInteger(manifest.tick) && manifest.tick >= 2 && manifest.viewRate === manifest.tick);
+check("seats 1–8, with bots", manifest.seats.min === 1 && manifest.seats.max === 8 && manifest.bots === true);
+check("no platform options: the setup is the game's own, the first time only", !manifest.options);
+check("keeps the preview's name", manifest.preview === "preview.gif");
+
+console.log(failures ? `\n${failures} failing` : "\nall passing");
+process.exit(failures ? 1 : 0);
