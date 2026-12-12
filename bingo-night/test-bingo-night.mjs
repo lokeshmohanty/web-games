@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 // The rules alone: no document, no platform.
 new Function(readFileSync(new URL("./bingo-night-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.bingoNightRules;
-const { FREE, LINES, CORNERS, SPEEDS, LOCKOUT_MS, SAME_MOMENT_MS, READY_MS, LAST_CALL_MS, colOf, callName, makeCard, cardFor, drawOrder, patternCells, madeWith, canDaub } = R;
+const { FREE, LINES, CORNERS, SPEEDS, LOCKOUT_MS, SAME_MOMENT_MS, READY_MS, LAST_CALL_MS, colOf, callName, makeCard, cardFor, drawNext, patternCells, madeWith, lastOf, canDaub } = R;
 const manifest = JSON.parse(readFileSync(new URL("./game.json", import.meta.url), "utf8"));
 const TICK_MS = 1000 / manifest.tick;
 
@@ -43,12 +43,13 @@ function table({ people = ["me"], bots = 0, seed = 7, random = R.rngFrom(seed), 
 			for (let t = 0; t < ms && !ok(rules.view({ seat })); t += TICK_MS) rules.tick({ inputs: {}, dt: TICK_MS / 1000 });
 			return rules.view({ seat });
 		},
-		claim: (by, k) => rules.apply({ action: { claim: { match: rules.view({ seat: by }).match, k } }, by }),
+		/** A claim by `by`, numbered `k`, on the first `n` balls (by default all those called). */
+		claim: (by, k, n = rules.snapshot().called.length) => rules.apply({ action: { claim: { match: rules.view({ seat: by }).match, k, n } }, by }),
 		snap: () => rules.snapshot(),
 	};
 }
-/** The ball (its place in the draw) that first makes a line on `card`. */
-const lineAt = (card, pool) => Math.min(...LINES.map((l) => Math.max(...l.filter((i) => i !== FREE).map((i) => pool.indexOf(card[i])))));
+/** The place in `called` of the ball that first made `pattern` on `card` (-1: not made). */
+const madeAt = (card, called, pattern = "line") => called.findIndex((_, j) => !!madeWith(card, new Set(called.slice(0, j + 1)), pattern));
 
 // ---------------------------------------------------------------------------
 console.log("\nthe cards");
@@ -100,30 +101,30 @@ console.log("\nthe patterns");
 console.log("\nthe caller");
 
 {
-	const order = drawOrder(123);
-	check("the draw is all 75 balls, each once", order.length === 75 && new Set(order).size === 75 && order.every((n) => n >= 1 && n <= 75));
-	check("the draw is seeded by the host's own draw seed", JSON.stringify(drawOrder(123)) === JSON.stringify(order) && JSON.stringify(drawOrder(124)) !== JSON.stringify(order));
+	const left = drawNext([1, 2, 3], () => 0.999);
+	check("a ball is drawn from those not called yet", left === 75 && drawNext([5], () => 0) === 1 && drawNext(Array.from({ length: 74 }, (_, i) => i + 2), Math.random) === 1);
+	check("…and none once all 75 are out", drawNext(Array.from({ length: 75 }, (_, i) => i + 1), Math.random) === null);
 
 	const g = table({ people: ["me"], speed: "normal" });
 	g.start();
-	const pool = g.snap().pool;
 	let v = g.rules.view({ seat: "me" });
 	check("dealt: no ball yet, my card in my view", v.phase === "play" && v.called.length === 0 && v.card?.length === 25);
 	g.tick(Math.floor((READY_MS - 1) / TICK_MS));
 	check("a moment to look at the card before the first ball", g.rules.view({ seat: "me" }).called.length === 0);
 	v = g.until((x) => x.called.length === 1);
-	check("then the first ball", v.called.length === 1 && v.called[0] === pool[0]);
+	check("then the first ball", v.called.length === 1 && v.called[0] >= 1 && v.called[0] <= 75);
 	const t1 = g.snap().t;
 	v = g.until((x) => x.called.length === 2);
 	check(`…and one every ${SPEEDS.normal.ms / 1000} s at normal speed`, Math.abs(g.snap().t - t1 - SPEEDS.normal.ms) <= TICK_MS);
 	v = g.until((x) => x.called.length === 10);
-	check("balls are called in the draw's order", JSON.stringify(v.called) === JSON.stringify(pool.slice(0, 10)));
+	check("ten balls, all different", new Set(v.called).size === 10);
+	// The balls to come exist nowhere: each is drawn when it is called.
+	const snapKeys = Object.keys(g.snap()).join();
+	check("the host's state (and so the heir's copy) holds no draw order and no draw seed", !/pool|draw/.test(snapKeys), snapKeys);
 
 	// No phone ever sees a ball to come: the view carries what has been called and nothing of the draw.
 	const keys = Object.keys(v).sort().join();
 	check("the view has no draw, no seed, no other card, no bot's daubs", !/pool|seed|draw|cards|daubs|due|nextAt|lockUntil/.test(keys), keys);
-	const text = JSON.stringify(v);
-	check("no run of balls to come anywhere in the view", !text.includes(pool.slice(v.called.length, v.called.length + 2).join(",")));
 	const a = table({ people: ["me", "you"] });
 	a.start();
 	const mine = a.rules.view({ seat: "me" });
@@ -134,7 +135,9 @@ console.log("\nthe caller");
 	const b2 = table({ people: ["me"], seed: 5, random: R.rngFrom(2) });
 	b1.start();
 	b2.start();
-	check("the same run seed gives the same card but not the same draw", JSON.stringify(b1.snap().cards.me) === JSON.stringify(b2.snap().cards.me) && JSON.stringify(b1.snap().pool) !== JSON.stringify(b2.snap().pool));
+	b1.until((x) => x.called.length === 8);
+	b2.until((x) => x.called.length === 8);
+	check("the same run seed gives the same card but not the same balls", JSON.stringify(b1.snap().cards.me) === JSON.stringify(b2.snap().cards.me) && JSON.stringify(b1.snap().called) !== JSON.stringify(b2.snap().called));
 
 	for (const [speed, { ms }] of Object.entries(SPEEDS)) {
 		const s = table({ people: ["me"], speed });
@@ -181,33 +184,41 @@ console.log("\nclaims");
 }
 
 {
-	// A good claim ends it; it stands on the balls called, whatever was daubed.
-	let seed = 1;
+	// A good claim ends it; it stands on the balls the claimant had seen, whatever was daubed.
 	let g;
-	let cards;
-	let pool;
-	for (; seed < 50; seed++) {
+	let at;
+	for (let seed = 1; seed < 80; seed++) {
 		g = table({ people: ["me", "you"], speed: "fast", seed });
 		g.start();
-		({ cards, pool } = g.snap());
-		if (lineAt(cards.you, pool) > lineAt(cards.me, pool) + 2) break;
+		const v0 = g.until((x) => !!madeWith(g.snap().cards.me, new Set(x.called), "line") || !!madeWith(g.snap().cards.you, new Set(x.called), "line"));
+		if (!madeWith(g.snap().cards.you, new Set(v0.called), "line")) {
+			at = v0.called.length - 1; // my line, made by the ball at this place
+			break;
+		}
 	}
-	const at = lineAt(cards.me, pool); // the index of the ball that makes my line
-	g.until((x) => x.called.length === at);
-	check("one ball short of my first line: a claim is false", g.claim("me", 1) === undefined && g.rules.view({ seat: "me" }).fouls.me === 1);
+	const cards = g.snap().cards;
+	// The tap was timed to the bar: my phone had shown `at` balls, the host has just called the one that makes it.
+	check("a claim on the balls my phone had seen, one short of my line, is false", g.claim("me", 1, at) === undefined && g.rules.view({ seat: "me" }).fouls.me === 1 && !g.rules.view({ seat: "me" }).claimed.me);
 	g.until((x) => !x.locked.me);
-	g.until((x) => x.called.length === at + 1 || x.phase !== "play");
+	check("a claim says more balls than called: judged on those called", g.claim("me", 2, 999) === undefined && g.rules.view({ seat: "me" }).claimed.me != null);
 	const n = g.rules.view({ seat: "me" }).called.length;
-	check("later, the balls make it, and the claim is good", g.claim("me", 2) === undefined && g.rules.view({ seat: "me" }).claimed.me === n);
+	check("…recorded at the balls it was judged on", g.rules.view({ seat: "me" }).claimed.me === n && n > at + 1);
 	g.tick(Math.ceil(SAME_MOMENT_MS / TICK_MS) + 2);
 	const v = g.rules.view({ seat: "me" });
 	check("no more balls once a good claim is in; then it is over", v.phase === "over" && v.called.length === n && JSON.stringify(v.winners) === '["me"]');
 	const r = g.rules.result();
 	check("the first good claim wins, the others share the next place", JSON.stringify(r.ranking) === '[["me"],["you"]]' && r.kind === "ffa" && !("scores" in r), r);
 	check("the winners' cards and patterns are in the view at the end", JSON.stringify(v.wins.me.card) === JSON.stringify(cards.me) && v.wins.me.cells.length === 5 && v.wins.me.cells.every((i) => i === FREE || v.called.includes(cards.me[i])));
-	check("…and the winning ball in the details", r.details.some((d) => d.label === "Winning ball" && d.value === `${callName(v.called[n - 1])}, call ${n}`), r.details);
+	check("the winning ball is the pattern's last, not the latest called", v.wins.me.ball === v.called[at] && v.wins.me.cells.some((i) => cards.me[i] === v.wins.me.ball) && v.called.at(-1) !== v.wins.me.ball);
+	check("…and so in the details", r.details.some((d) => d.label === "Winning ball" && d.value === `${callName(v.called[at])}, call ${at + 1}`), r.details);
 	check("…and the false call", r.details.some((d) => d.label === "False calls" && d.value === "ME ×1"), r.details);
 	check("a claim after the end is refused", typeof g.claim("you", 1) === "string");
+	check("a claim with no count of balls seen is refused", (() => {
+		const x = table({ people: ["me"] });
+		x.start();
+		return typeof x.rules.apply({ action: { claim: { match: 1, k: 1 } }, by: "me" }) === "string";
+	})());
+	check("lastOf: the pattern's number called last", lastOf([1, 2, 3, 4, 5, ...Array(20).fill(0)], [0, 1, 2, 3, 4], [9, 3, 1, 5, 2, 4]) === 5);
 }
 
 {
@@ -301,7 +312,7 @@ function botGame({ bots = 4, people = [], seed = 3, pattern = "line", speed = "n
 	for (let k = 0; k < 30; k++) {
 		const { s, cards } = botGame({ bots: 1, seed: 100 + k, speed: "normal" });
 		if (!s.claims.bot_1) continue;
-		late.push(s.claims.bot_1.calls - 1 - lineAt(cards.bot_1, s.pool));
+		late.push(s.claims.bot_1.calls - 1 - madeAt(cards.bot_1, s.called));
 	}
 	check(`at normal speed a bot claims on the ball that made its line, sometimes a ball or two late (${late.join(" ")})`, late.length === 30 && late.every((d) => d >= 0 && d <= 3) && late.filter((d) => d === 0).length >= 15 && late.some((d) => d > 0));
 }
@@ -355,25 +366,67 @@ console.log("\nleaving, and the heir");
 	const a = g.rules.view({ seat: "you" });
 	const b = heir.view({ seat: "you" });
 	check("the heir's view is the host's: the card, the balls, the lockout", JSON.stringify(a) === JSON.stringify(b));
-	check("…and a claim the old host took is not taken again", heir.apply({ action: { claim: { match: b.match, k: 1 } }, by: "you" }) === undefined && heir.view({ seat: "you" }).fouls.you === 1);
+	check("…and a claim the old host took is not taken again", heir.apply({ action: { claim: { match: b.match, k: 1, n: b.called.length } }, by: "you" }) === undefined && heir.view({ seat: "you" }).fouls.you === 1);
 	let n = 0;
 	while (heir.view({ seat: "me" }).called.length < 12 && n++ < 10_000) heir.tick({ inputs: {}, dt: TICK_MS / 1000 });
-	check("…the heir calls on, in the same order", JSON.stringify(heir.view({ seat: "me" }).called) === JSON.stringify(snap.pool.slice(0, 12)));
+	const old = heir.view({ seat: "me" }).called;
+	check("…the heir calls on: the old host's balls first, new ones after, never one twice", JSON.stringify(old.slice(0, snap.called.length)) === JSON.stringify(snap.called) && old.length === 12 && new Set(old).size === 12);
 	while (heir.view({ seat: "me" }).phase === "play" && n++ < 100_000) heir.tick({ inputs: {}, dt: TICK_MS / 1000 });
 	check("…and the game reaches its end on the heir, its bots claiming", heir.view({ seat: "me" }).phase === "over" && heir.result()?.ranking[0].some((id) => id.startsWith("bot_")));
 
-	const clockOn = (lag) => {
+	// The heir runs the caller's own clock on: no wall-clock time is added for
+	// the takeover (the caller did not run meanwhile). A copy as an older
+	// host sent it, taken 20 s ago, changes nothing.
+	const restored = (snapshot) => {
 		const h = R.bingo({ host: () => "you" });
-		h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snap)), takenAt: Date.now() - lag } });
-		return h.snapshot().t - snap.t;
+		h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snapshot)), takenAt: Date.now() - 20_000 } });
+		return h;
 	};
-	check("a takeover 3 s after the copy: the caller's clock is 3 s on (takenAt)", Math.abs(clockOn(3000) - 3000) < 200, String(clockOn(3000)));
-	check("an hour-old copy adds at most a minute", Math.abs(clockOn(3_600_000) - 60_000) < 200);
-	const h = R.bingo({ host: () => "you" });
-	h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snap)), takenAt: Date.now() - 6000 } });
-	const was = h.view({ seat: "me" }).called.length;
+	const h = restored(snap);
+	check("a takeover adds nothing to the caller's clock", h.snapshot().t === snap.t);
+	const due = h.snapshot().nextAt - h.snapshot().t;
+	check("…and the next ball comes within a second of it", due <= 1000 && due >= 0, String(due));
+}
+
+{
+	// Repro A (review of 2026-12-12): the 75th ball is out, nobody has claimed, the host goes.
+	const g = table({ people: ["h", "g"], speed: "fast" });
+	g.start();
+	g.until((x) => x.called.length === 75);
+	g.tick(4);
+	const h = R.bingo({ host: () => "g" });
+	h.restore({ snapshot: { ...g.snap(), takenAt: Date.now() - 20_000 } });
 	h.tick({ inputs: {}, dt: TICK_MS / 1000 });
-	check("…so a ball overdue on the heir is called on its first tick, and only one", h.view({ seat: "me" }).called.length === was + 1);
+	check("A: after the last ball, the heir's first tick does not end it", h.view({ seat: "g" }).phase === "play");
+	check("…and a claim then still wins", h.apply({ action: { claim: { match: 1, k: 1, n: 75 } }, by: "g" }) === undefined && (h.tick({ inputs: {}, dt: 1 }), h.tick({ inputs: {}, dt: 1 }), JSON.stringify(h.result()?.ranking) === '[["g"],["h"]]'));
+}
+
+{
+	// Repro B: both full houses on the last ball; the host claims and goes; the guest's claim reaches the heir.
+	const g = table({ people: ["h", "g"], speed: "fast", pattern: "full" });
+	g.start();
+	g.until((x) => x.called.length === 75);
+	g.claim("h", 1);
+	const h = R.bingo({ host: () => "g" });
+	h.restore({ snapshot: { ...g.snap(), takenAt: Date.now() - 4000 } });
+	h.tick({ inputs: {}, dt: TICK_MS / 1000 });
+	check("B: a claim in the same moment, on the heir, still shares", h.apply({ action: { claim: { match: 1, k: 1, n: 75 } }, by: "g" }) === undefined);
+	for (let k = 0; k < 10; k++) h.tick({ inputs: {}, dt: TICK_MS / 1000 });
+	check("…ranked together", JSON.stringify(h.result()?.ranking) === '[["h","g"]]', h.result()?.ranking);
+}
+
+{
+	// Repro C: a false call, then the host goes: the lockout keeps what it had left.
+	const g = table({ people: ["h", "g"], speed: "fast" });
+	g.start();
+	g.until((x) => x.called.length === 2);
+	g.claim("g", 1);
+	g.tick(4); // a second into the lockout
+	const h = R.bingo({ host: () => "g" });
+	h.restore({ snapshot: { ...g.snap(), takenAt: Date.now() - 6000 } });
+	check("C: the heir keeps the lockout", h.view({ seat: "g" }).locked.g === true);
+	for (let k = 0; k < Math.floor((LOCKOUT_MS - 1000) / TICK_MS) - 1; k++) h.tick({ inputs: {}, dt: TICK_MS / 1000 });
+	check("…for what it had left, and no longer", h.view({ seat: "g" }).locked.g === true && (h.tick({ inputs: {}, dt: TICK_MS / 1000 }), h.tick({ inputs: {}, dt: TICK_MS / 1000 }), !h.view({ seat: "g" }).locked.g));
 }
 
 // ---------------------------------------------------------------------------
@@ -419,9 +472,8 @@ console.log("\nthe result");
 {
 	const g = table({ people: ["me"], speed: "fast" });
 	g.start();
-	const { cards, pool } = g.snap();
-	const at = lineAt(cards.me, pool);
-	g.until((x) => x.called.length === at + 1);
+	const v0 = g.until((x) => !!madeWith(g.snap().cards.me, new Set(x.called), "line"));
+	const at = v0.called.length - 1;
 	g.claim("me", 1);
 	g.until((x) => x.phase !== "play");
 	const r = g.rules.result();

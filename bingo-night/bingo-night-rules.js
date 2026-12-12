@@ -77,12 +77,16 @@
 	const cardFor = (seed, match, id) => makeCard(`${seed >>> 0}:${match}:${id}`);
 
 	/**
-	 * The balls in the order they will be called. Drawn from `drawSeed`, a
-	 * number the host picks at random for each game and keeps to itself: it
-	 * is not the run's seed, which the cards are made from, so no card can
-	 * lead back to it, and no view carries it.
+	 * The next ball: one of those not called yet, drawn when it is called
+	 * with the host's own `random()`. No order exists ahead of time, so no
+	 * view, no snapshot (the heir's copy) and no card can tell a ball to come.
 	 */
-	const drawOrder = (drawSeed) => shuffle(Array.from({ length: 75 }, (_, i) => i + 1), rngFrom(drawSeed));
+	function drawNext(called, random) {
+		const out = new Set(called);
+		const left = [];
+		for (let n = 1; n <= 75; n++) if (!out.has(n)) left.push(n);
+		return left.length ? left[Math.min(left.length - 1, Math.floor(random() * left.length))] : null;
+	}
 
 	// ------------------------------------------------------------ the patterns
 
@@ -97,9 +101,9 @@
 
 	/** The host's patterns (the agreed spec, 2026-12-12). */
 	const PATTERNS = {
-		line: { label: "Any line", short: "ANY LINE", hint: "row, column or diagonal" },
-		corners: { label: "Four corners", short: "4 CORNERS", hint: "the four corners" },
-		full: { label: "Full house", short: "FULL HOUSE", hint: "all 24 numbers" },
+		line: { label: "Any line", short: "ANY LINE", hint: "row, column or diagonal", notYet: "No line yet" },
+		corners: { label: "Four corners", short: "4 CORNERS", hint: "the four corners", notYet: "Not all four corners yet" },
+		full: { label: "Full house", short: "FULL HOUSE", hint: "all 24 numbers", notYet: "Not a full house yet" },
 	};
 	const PATTERN_IDS = Object.keys(PATTERNS);
 
@@ -124,6 +128,11 @@
 	}
 	/** The pattern's cells on `card` from the balls in `called` (a Set), or null. */
 	const madeWith = (card, called, pattern) => patternCells(pattern, (i) => called.has(card[i]));
+	/**
+	 * The ball that completed `cells` on `card`: of the pattern's numbers, the
+	 * one called last (`called`, in order). The free centre is never it.
+	 */
+	const lastOf = (card, cells, called) => cells.reduce((best, i) => (i === FREE ? best : Math.max(best, called.indexOf(card[i]))), -1);
 	/** Whether cell `i` of `card` may be daubed: a number (not the free centre) that has been called (`called`, a Set). */
 	const canDaub = (card, called, i) => Number.isInteger(i) && i >= 0 && i < 25 && i !== FREE && called.has(card[i]);
 
@@ -143,8 +152,8 @@
 	/** A bot claims this long after its card is made, now and then slower. */
 	const BOT_CLAIM = [500, 1700];
 	const BOT_CLAIM_SLOW = [1800, 4000];
-	/** The most a takeover adds to the caller's clock for the time since the heir's copy was taken. */
-	const TAKEOVER_MAX_MS = 60_000;
+	/** A takeover: the next ball at most this long after the heir's first tick. */
+	const TAKEOVER_NEXT_MS = 1000;
 
 	// ------------------------------------------------------------ the game
 	//
@@ -155,9 +164,11 @@
 	// it. The bots live in `tick` too (their daubs and claims are the host's
 	// own, on cards only the host sees); `bot()` gives no input.
 	//
-	// A person's claim is an action, `{ claim: { match, k } }`: `k` counts
+	// A person's claim is an action, `{ claim: { match, k, n } }`: `k` counts
 	// that phone's claims, so a claim sent twice (resent after a lost link or
-	// a new host) is taken once.
+	// a new host) is taken once; `n` is how many balls that phone had been
+	// shown, and the claim is judged on those alone: a tap timed to the
+	// caller's bar cannot win on a ball its player never saw.
 
 	function bingo({ host = () => null, random = Math.random, last = () => null } = {}) {
 		let s = null;
@@ -176,7 +187,6 @@
 			Object.assign(s, {
 				phase: "play",
 				cards: Object.fromEntries(s.players.map((id) => [id, cardFor(seed, s.match, id)])),
-				pool: drawOrder((random() * 2 ** 32) >>> 0),
 				called: [],
 				t: 0,
 				nextAt: READY_MS,
@@ -197,7 +207,7 @@
 
 		/** Call the next ball; each bot that has it on its card will daub it, in its own time. */
 		function call() {
-			const n = s.pool[s.called.length];
+			const n = drawNext(s.called, random);
 			s.called.push(n);
 			s.nextAt = s.t + interval();
 			for (const id of s.bots) {
@@ -210,23 +220,27 @@
 			if (s.called.length === 75) s.endAt = s.t + Math.max(LAST_CALL_MS, 2 * interval());
 		}
 
-		/** A claim by `id`, checked against the balls called. Returns a refusal, or nothing. */
-		function claim(id) {
+		/**
+		 * A claim by `id`, checked against the first `n` balls called (those its
+		 * player had seen; all of them by default). Returns a refusal, or nothing.
+		 */
+		function claim(id, n = s.called.length) {
 			if ((s.lockUntil[id] ?? -Infinity) > s.t) return "wait for the lockout to end";
 			if (s.claims[id]) return;
-			const cells = madeWith(s.cards[id], new Set(s.called), s.pattern);
+			const seen = s.called.slice(0, Math.min(n, s.called.length));
+			const cells = madeWith(s.cards[id], new Set(seen), s.pattern);
 			if (!cells) {
 				s.fouls[id] = (s.fouls[id] ?? 0) + 1;
 				s.lockUntil[id] = s.t + LOCKOUT_MS;
 				return;
 			}
-			s.claims[id] = { at: s.t, calls: s.called.length };
+			s.claims[id] = { at: s.t, calls: seen.length, ball: s.called[lastOf(s.cards[id], cells, seen)] };
 			s.lines[id] = cells;
 			s.winners.push(id);
 			if (s.firstAt == null) s.firstAt = s.t;
 		}
 
-		/** A bot: daub what is due, and claim once its daubs make the pattern. */
+		/** A bot: daub what is due, and claim once its daubs make the pattern (on every ball called: it has seen them all). */
 		function botStep(id) {
 			const due = s.due[id] ?? [];
 			if (due.some((d) => d.at <= s.t)) {
@@ -270,7 +284,6 @@
 					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
 					left: {}, // id → true: left the party
 					cards: {}, // id → 25 numbers (0: the free centre)
-					pool: [], // every ball, in the order it will be called: the host's alone
 					called: [],
 					t: 0, // the caller's clock: ms of ticks since the deal
 					nextAt: 0, // when the next ball is due
@@ -309,15 +322,16 @@
 					return;
 				}
 				if (a.claim) {
-					const { match, k } = a.claim;
+					const { match, k, n } = a.claim;
 					if (s.phase !== "play" || match !== s.match) return "that game is over";
 					if (!s.players.includes(by) || s.bots.includes(by)) return "not playing";
 					if (s.left[by]) return "you left this game";
 					if (!Number.isInteger(k) || k < 1) return "no such claim";
+					if (!Number.isInteger(n) || n < 0) return "no such claim";
 					// Already taken (a claim resent after a lost link): nothing more.
 					if (k <= (s.seen[by] ?? 0)) return;
 					s.seen[by] = k;
-					return claim(by);
+					return claim(by, n);
 				}
 				return "unknown move";
 			},
@@ -365,7 +379,7 @@
 					// This seat's last claim the host has taken (the page resends until it is).
 					seen: mine ? (s.seen[seat] ?? 0) : 0,
 					winners: over ? s.winners.slice() : [],
-					wins: over ? Object.fromEntries(s.winners.map((id) => [id, { card: s.cards[id].slice(), cells: s.lines[id].slice(), calls: s.claims[id].calls }])) : {},
+					wins: over ? Object.fromEntries(s.winners.map((id) => [id, { card: s.cards[id].slice(), cells: s.lines[id].slice(), calls: s.claims[id].calls, ball: s.claims[id].ball }])) : {},
 				};
 			},
 
@@ -401,24 +415,30 @@
 					{ label: "Calls", value: `${SPEEDS[s.speed].label}, every ${SPEEDS[s.speed].ms / 1000} s` },
 					{ label: "Balls called", value: `${s.called.length} of 75` },
 				];
-				if (s.winners.length) details.push({ label: "Winning ball", value: `${callName(s.called[calls - 1])}, call ${calls}` });
+				if (s.winners.length) {
+					const c = s.claims[s.winners[0]];
+					details.push({ label: "Winning ball", value: `${callName(c.ball)}, call ${s.called.indexOf(c.ball) + 1}` });
+				}
 				const fouled = s.players.filter((id) => s.fouls[id]).map((id) => `${s.names[id] || "Player"} ×${s.fouls[id]}`);
 				if (fouled.length) details.push({ label: "False calls", value: fouled.join(", ").slice(0, 40) });
 				const title = !s.winners.length ? "NO BINGO" : s.players.length === 1 ? `BINGO IN ${calls} CALLS` : null;
 				return { kind: "ffa", ranking, facts, seatFacts, details, ...(title ? { title } : {}) };
 			},
 
-			// Phones' clocks differ, so the heir gets the caller's own time (`t`,
-			// the ticks so far) and when the copy was taken (wall clock, which
-			// phones share well enough): the seconds between the copy and the
-			// takeover count too, at most TAKEOVER_MAX_MS, so the next ball is as
-			// due on the heir as it would have been on the host.
-			snapshot: () => JSON.parse(JSON.stringify({ ...s, takenAt: Date.now() })),
+			// The heir carries on the caller's own clock (`t`, the ticks run so
+			// far), never adding the wall-clock time since its copy was taken: the
+			// caller did not run while the host was gone (a takeover comes some
+			// 8–11 s after the host vanishes), so a lockout, the moment others may
+			// share a claim and the wait after the last ball all keep what they
+			// had left (review of 2026-12-12: adding the gap ended a game as NO
+			// BINGO on the heir's first tick). Only the next ball is not held back
+			// for long: at most TAKEOVER_NEXT_MS.
+			snapshot: () => JSON.parse(JSON.stringify(s)),
 			restore({ snapshot }) {
 				s = JSON.parse(JSON.stringify(snapshot));
-				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, Date.now() - snapshot.takenAt)) : 0;
 				delete s.takenAt;
-				if (s.phase === "play") s.t += since;
+				delete s.pool;
+				if (s.phase === "play" && s.firstAt == null) s.nextAt = Math.min(s.nextAt, s.t + TAKEOVER_NEXT_MS);
 				s.left ??= {};
 			},
 
@@ -448,6 +468,6 @@
 
 	globalThis.bingoNightRules = {
 		LETTERS, FREE, LINES, CORNERS, PATTERNS, PATTERN_IDS, SPEEDS, SPEED_IDS, LOCKOUT_MS, SAME_MOMENT_MS, READY_MS, LAST_CALL_MS,
-		colOf, callName, rngFrom, hashString, makeCard, cardFor, drawOrder, patternCells, madeWith, canDaub, bingo,
+		colOf, callName, rngFrom, hashString, makeCard, cardFor, drawNext, patternCells, madeWith, lastOf, canDaub, bingo,
 	};
 })();

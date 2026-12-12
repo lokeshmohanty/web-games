@@ -34,9 +34,11 @@ style.textContent = `
 		padding: calc(env(safe-area-inset-top) + 52px) max(8px, env(safe-area-inset-right))
 			max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); box-sizing: border-box; }
 	/* The five column colours: the theme's accent turned round the wheel, a
-	   step lighter in the dark. Older engines get the theme's first five
+	   step lighter in the dark. At L 0.46 each is at least 4.5:1 against the
+	   light paper, both ways: the ALL CALLS letters on it and the paper
+	   letters on the headers (review of 2026-12-12: 0.56 gave 3.15–4.45). Older engines get the theme's first five
 	   player colours. */
-	.bn { --bn-l: 0.56; --bn-c: 0.16;
+	.bn { --bn-l: 0.46; --bn-c: 0.16;
 		--bn-0: var(--p1); --bn-1: var(--p2); --bn-2: var(--p3); --bn-3: var(--p4); --bn-4: var(--p5);
 		--bn-0: oklch(from var(--accent) var(--bn-l) var(--bn-c) calc(h + 0));
 		--bn-1: oklch(from var(--accent) var(--bn-l) var(--bn-c) calc(h + 72));
@@ -144,8 +146,9 @@ style.textContent = `
 	.bn-board-row { display: grid; grid-template-columns: 22px repeat(15, 1fr); gap: 2px; align-items: center; }
 	.bn-board-row > b { color: var(--col); font-family: var(--font-display, inherit); font-size: 0.9rem; text-align: center; }
 	.bn-board-row > span { display: grid; place-items: center; height: 26px; border-radius: 5px; font-size: 0.75rem; font-variant-numeric: tabular-nums;
-		color: var(--ink-3, var(--ink-2)); opacity: 0.55; }
-	.bn-board-row > span.on { opacity: 1; color: var(--ink); font-weight: 700; background: color-mix(in oklch, var(--col) 30%, var(--surface)); }
+		color: var(--ink-2); }
+	/* Called: filled in its column's colour, bold. Not called: plain, still readable (not faded). */
+	.bn-board-row > span.on { color: var(--ink); font-weight: 800; background: color-mix(in oklch, var(--col) 30%, var(--surface)); }
 	.bn-board-row > span.now { box-shadow: inset 0 0 0 2px var(--col); }
 	.bn-board button { align-self: center; min-height: 44px; min-width: 120px; }
 
@@ -279,6 +282,7 @@ const seatColour = (id) => {
  */
 let daubs = Array(25).fill(null);
 let daubKey = "";
+let daubsKnown = true; // these daubs are this phone's for this game (else the end shows no missed numbers)
 let claimK = 0; // this phone's claims, counted (the host takes each `k` once)
 let pending = null; // { k, match, sentAt, fouls }: a claim the host has not answered yet
 let lockEnd = 0; // performance.now() when a false call's lockout ends here
@@ -287,7 +291,7 @@ const gameKey = () => (state.card ? `${state.match}:${state.card.join(".")}` : "
 
 function save() {
 	if (!playing() || state.phase !== "play") return;
-	store.set("current", { key: daubKey, daubs, k: claimK, pending: pending?.k ?? 0, savedAt: Date.now() });
+	store.set("current", { key: daubKey, daubs, k: claimK, pending: pending?.k ?? 0, n: pending?.n ?? 0, savedAt: Date.now() });
 }
 
 /** A new game's card, or the same one after a reload: its daubs from the phone's save, or none. */
@@ -296,8 +300,12 @@ function openCard() {
 	const saved = store.get("current");
 	const resume = saved?.key === daubKey ? saved : null;
 	daubs = Array.isArray(resume?.daubs) && resume.daubs.length === 25 ? resume.daubs.map((d) => (Array.isArray(d) ? d : null)) : Array(25).fill(null);
-	claimK = resume ? resume.k | 0 : 0;
-	pending = resume && resume.pending > state.seen ? { k: resume.pending, match: state.match, sentAt: -Infinity, fouls: state.fouls[me()] ?? 0 } : null;
+	// Never below what the host has taken: with the save lost, a claim numbered again from 1 would be ignored.
+	claimK = Math.max(resume ? resume.k | 0 : 0, state.seen | 0);
+	// Which numbers this phone failed to daub is known only from its own daubs:
+	// a game that ended before this page saw it, with no save, rings none.
+	daubsKnown = !!resume || state.phase === "play";
+	pending = resume && resume.pending > state.seen ? { k: resume.pending, n: resume.n | 0, match: state.match, sentAt: -Infinity, fouls: state.fouls[me()] ?? 0 } : null;
 	outcome = state.claimed[me()] ? "good" : null;
 	lockEnd = 0;
 	focusAt = -1;
@@ -417,7 +425,8 @@ function claimBingo() {
 		return;
 	}
 	claimK += 1;
-	pending = { k: claimK, match: state.match, sentAt: now(), fouls: state.fouls[me()] ?? 0 };
+	// `n`: the balls this phone has shown; the host judges the claim on those alone.
+	pending = { k: claimK, n: state.called.length, match: state.match, sentAt: now(), fouls: state.fouls[me()] ?? 0 };
 	outcome = null;
 	save();
 	send();
@@ -428,7 +437,7 @@ function claimBingo() {
 function send() {
 	if (!pending) return;
 	pending.sentAt = now();
-	arcade.act({ claim: { match: pending.match, k: pending.k } });
+	arcade.act({ claim: { match: pending.match, k: pending.k, n: pending.n } });
 }
 /** The host's answer is in the view: the claim taken, good (claimed) or false (a foul). */
 function settleClaim() {
@@ -454,7 +463,7 @@ function settleClaim() {
 			bingoBtn.classList.add("shake");
 			busy(440);
 		}
-		say(`Not a ${PATTERNS[state.pattern].label.toLowerCase()} yet: ${LOCKOUT_MS / 1000} seconds out.`);
+		say(`${PATTERNS[state.pattern].notYet}: ${LOCKOUT_MS / 1000} seconds out.`);
 	}
 	pending = null;
 	save();
@@ -614,11 +623,16 @@ function drawCell(i, fresh) {
 	const over = state.phase === "over";
 	const called = over ? new Set(state.called) : null;
 	const mine = state.wins?.[me()]?.cells ?? [];
-	const cls = "bn-cell" + (i === FREE ? " free" : "") + (i >= 20 ? " last-row" : "") + (over && i !== FREE && !daubs[i] && called.has(n) ? " missed" : "") + (over && mine.includes(i) ? " win" : "");
-	const key = JSON.stringify([n, daubs[i], cls, fresh, state.phase, playing()]);
-	if (shownCell[i] === key && !fresh) return;
-	shownCell[i] = key;
-	c.className = cls;
+	const missed = over && daubsKnown && i !== FREE && !daubs[i] && called.has(n);
+	const cls = "bn-cell" + (i === FREE ? " free" : "") + (i >= 20 ? " last-row" : "") + (missed ? " missed" : "") + (over && mine.includes(i) ? " win" : "");
+	const key = JSON.stringify([n, daubs[i], cls, state.phase, playing()]);
+	if (shownCell[i]?.key === key && !fresh) return;
+	// The ink is redrawn only when the cell's number or daub changed: a game
+	// ending (someone else's BINGO) mid-splat must not cut the splat short.
+	const content = JSON.stringify([n, daubs[i]]);
+	const redraw = fresh || shownCell[i]?.content !== content;
+	shownCell[i] = { key, content };
+	c.className = cls + (c.classList.contains("nudge") ? " nudge" : "");
 	c.disabled = !playing() || state.phase !== "play";
 	if (i === FREE) {
 		// Not disabled, so the arrow keys can pass through it; a tap on it does nothing.
@@ -628,8 +642,8 @@ function drawCell(i, fresh) {
 		c.disabled = state.phase !== "play";
 		return;
 	}
-	c.innerHTML = (daubs[i] ? daubSvg(daubs[i], fresh) : "") + `<span>${n}</span>`;
-	c.setAttribute("aria-label", `${callName(n)}${daubs[i] ? ", daubed" : ""}${over && !daubs[i] && called.has(n) ? ", called, missed" : ""}`);
+	if (redraw) c.innerHTML = (daubs[i] ? daubSvg(daubs[i], fresh) : "") + `<span>${n}</span>`;
+	c.setAttribute("aria-label", `${callName(n)}${daubs[i] ? ", daubed" : ""}${missed ? ", called, missed" : ""}`);
 	if (fresh) busy(300);
 }
 
@@ -725,8 +739,8 @@ let finishedMatch = -1;
 function finish() {
 	if (finishedMatch === state.match) return;
 	finishedMatch = state.match;
-	// The game is over: its saved daubs go (a reload now opens nothing).
-	if (store.get("current")) store.set("current", null);
+	// The saved daubs stay until the next game's replace them: a reload at
+	// the end still shows this card as it was daubed.
 	pending = null;
 	if (!board.hidden) toggleBoard(false);
 	if (state.winners.includes(me())) feel.win();
@@ -745,7 +759,8 @@ function renderEnd() {
 	if (first) {
 		const w = state.wins[first];
 		const line = w.cells.filter((i) => i !== FREE).map((i) => callName(w.card[i])).join(" ");
-		sub = `${PATTERNS[state.pattern].label} on ${callName(state.called[w.calls - 1])}, call ${w.calls}${state.pattern === "line" ? ` · ${line}` : ""}`;
+		// The winning ball: the pattern's number called last.
+		sub = `${PATTERNS[state.pattern].label} on ${callName(w.ball)}, call ${state.called.indexOf(w.ball) + 1}${state.pattern === "line" ? ` · ${line}` : ""}`;
 	} else sub = `${state.called.length} balls called and nobody called BINGO.`;
 	const key = `${title}|${sub}`;
 	if (endEl.dataset.key === key) return;
