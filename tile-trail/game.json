@@ -1,0 +1,161 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "tile-trail",
+  "name": "TILE TRAIL",
+  "title": "Tile Trail",
+  "blurb": "Match free tiles in pairs until the stack is gone. Alone, or a race on the same deal.",
+  "description": "Glazed garden tiles stacked in layers. Take two matching free tiles: nothing on top, the left or right side open. Every deal can be cleared, but a wrong pair can leave you stuck, and a shuffle costs 15 s. Alone against the clock, or race friends and bots on the same deal.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": false,
+  "tags": [
+    "alone",
+    "puzzle",
+    "daily"
+  ],
+  "categories": [
+    "puzzle"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "time",
+      "title": "Best time",
+      "of": "facts.ms",
+      "best": "min",
+      "by": "facts.layout",
+      "when": {
+        "facts.cleared": true
+      },
+      "format": "time"
+    },
+    {
+      "id": "cleared",
+      "title": "Boards cleared",
+      "best": "count",
+      "when": {
+        "facts.cleared": true
+      }
+    },
+    {
+      "id": "daily",
+      "title": "Daily streak",
+      "best": "days",
+      "when": {
+        "facts.cleared": true,
+        "facts.daily": true
+      }
+    },
+    {
+      "id": "shuffles",
+      "title": "Fewest shuffles",
+      "of": "facts.shuffled",
+      "best": "min",
+      "by": "facts.layout",
+      "when": {
+        "facts.cleared": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-clear",
+      "title": "Clean Slate",
+      "description": "Clear a board.",
+      "glyph": "✅",
+      "when": {
+        "facts.cleared": true
+      }
+    },
+    {
+      "id": "no-shuffle",
+      "title": "Straight Through",
+      "description": "Clear a board without a shuffle.",
+      "glyph": "🧭",
+      "when": {
+        "facts.cleared": true,
+        "facts.shuffled": 0
+      }
+    },
+    {
+      "id": "speed-pond",
+      "title": "Quick Pond",
+      "description": "Clear the Pond in under 90 seconds.",
+      "glyph": "⚡",
+      "when": {
+        "facts.cleared": true,
+        "facts.layout": "pond",
+        "facts.ms": {
+          "<": 90000
+        }
+      }
+    },
+    {
+      "id": "hills",
+      "title": "Over the Hills",
+      "description": "Clear Two Hills.",
+      "glyph": "⛰️",
+      "when": {
+        "facts.cleared": true,
+        "facts.layout": "hills"
+      }
+    },
+    {
+      "id": "every-layout",
+      "title": "Every Layout",
+      "description": "Clear every layout.",
+      "glyph": "🪜",
+      "when": {
+        "facts.cleared": true
+      },
+      "distinct": {
+        "of": "facts.layout",
+        "count": 3
+      }
+    },
+    {
+      "id": "daily-7",
+      "title": "7-Day Streak",
+      "description": "Clear today's deal 7 days in a row.",
+      "glyph": "📅",
+      "when": {
+        "facts.cleared": true,
+        "facts.daily": true
+      },
+      "days": 7
+    },
+    {
+      "id": "race-win",
+      "title": "Race Winner",
+      "description": "Win a race against a bot.",
+      "glyph": "🏁",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "fifty",
+      "title": "50 Cleared",
+      "description": "Clear 50 boards.",
+      "glyph": "💯",
+      "when": {
+        "facts.cleared": true
+      },
+      "count": 50
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}

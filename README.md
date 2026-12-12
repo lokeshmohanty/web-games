@@ -1,6 +1,6 @@
 # web-games
 
-Eight games for [the arcade](https://www.lokeshmohanty.in/games/) — and the
+Ten games for [the arcade](https://www.lokeshmohanty.in/games/) — and the
 worked example of a games repository the arcade lists. Nothing here is
 special: it is registered exactly as anyone's repository would be
 (`registry/lokeshmohanty/web-games.json` in
@@ -13,9 +13,11 @@ special: it is registered exactly as anyone's repository would be
 | Sudoku | [`sudoku/`](sudoku) | v2, managed | play alone with `seats.min: 1`, or race: the host deals one puzzle, phones report only progress; a seeded daily puzzle; the host picks the level and mistakes (unlimited, or three and you're out) for everyone |
 | Stack Up | [`stack-up/`](stack-up) | v2, managed | a same-seed race: the host deals a seed, every phone plays its own board from it (the k-th stack lands the same way for everyone) and reports only score and tallest stack; bots play real boards on the host at a person's pace and hurry once every person is stuck; swipe with the stacks sliding and merging physically, tap an edge, or keys; host settings the first time only: 4×4 / 5×5, a 3 or 5 min race or until stuck, a target stack; today's race seeded per day |
 | Defuse | [`defuse/`](defuse) | v2, managed | a mine-deduction race on Sudoku's pattern: one seeded field dealt from a shared safe opening and checked solvable without a guess by the game's own solver (re-dealt when it is not), bots that are that solver at a person's pace, hold to tag; host settings: Small / Medium / Large (the large one panned and zoomed), a hit costs 15 s or puts you out; a daily field |
+| Tile Trail | [`tile-trail/`](tile-trail) | v2, managed | a tile-matching race on Defuse's pattern: one layered layout dealt so it can always be cleared (the dealer plays it through with blank tiles, then paints each pair it lifted), every phone clearing its own copy and reporting only tiles cleared; bots that are a greedy solver looking two pairs ahead, at a person's pace; tap or drag a tile onto its twin, or keys; host settings the first time only: Pond / Lantern / Two Hills (each fits a phone whole), shuffles none / 1 / 3 / any at +15 s each; a daily deal |
 | Five in a Row | [`five-in-a-row/`](five-in-a-row) | v2, managed | a board with no edges (pan, pinch and wheel on a canvas), two to four seats with empty ones left empty, who opens taking turns (`first`), a bot that reads lines; host settings: four, five or six to win, a longer line counting or not (the bot reads any length) |
 | Snakes & Ladders | [`snakes-and-ladders/`](snakes-and-ladders) | v2, managed | a fresh board dealt from the seed and checked fair each game, the die rolled on the host from state that travels to the heir, moves animated without holding anyone up; host settings: exactly 100 or bounce back, a balanced board or more snakes or more ladders (each tuned to its own length) |
 | Ludo | [`ludo/`](ludo) | v2, managed | a board game with a die: a seeded die whose state rides in the snapshot (an heir rolls on), a host's setup the first time and a 'Next game · CHANGE' at the end (board, teams and house rules: a capture rolls again, out on a 6 or a 1 too, three 6s, four tokens or two), a bot's whole turn as one move with an event log every phone plays through, a `"teams"` result |
+| Pairs | [`pairs/`](pairs) | v2, managed | a memory game on one shared board, turn-based: a pair keeps the turn, a miss passes it; only the faces that are up ever leave the host; bots that remember what they saw, imperfectly (easy / normal / sharp), and wait while a miss is on show; a `leave` hook that passes a turn on when its player goes; cards turned in 3D the way they were pushed; host settings the first time only: 4×4 / 4×6 / 6×6 and animals, food or shapes |
 
 The arcade's SDK v2 is documented in
 [docs/sdk-v2.md](https://github.com/lokeshmohanty/games/blob/main/docs/sdk-v2.md):
@@ -39,13 +41,14 @@ Two scripts are shared. Ludo and Snakes & Ladders roll the same CSS 3D
 cube, `shared/die.js`, flicked across the board — it tumbles the way it was
 thrown, hops, bounces off the edges and comes to rest on the host's roll, a
 different path every time. Sudoku, Five in a Row, Bubble Rush, Draw & Guess,
-Stack Up and Defuse make their sounds and buzzes with `shared/feel.js`, a tiny
-Web Audio synth (no sound files). Both follow the player's sound and vibration settings in the arcade.
+Stack Up, Defuse, Pairs and Tile Trail make their sounds and buzzes with
+`shared/feel.js`, a tiny Web Audio synth (no sound files). Both follow the
+player's sound and vibration settings in the arcade.
 The arcade copies only a game's own folder, so each game carries a
 checked-in copy, written by `node shared/sync.mjs` — edit the file in
 `shared/`, never a copy, then run it.
 
-Five in a Row, Ludo and Snakes & Ladders also seat **people on one phone**
+Five in a Row, Ludo, Snakes & Ladders and Pairs also seat **people on one phone**
 (`"sameDevice": "open"` in game.json): at the arcade's table any bot seat can
 be a PERSON, someone beside you, and the platform passes the phone — it acts
 for whichever of the phone's seats is on turn and sends that seat's view.

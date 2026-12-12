@@ -1,0 +1,165 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "pairs",
+  "name": "PAIRS",
+  "title": "Pairs",
+  "blurb": "Turn over two cards: a pair is yours and you go again. One board, everyone in turn, or alone.",
+  "description": "A memory game on one shared board. On your turn you turn over two cards: a pair is yours and you go again; a miss goes back face down and the turn passes. Everyone sees every card. A 4×4, 4×6 or 6×6 board of animals, food or shapes, and bots that remember well, or not so well.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 6
+  },
+  "bots": true,
+  "sameDevice": "open",
+  "kind": "ffa",
+  "tags": [
+    "alone",
+    "duel",
+    "party",
+    "memory"
+  ],
+  "categories": [
+    "party"
+  ],
+  "preview": "preview.gif",
+  "turnTimer": true,
+  "records": [
+    {
+      "id": "misses",
+      "title": "Fewest misses alone",
+      "of": "facts.misses",
+      "best": "min",
+      "by": "facts.grid",
+      "when": {
+        "facts.solo": true,
+        "facts.cleared": true
+      }
+    },
+    {
+      "id": "pairs",
+      "title": "Most pairs in a game",
+      "of": "facts.pairs",
+      "best": "max",
+      "by": "facts.grid",
+      "when": {
+        "facts.solo": false
+      }
+    },
+    {
+      "id": "run",
+      "title": "Longest run of pairs",
+      "of": "facts.run",
+      "best": "max"
+    },
+    {
+      "id": "played",
+      "title": "Games played",
+      "best": "count"
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-pair",
+      "title": "First Pair",
+      "description": "Find your first pair.",
+      "glyph": "🃏",
+      "when": {
+        "facts.pairs": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "hat-trick",
+      "title": "Hat Trick",
+      "description": "Find three pairs in one turn.",
+      "glyph": "🎩",
+      "when": {
+        "facts.run": {
+          ">=": 3
+        }
+      }
+    },
+    {
+      "id": "sweep",
+      "title": "Clean Sweep",
+      "description": "Find five pairs in one turn.",
+      "glyph": "🧹",
+      "when": {
+        "facts.run": {
+          ">=": 5
+        }
+      }
+    },
+    {
+      "id": "sharp-eyes",
+      "title": "Sharp Eyes",
+      "description": "Clear a 4×4 board alone with four misses or fewer.",
+      "glyph": "👀",
+      "when": {
+        "facts.solo": true,
+        "facts.cleared": true,
+        "facts.grid": "4×4 board",
+        "facts.misses": {
+          "<=": 4
+        }
+      }
+    },
+    {
+      "id": "big-board",
+      "title": "Big Board",
+      "description": "Clear a 6×6 board alone.",
+      "glyph": "🧠",
+      "when": {
+        "facts.solo": true,
+        "facts.cleared": true,
+        "facts.grid": "6×6 board"
+      }
+    },
+    {
+      "id": "beat-sharp",
+      "title": "Sharper Still",
+      "description": "Beat a sharp bot.",
+      "glyph": "🦉",
+      "when": {
+        "won": true,
+        "facts.level": "sharp",
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "full-table",
+      "title": "Full Table",
+      "description": "Win a game of five or six players.",
+      "glyph": "🎉",
+      "when": {
+        "won": true,
+        "seats": {
+          ">=": 5
+        }
+      }
+    },
+    {
+      "id": "ten-wins",
+      "title": "Ten Wins",
+      "description": "Win ten games against someone.",
+      "glyph": "🏆",
+      "when": {
+        "won": true,
+        "seats": {
+          ">=": 2
+        }
+      },
+      "count": 10
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
