@@ -107,6 +107,9 @@ style.textContent = `
 	.c.wrong::after { content: ""; position: absolute; inset: 18%; background: linear-gradient(45deg, transparent 44%, var(--danger) 44% 56%, transparent 56%),
 		linear-gradient(-45deg, transparent 44%, var(--danger) 44% 56%, transparent 56%); }
 	.c.cur { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 1; }
+	/* A plate marked by a first tap (plates under 44px): lifted, ringed and lit, waiting for the second. */
+	.c.mark { outline: 3px solid var(--accent); outline-offset: -1px; z-index: 2; transform: scale(1.12);
+		box-shadow: 0 0 0 5px color-mix(in oklch, var(--accent) 35%, transparent), 0 6px 14px color-mix(in oklch, var(--ink) 30%, transparent); }
 	/* A plate held down: it sinks, and fills from the bottom until it is tagged. */
 	.c.hold { animation: df-sink var(--hold, 330ms) ease-out forwards; overflow: hidden; }
 	.c.hold::before { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: bottom;
@@ -248,6 +251,12 @@ let board = null; // { match, f, open, tags, blown, opening, hits, out, startedA
 let mode = "probe"; // what a tap does: "probe" | "tag"
 let cur = -1; // the keyboard's panel
 let keys = false; // the keyboard is in use: show its panel
+// Plates smaller than a fingertip take two taps (Lokesh, 2026-12-12): the
+// first marks the plate, a second on it does what a tap does, and a tap on
+// another plate moves the mark. A miss costs a hit, so it is never one tap
+// under 44px. Holds, right clicks and the keys act at once, as ever.
+const TWO_TAP_CS = 44;
+let mark = -1; // the plate a first tap marked
 let finishedMatch = 0;
 
 const me = () => arcade.party?.self ?? null;
@@ -270,6 +279,7 @@ const boardKey = () => `${state.match}:${state.daily ?? "new"}:${state.field?.st
 const bits = (text, n) => (typeof text === "string" && text.length === n ? Uint8Array.from(text, (ch) => (ch === "1" ? 1 : 0)) : null);
 
 function openBoard() {
+	mark = -1;
 	const f = fieldFrom(state.field);
 	const opening = openingOf(f);
 	const saved = store.get("current");
@@ -416,9 +426,21 @@ function tagAt(i) {
 	render();
 }
 
+/** A finger's or the mouse's tap on plate i: at once, or on plates under TWO_TAP_CS the second tap on a marked plate. */
+function tap(i) {
+	if (!board || i < 0) return;
+	const idle = (board.open[i] && !board.f.counts[i]) || board.blown[i]; // a blank or a blown plate: a tap does nothing to mark
+	if (cs >= TWO_TAP_CS || i === mark || idle) return act(i);
+	mark = i;
+	feel.tap();
+	say(board.open[i] ? "Tap the number again to open round it." : mode === "tag" ? "Tap it again to tag it." : "Tap it again to probe it.");
+	render();
+}
+
 /** What a tap does (`hold`: what a hold does, the other one). */
 function act(i, hold = false) {
 	if (!board || i < 0) return;
+	mark = -1;
 	const tag = (mode === "tag") !== hold;
 	if (board.open[i]) chordAt(i);
 	else if (tag) tagAt(i);
@@ -752,6 +774,7 @@ function renderCells() {
 			label = "charge";
 		} else label = "shut";
 		if (i === cur && keys) cls += " cur";
+		if (i === mark && !over) cls += " mark";
 		const c = cells[i];
 		// A plate mid-animation keeps its animation class through a redraw.
 		for (const k of ["hold", "pop", "nudge"]) if (c.classList.contains(k)) cls += ` ${k}`;
@@ -1079,7 +1102,7 @@ function lift(e, cancelled) {
 	const p = press;
 	endPress();
 	if (cancelled || p.moved || p.held || p.cell < 0) return;
-	act(p.cell);
+	tap(p.cell);
 }
 scroller.addEventListener("pointerup", (e) => lift(e, false));
 scroller.addEventListener("pointercancel", (e) => lift(e, true));
@@ -1181,4 +1204,6 @@ arcade.debug = () => ({
 	cs,
 	fitCs,
 	cur,
+	mark,
+	twoTap: cs < TWO_TAP_CS,
 });

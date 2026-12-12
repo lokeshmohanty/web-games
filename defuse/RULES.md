@@ -28,10 +28,11 @@ A 1 sits on the edge of the open area with only one shut plate touching it, so t
 
 ## Controls
 - **Tap** a plate to probe it.
+- **Small plates take two taps.** When the plates are smaller than a fingertip (under 44 px, as on a phone), the first tap marks a plate: it lifts, ringed. Tap it again to probe it. A tap on another plate moves the mark. Numbers work the same way. Zoom in until the plates are bigger and one tap is enough again.
 - **Hold** a plate to tag it (or untag it). It sinks and fills while you hold.
 - While the panel rearms after a hit you can still look around the field, but you can't probe or tag.
 - **Tap a number** whose tags already match it to open every other plate round it. If a tag is wrong, that opens a charge.
-- **PROBE / TAG** swaps what a tap does. A hold always does the other one.
+- **PROBE / TAG** swaps what a tap does. In TAG mode the same taps (two on small plates) tag. A hold always does the other one.
 - **Drag** to pan a field bigger than the screen. **Pinch**, **−** and **+**, or Ctrl and the mouse wheel zoom it.
 - **Mouse:** right-click to tag.
 - **Keyboard:** the arrow keys move, **Enter** or **Space** probes (or opens round a number), **F** tags, **M** swaps PROBE and TAG, **+** and **−** zoom, **0** fits the field.

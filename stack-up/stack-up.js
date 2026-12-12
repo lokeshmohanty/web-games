@@ -253,6 +253,9 @@ const wobble = (id, j) => {
 	return ((h % 1000) / 1000 - 0.5) * 2;
 };
 
+/** The number on a stack's top chip, in px, in a cell of `cell` px (tileEl's chip face). */
+const labelPx = (cell) => Math.round(cell * 0.8 * 0.46 * 0.56);
+
 /** A stack of `height` chips, as a tile element. */
 function tileEl(height, id) {
 	const c = geo.cell;
@@ -275,7 +278,7 @@ function tileEl(height, id) {
 			const face = el("div", "st-face");
 			face.style.height = `${fh}px`;
 			const n = el("span", null, String(height));
-			n.style.fontSize = `${Math.round(fh * 0.56)}px`;
+			n.style.fontSize = `${labelPx(c)}px`;
 			face.append(n);
 			chip.append(face);
 		}
@@ -313,15 +316,17 @@ function layout() {
 	const box = board.parentElement.getBoundingClientRect();
 	if (!box.width || !box.height) return; // stepped aside (CHANGE open)
 	// Over, the board takes what room the standings leave above the tucked end
-	// card, and steps aside when that is too little to read (8 racers on a small phone).
+	// card, and steps aside when its stacks' numbers would read under 12px
+	// (Lokesh, 2026-12-12: a small phone's end showed them at 8px); the
+	// standings and the next game's choices stay.
 	const room = Math.floor(Math.min(box.width, box.height, 560));
 	const over = state.phase === "over";
-	board.hidden = over && room < 96;
-	if (board.hidden) return;
 	const side = over ? room : Math.max(200, room);
 	const n = state.size;
 	const gap = Math.round(side * (n === 4 ? 0.028 : 0.022));
 	const cell = (side - gap * (n + 1)) / n;
+	board.hidden = over && labelPx(cell) < 12;
+	if (board.hidden) return;
 	const changed = !geo || geo.side !== side || geo.n !== n;
 	geo = { side, gap, cell, n };
 	board.style.width = board.style.height = `${side}px`;
