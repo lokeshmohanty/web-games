@@ -376,6 +376,10 @@ function reconcile(animated = true) {
 			turnUp(c, w.v, m, motion);
 			flipped = Math.max(flipped, motion ? m.ms : 0);
 		} else if (!w.up && c.up) turnDown(c, motion);
+		// Up in the view: this phone's turn of it is answered, even when the
+		// card was still drawn up (a card of the last miss turned again before
+		// its back was drawn: the turn stayed pending 4 s and refused the next card).
+		if (w.up) pending.delete(i);
 		if (w.up && w.by && c.by !== w.by) took.push(i);
 		if (!pending.has(i)) c.b.classList.remove("lift");
 	});
