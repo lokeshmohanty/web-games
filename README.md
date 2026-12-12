@@ -8,6 +8,7 @@ special: it is registered exactly as anyone's repository would be
 
 | Game | Folder | SDK | Shows how to… |
 |---|---|---|---|
+| Bingo Night | [`bingo-night/`](bingo-night) | v2, managed | classic 75-ball bingo: host calls numbers on a timer, players daub their cards, bots play with human delays; host settings for call speed and winning pattern (any line, four corners, full house) |
 | Draw & Guess | [`draw-guess/`](draw-guess) | v2, managed | managed state with a stream beside it: the rules on the host, the drawing on a channel; a game with no bots. A paper sheet and a toolbar (inks, pens, eraser, fill, undo), the drawer picks one of three words, 522 words in seven sets the host picks; the host also sets the drawing time (60/45/90 s) and turns each (2/1/3) |
 | Bubble Rush | [`bubble-rush/`](bubble-rush) | v2, managed, ticking | real time where a tap is judged on the phone that made it, at once, and the host takes its word (the same scoring rule on both); free-for-all or teams (a `"teams"` result), bots on every seat; host settings: a 60/30/90 s round (the frenzy always the last 10 s), bombs on/off |
 | Sudoku | [`sudoku/`](sudoku) | v2, managed | play alone with `seats.min: 1`, or race: the host deals one puzzle, phones report only progress; a seeded daily puzzle; the host picks the level and mistakes (unlimited, or three and you're out) for everyone |
@@ -46,7 +47,8 @@ Stack Up, Defuse, Pairs and Tile Trail make their sounds and buzzes with
 player's sound and vibration settings in the arcade.
 The arcade copies only a game's own folder, so each game carries a
 checked-in copy, written by `node shared/sync.mjs` — edit the file in
-`shared/`, never a copy, then run it.
+`shared/`, never a copy, then run it. Sudoku, Five in a Row, Bubble Rush, Draw & Guess,
+Stack Up, Defuse and Bingo Night use feel.js.
 
 Five in a Row, Ludo, Snakes & Ladders and Pairs also seat **people on one phone**
 (`"sameDevice": "open"` in game.json): at the arcade's table any bot seat can

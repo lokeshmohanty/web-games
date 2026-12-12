@@ -1,0 +1,123 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "bingo-night",
+  "name": "BINGO NIGHT",
+  "title": "Bingo Night",
+  "blurb": "Classic 75-ball bingo. Call numbers, daub your card, shout BINGO!",
+  "description": "Classic 75-ball bingo. The host calls numbers (B1-15, I16-30, N31-45, G46-60, O61-75) on a timer. Each player gets a seeded 5×5 card with a free center. Daub called numbers by tapping (with a physical dauber splat animation). Claim BINGO when you have a line. First valid claim wins!",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": true,
+  "tags": [
+    "alone",
+    "party",
+    "classic"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "wins",
+      "title": "Bingo wins",
+      "of": "seatFacts.won",
+      "best": "count",
+      "when": {
+        "won": true
+      }
+    },
+    {
+      "id": "fastest-bingo",
+      "title": "Fastest Bingo",
+      "of": "seatFacts.callsToWin",
+      "best": "min",
+      "when": {
+        "won": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-bingo",
+      "title": "First Bingo!",
+      "description": "Win your first game of Bingo Night.",
+      "glyph": "⭐",
+      "when": {
+        "won": true
+      }
+    },
+    {
+      "id": "bingo-hat-trick",
+      "title": "Bingo Hat Trick",
+      "description": "Win 3 games in a row.",
+      "glyph": "🎩",
+      "when": {
+        "won": true
+      },
+      "streak": 3
+    },
+    {
+      "id": "bingo-5",
+      "title": "Bingo Master",
+      "description": "Win 5 games.",
+      "glyph": "🏆",
+      "when": {
+        "won": true
+      },
+      "count": 5
+    },
+    {
+      "id": "quick-bingo",
+      "title": "Quick Bingo",
+      "description": "Win with 12 calls or fewer.",
+      "glyph": "⚡",
+      "when": {
+        "won": true,
+        "seatFacts.callsToWin": {
+          "<=": 12
+        }
+      }
+    },
+    {
+      "id": "full-house",
+      "title": "Full House",
+      "description": "Win with a full house pattern.",
+      "glyph": "🏠",
+      "when": {
+        "won": true,
+        "seatFacts.pattern": "full-house"
+      }
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games",
+  "options": [
+    {
+      "id": "speed",
+      "label": "Call Speed",
+      "default": "normal",
+      "choices": [
+        { "value": "slow", "label": "SLOW" },
+        { "value": "normal", "label": "NORMAL" },
+        { "value": "fast", "label": "FAST" }
+      ]
+    },
+    {
+      "id": "pattern",
+      "label": "Pattern",
+      "default": "any-line",
+      "choices": [
+        { "value": "any-line", "label": "ANY LINE" },
+        { "value": "four-corners", "label": "4 CORNERS" },
+        { "value": "full-house", "label": "FULL HOUSE" }
+      ]
+    }
+  ]
+}
