@@ -1,660 +1,683 @@
-// tile-trail-rules.js — Tile Trail rules and generators.
+// tile-trail/tile-trail-rules.js — Tile Trail's rules: the layouts, the free
+// rule, the dealer, the bots' solver, the race.
 //
-// A mahjong-style solitaire tile-matching game. Match two identical free tiles
-// (nothing above, one side free). Race to clear the board.
+// No document here and no platform: tile-trail.js (the page) hands `race()`
+// to the platform as SDK v2 managed rules, and test-tile-trail.mjs loads this
+// file alone to check the dealer and play races in Node.
+//
+// A layout is a stack of tiles in layers. Coordinates are in half a tile, so
+// a tile on a higher layer can sit across two (or four) below it. A tile is
+// FREE when nothing on a higher layer overlaps it and its left or its right
+// side is open on its own layer. Two free tiles with the same symbol match
+// and leave the board; clear it to win.
+//
+// Every deal can be cleared: the dealer plays the layout through with blank
+// tiles. It takes two tiles that are free on the layout as it stands, lifts
+// them off, and goes on until none is left; then it paints each pair it
+// lifted with one symbol, so its own order is a way to clear the board. A
+// shuffle deals what is left the same way.
 
-// Symbol set for tiles: 36 unique symbols (enough for 72 tiles, but we'll use more for hard)
-const SYMBOLS = [
-	"🌸", "🌺", "🌻", "🌼", "🌷", "🌹", "🌾", "🌿",
-	"🍀", "🍁", "🍂", "🍃", "🍄", "🍅", "🍆", "🍇",
-	"🍈", "🍉", "🍊", "🍋", "🍌", "🍍", "🍎", "🍏",
-	"🍐", "🍑", "🍒", "🍓", "🥝", "🥥", "🥑", "🥦",
-	"🔵", "🔶", "🔷", "🔸"
-];
+(() => {
+	// ------------------------------------------------------------ the layouts
+	//
+	// Three of the game's own (Lokesh's brief, 2026-12-12: "2–3 original
+	// layouts sized for phones"). Each is at most 7 tiles wide and 7 tall, so
+	// a free tile is at least 44 px on a 354 px phone and the board never pans.
+	// A layer is rows of '#', one per tile, each character half a tile; `y` is
+	// where its first row starts, in half tiles.
 
-const CELLS = 144; // Maximum tiles in a layout
-const MAX_LAYERS = 6;
+	const LAYOUTS = {
+		pond: {
+			label: "Pond",
+			botMs: 3800,
+			layers: [
+				{ y: 0, rows: ["  # # # # #  ", "# # # # # # #", "# # # # # # #", "# # # # # # #", "  # # # # #  "] },
+				{ y: 1, rows: ["   # # # #   ", "   # # # #   "] },
+				{ y: 2, rows: ["      #      "] },
+			],
+		},
+		lantern: {
+			label: "Lantern",
+			botMs: 3900,
+			layers: [
+				{ y: 0, rows: ["    # # #    ", "  # # # # #  ", "# # # # # # #", "# # # # # # #", "# # # # # # #", "  # # # # #  ", "    # # #    "] },
+				{ y: 2, rows: ["   # # # #   ", "  # # # # #  ", "   # # # #   "] },
+				{ y: 3, rows: ["    # # #    ", "    # # #    "] },
+			],
+		},
+		hills: {
+			label: "Two Hills",
+			botMs: 4000,
+			layers: [
+				{ y: 0, rows: ["# # #   # # #", "# # # # # # #", "# # # # # # #", "# # # # # # #", "# # # # # # #", "# # # # # # #", "# # #   # # #"] },
+				{ y: 3, rows: [" # #     # # ", " # # # # # # ", " # #     # # "] },
+				{ y: 4, rows: ["  #       #  ", "  #   #   #  "] },
+				{ y: 5, rows: ["  #       #  "] },
+			],
+		},
+	};
+	const LAYOUT_IDS = Object.keys(LAYOUTS);
 
-// Difficulty specs: how many pairs, time targets
-const LEVELS = {
-	easy: { label: "EASY", pairs: 20, botMs: 1200, shufflePenalty: 10000 },
-	medium: { label: "MEDIUM", pairs: 30, botMs: 1500, shufflePenalty: 10000 },
-	hard: { label: "HARD", pairs: 36, botMs: 2000, shufflePenalty: 10000 }
-};
+	// ------------------------------------------------------------ the tiles
+	//
+	// The game's own set (no mahjong suits): four suits of five, each suit its
+	// own colour on the page. A deal uses as many symbols as it needs, each
+	// four times (two pairs), picked afresh every deal.
 
-const LEVEL_IDS = ["easy", "medium", "hard"];
-
-// Layout data: layer, x, y, symbol
-// Each tile: { layer, x, y, symbol, id }
-// Coordinates: x = column, y = row within layer
-
-/**
- * Create a layout with the given number of pairs.
- * Layouts are built in layers, with offset positioning for the classic mahjong look.
- * @param {number} pairs - Number of tile pairs
- * @param {string} seed - Seed for deterministic generation
- * @returns {Array} Array of tile objects
- */
-function createLayout(pairs, seed) {
-	const rng = rngFrom(seed);
-	const tiles = [];
-	const usedSymbols = SYMBOLS.slice(0, pairs).map((s, i) => ({ symbol: s, count: 2 }));
-	
-	// Generate tile positions across layers
-	// Layer 0: base layer, larger grid
-	// Higher layers: smaller grids, centered
-	const layerConfigs = [
-		{ layer: 0, cols: 8, rows: 6, offsetX: 0, offsetY: 0 },
-		{ layer: 1, cols: 6, rows: 4, offsetX: 1, offsetY: 1 },
-		{ layer: 2, cols: 4, rows: 3, offsetX: 2, offsetY: 1.5 },
-		{ layer: 3, cols: 3, rows: 2, offsetX: 2.5, offsetY: 2 },
-		{ layer: 4, cols: 2, rows: 2, offsetX: 3, offsetY: 2 },
-		{ layer: 5, cols: 2, rows: 1, offsetX: 3, offsetY: 2.5 }
+	const SUITS = [
+		{ id: "garden", label: "Garden", symbols: [["🌷", "tulip"], ["🌻", "sunflower"], ["🍀", "clover"], ["🍄", "mushroom"], ["🌵", "cactus"]] },
+		{ id: "sea", label: "Sea", symbols: [["🐚", "shell"], ["🐠", "fish"], ["🦀", "crab"], ["🐙", "octopus"], ["🐳", "whale"]] },
+		{ id: "sky", label: "Sky", symbols: [["🌙", "moon"], ["⭐", "star"], ["🌈", "rainbow"], ["⚡", "bolt"], ["🪐", "planet"]] },
+		{ id: "orchard", label: "Orchard", symbols: [["🍎", "apple"], ["🍋", "lemon"], ["🍇", "grapes"], ["🍐", "pear"], ["🍒", "cherries"]] },
 	];
-	
-	const positions = [];
-	for (const config of layerConfigs) {
-		for (let y = 0; y < config.rows; y++) {
-			for (let x = 0; x < config.cols; x++) {
-				positions.push({
-					layer: config.layer,
-					x: config.offsetX + x,
-					y: config.offsetY + y
-				});
-			}
+	/** Every symbol, by its face code (a letter on the wire: "a" is SYMBOLS[0]). */
+	const SYMBOLS = SUITS.flatMap((s, k) => s.symbols.map(([glyph, name]) => ({ glyph, name, suit: k })));
+	const faceCode = (k) => String.fromCharCode(97 + k);
+	const faceIndex = (ch) => ch.charCodeAt(0) - 97;
+
+	/**
+	 * Shuffles the host allows each player (Lokesh's brief: "a shuffle costs a
+	 * time penalty, and is needed when stuck"). 99 is "any number". A shuffle
+	 * locks the board for SHUFFLE_MS while the tiles are dealt again.
+	 */
+	const SHUFFLES = [0, 1, 3, 99];
+	const ANY = 99;
+	const SHUFFLE_MS = 15_000;
+	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken. */
+	const TAKEOVER_MAX_MS = 10 * 60_000;
+	/** Tries at a lifting order before it gives up (it has never needed a second on these layouts). */
+	const ATTEMPTS = 40;
+
+	// ------------------------------------------------------------ geometry
+
+	const geoCache = new Map();
+	/**
+	 * A layout's tiles and who blocks whom (cached): `t[i]` = { x, y, z } in
+	 * half tiles; `above[i]` the tiles on higher layers that overlap tile i,
+	 * `left[i]` / `right[i]` the tiles touching its sides on its own layer.
+	 * `w2`, `h2`: the layout's size in half tiles.
+	 */
+	function geometry(id) {
+		let g = geoCache.get(id);
+		if (g) return g;
+		const spec = LAYOUTS[id] ?? LAYOUTS.pond;
+		const t = [];
+		spec.layers.forEach((layer, z) => layer.rows.forEach((row, r) => [...row].forEach((ch, x) => ch === "#" && t.push({ x, y: layer.y + 2 * r, z }))));
+		// Bottom to top, then row by row: the order the page draws them in.
+		t.sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x);
+		const over = (a, b) => Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2;
+		const list = (test) => t.map((a) => t.flatMap((b, j) => (test(a, b) ? [j] : [])));
+		g = {
+			id,
+			t,
+			N: t.length,
+			above: list((a, b) => b.z > a.z && over(a, b)),
+			left: list((a, b) => b.z === a.z && b.x === a.x - 2 && Math.abs(b.y - a.y) < 2),
+			right: list((a, b) => b.z === a.z && b.x === a.x + 2 && Math.abs(b.y - a.y) < 2),
+			w2: Math.max(...t.map((a) => a.x)) + 2,
+			h2: Math.max(...t.map((a) => a.y)) + 2,
+			layers: spec.layers.length,
+		};
+		geoCache.set(id, g);
+		return g;
+	}
+
+	/** Is tile i free on this board (`present[i]`: still on it)? */
+	function isFree(g, present, i) {
+		if (!present[i]) return false;
+		for (const j of g.above[i]) if (present[j]) return false;
+		let leftOpen = true;
+		for (const j of g.left[i]) if (present[j]) leftOpen = false;
+		if (leftOpen) return true;
+		for (const j of g.right[i]) if (present[j]) return false;
+		return true;
+	}
+	/** Every free tile. */
+	function freeTiles(g, present) {
+		const out = [];
+		for (let i = 0; i < g.N; i++) if (isFree(g, present, i)) out.push(i);
+		return out;
+	}
+	/** Every pair that can be taken now: two free tiles, one face. */
+	function matches(g, present, faces) {
+		const by = new Map();
+		for (const i of freeTiles(g, present)) {
+			const f = faces[i];
+			let list = by.get(f);
+			if (!list) by.set(f, (list = []));
+			list.push(i);
 		}
+		const out = [];
+		for (const list of by.values()) for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) out.push([list[a], list[b]]);
+		return out;
 	}
-	
-	// Shuffle positions
-	for (let i = positions.length - 1; i > 0; i--) {
-		const j = Math.floor(rng() * (i + 1));
-		[positions[i], positions[j]] = [positions[j], positions[i]];
-	}
-	
-	// Take only as many positions as needed
-	const selectedPositions = positions.slice(0, pairs * 2);
-	
-	// Shuffle symbols
-	const symbolPairs = [];
-	for (const u of usedSymbols) {
-		symbolPairs.push(u.symbol, u.symbol);
-	}
-	for (let i = symbolPairs.length - 1; i > 0; i--) {
-		const j = Math.floor(rng() * (i + 1));
-		[symbolPairs[i], symbolPairs[j]] = [symbolPairs[j], symbolPairs[i]];
-	}
-	
-	// Assign symbols to positions
-	for (let i = 0; i < selectedPositions.length; i++) {
-		const pos = selectedPositions[i];
-		tiles.push({
-			id: i,
-			layer: pos.layer,
-			x: pos.x,
-			y: pos.y,
-			symbol: symbolPairs[i],
-			removed: false
-		});
-	}
-	
-	return tiles;
-}
+	/** Can tiles i and j be taken together on this board? */
+	const canMatch = (g, present, faces, i, j) => i !== j && i >= 0 && j >= 0 && i < g.N && j < g.N && faces[i] === faces[j] && isFree(g, present, i) && isFree(g, present, j);
 
-/**
- * Check if a tile is free (can be selected for matching).
- * A tile is free if:
- * 1. Nothing is directly above it (on layer + 1, overlapping position)
- * 2. At least one side (left or right) is free on the same layer
- * @param {Object} tile - The tile to check
- * @param {Array} tiles - All tiles in the layout
- * @returns {boolean} True if the tile is free
- */
-function isTileFree(tile, tiles) {
-	if (tile.removed) return false;
-	
-	// Check if anything is above (layer + 1, overlapping x, y)
-	// A tile is covered if there's a tile on the layer above that overlaps its position
-	// Tiles are considered to overlap if their centers are within 0.5 units
-	const hasAbove = tiles.some(other =>
-		!other.removed &&
-		other.layer === tile.layer + 1 &&
-		Math.abs(other.x - tile.x) < 0.5 &&
-		Math.abs(other.y - tile.y) < 0.5
-	);
-	
-	if (hasAbove) return false;
-	
-	// Check left side (same layer, adjacent x)
-	const hasLeft = tiles.some(other =>
-		!other.removed &&
-		other.layer === tile.layer &&
-		other.x === tile.x - 1 &&
-		Math.abs(other.y - tile.y) < 1
-	);
-	
-	// Check right side (same layer, adjacent x)
-	const hasRight = tiles.some(other =>
-		!other.removed &&
-		other.layer === tile.layer &&
-		other.x === tile.x + 1 &&
-		Math.abs(other.y - tile.y) < 1
-	);
-	
-	// Free if at least one side is open
-	return !hasLeft || !hasRight;
-}
+	// ------------------------------------------------------------ seeding
 
-/**
- * Get all free tiles from the layout.
- * @param {Array} tiles - All tiles
- * @returns {Array} Array of free tile indices
- */
-function getFreeTiles(tiles) {
-	return tiles.map((tile, i) => !tile.removed && isTileFree(tile, tiles) ? i : -1).filter(i => i >= 0);
-}
-
-/**
- * Find matching pairs among free tiles.
- * @param {Array} tiles - All tiles
- * @returns {Array} Array of [index1, index2] pairs
- */
-function findMatchingPairs(tiles) {
-	const freeIndices = getFreeTiles(tiles);
-	const pairs = [];
-	
-	for (let i = 0; i < freeIndices.length; i++) {
-		for (let j = i + 1; j < freeIndices.length; j++) {
-			const a = tiles[freeIndices[i]];
-			const b = tiles[freeIndices[j]];
-			if (a.symbol === b.symbol) {
-				pairs.push([freeIndices[i], freeIndices[j]]);
-			}
+	/** A seeded generator (mulberry32), so the daily deal is the same everywhere. */
+	function rngFrom(seed) {
+		let a = seed >>> 0;
+		return () => {
+			a = (a + 0x6d2b79f5) >>> 0;
+			let t = a;
+			t = Math.imul(t ^ (t >>> 15), t | 1);
+			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+	}
+	/** A 32-bit hash of a string, for seeding. */
+	function hashString(text) {
+		let h = 2166136261;
+		for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+		return h >>> 0;
+	}
+	/** One stream per key and attempt: an attempt's deal depends on (key, attempt) alone. */
+	const streamOf = (key, attempt) => rngFrom(hashString(`${key}:${attempt}`));
+	const shuffled = (list, rng) => {
+		const out = list.slice();
+		for (let i = out.length - 1; i > 0; i--) {
+			const j = Math.floor(rng() * (i + 1));
+			[out[i], out[j]] = [out[j], out[i]];
 		}
-	}
-	
-	return pairs;
-}
-
-/**
- * Check if a move is valid (both tiles are free and match).
- * @param {Array} tiles - All tiles
- * @param {number} index1 - First tile index
- * @param {number} index2 - Second tile index
- * @returns {boolean} True if the move is valid
- */
-function isValidMove(tiles, index1, index2) {
-	if (index1 < 0 || index2 < 0 || index1 >= tiles.length || index2 >= tiles.length) return false;
-	if (index1 === index2) return false;
-	
-	const t1 = tiles[index1];
-	const t2 = tiles[index2];
-	
-	if (t1.removed || t2.removed) return false;
-	if (t1.symbol !== t2.symbol) return false;
-	
-	return isTileFree(t1, tiles) && isTileFree(t2, tiles);
-}
-
-/**
- * Remove a pair of tiles.
- * @param {Array} tiles - All tiles
- * @param {number} index1 - First tile index
- * @param {number} index2 - Second tile index
- */
-function removePair(tiles, index1, index2) {
-	tiles[index1].removed = true;
-	tiles[index2].removed = true;
-}
-
-/**
- * Count remaining tiles.
- * @param {Array} tiles - All tiles
- * @returns {number} Number of non-removed tiles
- */
-function remainingTiles(tiles) {
-	return tiles.filter(t => !t.removed).length;
-}
-
-/**
- * Check if the layout is solvable (has at least one matching pair).
- * @param {Array} tiles - All tiles
- * @returns {boolean} True if there's at least one valid move
- */
-function isSolvable(tiles) {
-	return findMatchingPairs(tiles).length > 0;
-}
-
-/**
- * Shuffle remaining tiles (reassign symbols while keeping positions).
- * @param {Array} tiles - All tiles
- * @param {Function} rng - Random number generator
- * @returns {number} Number of shuffles performed
- */
-function shuffleTiles(tiles, rng) {
-	const remaining = tiles.filter(t => !t.removed);
-	if (remaining.length < 2) return 0;
-	
-	// Extract symbols
-	const symbols = remaining.map(t => t.symbol);
-	
-	// Shuffle symbols
-	for (let i = symbols.length - 1; i > 0; i--) {
-		const j = Math.floor(rng() * (i + 1));
-		[symbols[i], symbols[j]] = [symbols[j], symbols[i]];
-	}
-	
-	// Reassign
-	for (let i = 0; i < remaining.length; i++) {
-		remaining[i].symbol = symbols[i];
-	}
-	
-	return 1;
-}
-
-// ------------------------------------------------------------------ seeding
-
-/**
- * Create a seeded RNG from a seed string.
- * @param {string} seed - Seed string
- * @returns {Function} Random number generator (0 to 1)
- */
-function rngFrom(seed) {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < seed.length; i++) {
-		h ^= seed.charCodeAt(i);
-		h = Math.imul(h, 0x01000193);
-	}
-	return function() {
-		h = Math.imul(h ^ (h >>> 16), 0x2241);
-		h = Math.imul(h ^ (h >>> 13), 0x1234);
-		h ^= h >>> 16;
-		return (h >>> 0) / 4294967296;
+		return out;
 	};
-}
 
-/**
- * Get today's date string.
- * @param {Date} date - Date to use (defaults to now)
- * @returns {string} YYYY-MM-DD
- */
-function today(date = new Date()) {
-	const year = date.getFullYear();
-	const month = String(date.getMonth() + 1).padStart(2, "0");
-	const day = String(date.getDate()).padStart(2, "0");
-	return `${year}-${month}-${day}`;
-}
+	// ------------------------------------------------------------ dealing
 
-/**
- * Create a seed key for a puzzle.
- * @param {string} date - Date string
- * @param {string} level - Level
- * @param {number} attempt - Attempt number
- * @returns {string} Seed key
- */
-function seedKey(date, level, attempt) {
-	return `${date}:${level}:${attempt}`;
-}
+	/**
+	 * The game played through with blank tiles from `present`: two tiles free
+	 * at once, lifted off, until none is left. Higher tiles are picked more often, so tall
+	 * stacks come down early and the deal never ends on two tiles stacked one
+	 * on the other. Returns the pairs in the order lifted, or null when it got
+	 * stuck (fewer than two free with tiles left).
+	 */
+	function liftOrder(g, present, rng) {
+		const p = Uint8Array.from(present);
+		let left = p.reduce((a, b) => a + b, 0);
+		const steps = [];
+		const weight = (i) => 1 + 2 * g.t[i].z;
+		const pick = (free) => {
+			let total = 0;
+			for (const i of free) total += weight(i);
+			let r = rng() * total;
+			for (let k = 0; k < free.length; k++) {
+				r -= weight(free[k]);
+				if (r <= 0) return free.splice(k, 1)[0];
+			}
+			return free.pop();
+		};
+		while (left > 0) {
+			const free = freeTiles(g, p);
+			if (free.length < 2) return null;
+			const a = pick(free);
+			const b = pick(free);
+			p[a] = 0;
+			p[b] = 0;
+			steps.push([a, b]);
+			left -= 2;
+		}
+		return steps;
+	}
 
-/**
- * Get today's puzzle.
- * @param {string} level - Level
- * @param {string} date - Date string
- * @returns {Object} { puzzle, solution }
- */
-function dailyPuzzle(level, date = today()) {
-	const pairs = LEVELS[level].pairs;
-	const seed = seedKey(date, level, 0);
-	const tiles = createLayout(pairs, seed);
-	return {
-		puzzle: [...tiles],
-		solution: [...tiles].map(t => ({ ...t })),
-		attempt: 0
-	};
-}
-
-/**
- * Get a puzzle by seed.
- * @param {number} seedNum - Seed number
- * @param {string} level - Level
- * @returns {Object} { puzzle, solution }
- */
-function puzzleFor(seedNum, level) {
-	const date = today();
-	const attempt = seedNum % 100;
-	const seed = seedKey(date, level, attempt);
-	const tiles = createLayout(LEVELS[level].pairs, seed);
-	return {
-		puzzle: [...tiles],
-		solution: [...tiles].map(t => ({ ...t })),
-		attempt
-	};
-}
-
-// ------------------------------------------------------------------ state
-
-/**
- * Create the game rules object for SDK v2 managed state.
- * @param {Object} options - Options
- * @param {Function} options.host - Returns the host seat ID
- * @param {Function} [options.now] - Returns current time in ms
- * @param {Function} [options.random] - Random number generator
- * @param {Object} [options.last] - Last choices (level, shuffles)
- * @returns {Object} Rules object
- */
-function race({ host, now = () => Date.now(), random = Math.random, last = () => ({}) }) {
-	let state = null;
-	let matchId = 0;
-	
-	return {
-		/**
-		 * Initialize a new match.
-		 * @param {Object} params - Init parameters
-		 * @param {Array} params.seats - Seat definitions
-		 * @param {Object} params.opts - Host options
-		 * @param {number} params.seed - Seed for puzzle
-		 * @param {number} params.match - Match ID
-		 */
-		init({ seats, opts, seed, match }) {
-			matchId = match;
-			const lastChoices = last() || {};
-			state = {
-				match,
-				phase: "pick",
-				level: opts?.level || lastChoices.level || "easy",
-				shuffles: opts?.shuffles != null ? opts.shuffles : (lastChoices.shuffles ?? 3),
-				daily: null,
-				puzzle: null,
-				remaining: {},
-				progress: {},
-				times: {},
-				winner: null,
-				players: seats.map(s => s.id),
-				seats,
-				seed,
-				opts
-			};
-		},
-		
-		/**
-		 * Apply an action.
-		 * @param {Object} params - Action parameters
-		 * @returns {string|undefined} Error message if invalid
-		 */
-		apply({ action, by }) {
-			if (!state) return "not initialized";
-			
-			// Host-only actions for level/shuffles (without start)
-			if ((action.level != null || action.shuffles != null) && !action.start) {
-				if (by !== host()) return "only the host sets options";
-				if (action.level != null && !LEVEL_IDS.includes(action.level)) return "invalid level";
-				if (action.shuffles != null && ![0, 1, 3, 5].includes(action.shuffles)) return "invalid shuffles";
-				if (action.level != null) state.level = action.level;
-				if (action.shuffles != null) state.shuffles = action.shuffles;
-				return;
-			}
-			
-			// Starting a puzzle
-			if (action.start) {
-				if (by !== host()) return "only the host deals";
-				
-				// Use action.level if provided, otherwise use state.level
-				const level = action.level || state.level;
-				
-				let tiles;
-				let daily = null;
-				let attempt = 0;
-				
-				if (action.start === "daily") {
-					const dailyData = dailyPuzzle(level);
-					tiles = dailyData.puzzle;
-					daily = today();
-					attempt = 0;
-				} else if (action.start === "new") {
-					tiles = createLayout(LEVELS[level].pairs, seedKey(today(), level, state.seed));
-				} else if (action.start === "resume" && action.resume) {
-					tiles = action.resume.tiles;
-					daily = action.resume.daily;
-					attempt = action.resume.attempt ?? 0;
-				} else {
-					return "invalid start";
-				}
-				
-				if (!tiles || tiles.length === 0) return "invalid puzzle";
-				
-				state.puzzle = tiles;
-				state.daily = daily;
-				state.attempt = attempt;
-				state.remaining = {};
-				state.progress = {};
-				state.times = {};
-				state.winner = null;
-				state.phase = "play";
-				state.match = matchId + 1;
-				matchId++;
-				return;
-			}
-			
-			// Player progress
-			if (action.progress != null) {
-				if (state.phase !== "play") return "not playing";
-				if (state.out?.[by]) return "you are out";
-				
-				// Validate and apply move if tiles are provided
-				if (action.progress.tiles && action.progress.tiles.length > 0) {
-					const tileIndices = action.progress.tiles;
-					if (tileIndices.length !== 2) return "invalid move";
-					if (!isValidMove(state.puzzle, tileIndices[0], tileIndices[1])) {
-						return "invalid move";
-					}
-					// Apply the move
-					removePair(state.puzzle, tileIndices[0], tileIndices[1]);
-				}
-				
-				const remaining = remainingTiles(state.puzzle);
-				const total = LEVELS[state.level].pairs * 2;
-				const cleared = total - remaining;
-				
-				state.remaining[by] = remaining;
-				state.progress[by] = cleared;
-				
-				// Check win
-				if (cleared === total && !state.winner) {
-					state.winner = by;
-					state.times[by] = action.progress.ms || now();
-					state.phase = "over";
-				}
-				return;
-			}
-			
-			// Shuffle action
-			if (action.shuffle) {
-				if (state.phase !== "play") return "not playing";
-				if (state.out?.[by]) return "you are out";
-				if (state.shuffles <= 0) return "no shuffles left";
-				
-				state.shuffles--;
-				shuffleTiles(state.puzzle, random);
-				state.remaining[by] = remainingTiles(state.puzzle);
-				return;
-			}
-			
-			// Bot action
-			if (action.bot != null) {
-				if (state.phase !== "play") return "not playing";
-				const botSeat = state.seats.find(s => s.id === by && s.bot);
-				if (!botSeat) return "not a bot";
-				
-				// Bot makes a valid move
-				const pairs = findMatchingPairs(state.puzzle);
-				if (pairs.length > 0) {
-					const [i1, i2] = pairs[Math.floor(random() * pairs.length)];
-					removePair(state.puzzle, i1, i2);
-					const remaining = remainingTiles(state.puzzle);
-					const total = LEVELS[state.level].pairs * 2;
-					const cleared = total - remaining;
-					
-					state.remaining[by] = remaining;
-					state.progress[by] = cleared;
-					
-					// Check win
-					if (cleared === total && !state.winner) {
-						state.winner = by;
-						state.times[by] = now();
-						state.phase = "over";
-					}
-				}
-				return;
-			}
-			
-			return "unknown action";
-		},
-		
-		/**
-		 * Get the view for a seat.
-		 * @param {Object} params - View parameters
-		 * @returns {Object} View object
-		 */
-		view({ seat }) {
-			if (!state) return { phase: "pick" };
-			
-			const level = state.level;
-			const total = LEVELS[level].pairs * 2;
-			
-			return {
-				match: state.match,
-				phase: state.phase,
-				level,
-				shuffles: state.shuffles,
-				daily: state.daily,
-				puzzle: state.puzzle ? state.puzzle.map(t => ({
-					id: t.id,
-					layer: t.layer,
-					x: t.x,
-					y: t.y,
-					symbol: t.symbol,
-					removed: t.removed
-				})) : null,
-				total,
-				remaining: state.remaining[seat] ?? total,
-				progress: state.progress[seat] ?? 0,
-				allProgress: { ...state.progress },
-				winner: state.winner,
-				times: { ...state.times },
-				players: state.players,
-				seats: state.seats,
-				attempt: state.attempt
-			};
-		},
-		
-		/**
-		 * Get who is on turn.
-		 * @returns {Array} Array of seat IDs
-		 */
-		turn() {
-			if (!state || state.phase !== "play") return [];
-			return state.seats.filter(s => s.bot && !state.out?.[s.id] && !state.winner).map(s => s.id);
-		},
-		
-		/**
-		 * Get bot action.
-		 * @param {Object} params - Bot parameters
-		 * @returns {Object} Bot action
-		 */
-		bot({ seat }) {
-			return { bot: 1 };
-		},
-		
-		/**
-		 * Get the result.
-		 * @returns {Object|null} Result object
-		 */
-		result() {
-			if (!state || state.phase !== "over") return null;
-			
-			const ranking = [];
-			const byTime = [];
-			
-			// Winner first
-			if (state.winner) {
-				ranking.push([state.winner]);
-				byTime.push({ id: state.winner, time: state.times[state.winner] });
-			}
-			
-			// Others by progress, then time
-			const others = state.players.filter(p => p !== state.winner);
-			const byProgress = others.sort((a, b) => {
-				const pa = state.progress[a] ?? 0;
-				const pb = state.progress[b] ?? 0;
-				if (pa !== pb) return pb - pa;
-				const ta = state.times[a] ?? Infinity;
-				const tb = state.times[b] ?? Infinity;
-				return ta - tb;
+	/**
+	 * Faces for the tiles in `present` from `pairs` (a list of face codes, one
+	 * per pair to place), painted on the pairs liftOrder lifts, so the board
+	 * can be cleared. Returns
+	 * { faces (a string, "." for a tile not on the board), attempt, fair,
+	 * solution (the pairs in an order that clears it) },
+	 * `fair: false` when no such order was found (then the pairs are laid
+	 * at random: only a shuffle of a board left as two tiles stacked one on
+	 * the other, say, which no deal can clear).
+	 */
+	function dealInto(g, present, pairs, key) {
+		for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+			const rng = streamOf(key, attempt);
+			const steps = liftOrder(g, present, rng);
+			if (!steps) continue;
+			const order = shuffled(pairs, rng);
+			const faces = Array(g.N).fill(".");
+			steps.forEach(([a, b], k) => {
+				faces[a] = order[k];
+				faces[b] = order[k];
 			});
-			
-			// Group by progress
-			let currentProgress = -1;
-			let currentGroup = [];
-			for (const id of byProgress) {
-				const p = state.progress[id] ?? 0;
-				if (p !== currentProgress) {
-					if (currentGroup.length > 0) ranking.push(currentGroup);
-					currentGroup = [id];
-					currentProgress = p;
-				} else {
-					currentGroup.push(id);
-				}
-			}
-			if (currentGroup.length > 0) ranking.push(currentGroup);
-			
-			return {
-				kind: "ffa",
-				ranking,
-				scores: state.winner ? { [state.winner]: state.times[state.winner] } : null,
-				facts: {
-					solved: !!state.winner,
-					ms: state.winner ? state.times[state.winner] : null,
-					layout: state.level,
-					daily: !!state.daily
-				}
-			};
-		},
-		
-		/**
-		 * Get a snapshot for serialization.
-		 * @returns {Object} Snapshot
-		 */
-		snapshot() {
-			if (!state) return null;
-			return JSON.parse(JSON.stringify(state));
-		},
-		
-		/**
-		 * Restore from a snapshot.
-		 * @param {Object} params - Restore parameters
-		 */
-		restore({ snapshot }) {
-			state = JSON.parse(JSON.stringify(snapshot));
-			matchId = state.match;
+			// The lifting order is a way to clear it: every pair was free together when lifted.
+			return { faces: faces.join(""), attempt, fair: true, solution: steps };
 		}
-	};
-}
+		const rng = streamOf(key, "random");
+		const spots = shuffled(Array.from(present).flatMap((p, i) => (p ? [i] : [])), rng);
+		const faces = Array(g.N).fill(".");
+		shuffled(pairs, rng).forEach((f, k) => {
+			faces[spots[2 * k]] = f;
+			faces[spots[2 * k + 1]] = f;
+		});
+		return { faces: faces.join(""), attempt: ATTEMPTS, fair: false, solution: null };
+	}
 
-// Export for testing
-if (typeof module !== "undefined" && module.exports) {
-	module.exports = {
-		SYMBOLS, CELLS, MAX_LAYERS, LEVELS, LEVEL_IDS,
-		createLayout, isTileFree, getFreeTiles, findMatchingPairs,
-		isValidMove, removePair, remainingTiles, isSolvable, shuffleTiles,
-		rngFrom, today, seedKey, dailyPuzzle, puzzleFor, race
-	};
-}
+	/**
+	 * Deal `layout` for `key`: the symbols it needs (each twice as a pair),
+	 * picked from the whole set, painted on a lifting order. Returns the deal on the
+	 * wire: { layout, faces, attempt, fair } (with `withSolution`, the way to
+	 * clear it too: the tests check it).
+	 */
+	function deal(layout, key, withSolution = false) {
+		const id = LAYOUTS[layout] ? layout : "pond";
+		const g = geometry(id);
+		const rng = streamOf(key, "symbols");
+		const npairs = g.N / 2;
+		const symbols = shuffled(SYMBOLS.map((_, k) => k), rng).slice(0, Math.ceil(npairs / 2));
+		const pairs = [];
+		for (let k = 0; pairs.length < npairs; k++) pairs.push(faceCode(symbols[Math.floor(k / 2)]));
+		const { solution, ...wire } = dealInto(g, Array(g.N).fill(1), pairs, key);
+		return { layout: id, ...wire, ...(withSolution ? { solution } : {}) };
+	}
 
-// For browser testing
-if (typeof globalThis !== "undefined") {
+	/**
+	 * A shuffle: the faces still on the board, dealt again over the tiles
+	 * still on it the same way, so it can be cleared from there whenever the
+	 * tiles left allow it at all. `key` makes it the same on a reload.
+	 * Returns the new faces (with `full`, dealInto's whole answer).
+	 */
+	function reshuffle(g, present, faces, key, full = false) {
+		const count = new Map();
+		for (let i = 0; i < g.N; i++) if (present[i]) count.set(faces[i], (count.get(faces[i]) ?? 0) + 1);
+		const pairs = [];
+		for (const [f, n] of [...count].sort()) for (let k = 0; k < n / 2; k++) pairs.push(f);
+		const out = dealInto(g, present, pairs, key);
+		return full ? out : out.faces;
+	}
+
+	const seedKey = (seed, match, layout) => `tile-trail:seed:${seed >>> 0}:${match}:${layout}`;
+	const dailyKey = (date, layout) => `tile-trail:${date}:${layout}`;
+	/** Today's deal on this layout: the same on every phone that day. */
+	const dailyDeal = (date, layout) => deal(layout, dailyKey(date, layout));
+	/** The key a board's k-th shuffle is dealt from (the same on a reload). */
+	const shuffleKey = (dealt, who, k) => `tile-trail:shuffle:${dealt.layout}:${dealt.faces}:${who}:${k}`;
+
+	/** "2026-12-12", in the player's own time zone. */
+	const today = (now = new Date()) =>
+		`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+	const clock = (ms) => {
+		const s = Math.floor(ms / 1000);
+		const h = Math.floor(s / 3600);
+		const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, "0");
+		return `${h ? h + ":" : ""}${mm}:${String(s % 60).padStart(2, "0")}`;
+	};
+
+	/**
+	 * Places at the end of a race: the winner alone first, then everyone who
+	 * stayed, then those who left, each group by tiles cleared and, at the
+	 * same count, by who got there first (`at`: ms into the race). Equal on
+	 * both share a place.
+	 */
+	function standings(players, progress, at, winner, left = {}) {
+		const rest = players.filter((id) => id !== winner);
+		const group = (ids) => {
+			const sorted = ids.slice().sort((a, b) => (progress[b] ?? 0) - (progress[a] ?? 0) || (at[a] ?? 0) - (at[b] ?? 0));
+			const places = [];
+			for (const id of sorted) {
+				const last = places[places.length - 1];
+				const was = last?.[0];
+				if (last && (progress[was] ?? 0) === (progress[id] ?? 0) && (at[was] ?? 0) === (at[id] ?? 0)) last.push(id);
+				else places.push([id]);
+			}
+			return places;
+		};
+		const places = [...group(rest.filter((id) => !left[id])), ...group(rest.filter((id) => left[id]))];
+		return winner ? [[winner], ...places] : places;
+	}
+
+	// ------------------------------------------------------------ the bots' solver
+	//
+	// Greedy with a look ahead: every pair it could take is tried, and the
+	// board after it is scored by the best it can reach in `depth` more moves
+	// (cleared outright beats everything; a dead end, nothing free to match,
+	// is the worst). At the end of the look ahead a board scores by the pairs
+	// open on it, then the tiles free, then how low what is left stands.
+
+	const LOOK_WIDTH = 14; // the most moves tried at each step past the first
+
+	function score(g, present, faces, depth) {
+		let left = 0;
+		for (let i = 0; i < g.N; i++) left += present[i];
+		if (!left) return 10_000;
+		const ms = matches(g, present, faces);
+		if (!ms.length) return -1000 + (g.N - left);
+		if (depth <= 0) {
+			let height = 0;
+			for (let i = 0; i < g.N; i++) if (present[i]) height += g.t[i].z;
+			return ms.length * 4 + freeTiles(g, present).length - height * 0.5 + (g.N - left) * 0.2;
+		}
+		let best = -Infinity;
+		for (const [a, b] of ms.slice(0, LOOK_WIDTH)) {
+			present[a] = 0;
+			present[b] = 0;
+			best = Math.max(best, score(g, present, faces, depth - 1));
+			present[a] = 1;
+			present[b] = 1;
+			if (best >= 10_000) break;
+		}
+		return best;
+	}
+
+	/** The pair a bot takes on this board (looking `depth` moves ahead), or null when none can be taken. */
+	function plan(g, present, faces, random = Math.random, depth = 2) {
+		const ms = matches(g, present, faces);
+		if (!ms.length) return null;
+		const p = Uint8Array.from(present);
+		let best = null;
+		let bestV = -Infinity;
+		for (const [a, b] of ms) {
+			p[a] = 0;
+			p[b] = 0;
+			const v = score(g, p, faces, depth - 1) + random() * 0.5;
+			p[a] = 1;
+			p[b] = 1;
+			if (v > bestV) {
+				bestV = v;
+				best = [a, b];
+			}
+		}
+		return best;
+	}
+
+	// ------------------------------------------------------------ the race
+	//
+	// SDK v2 managed state, as Defuse's race: the platform calls these on the
+	// host and sends every phone its view. The host deals one layout and every
+	// phone clears its own copy; the only traffic in a race is "I have cleared
+	// this many tiles, used this many shuffles, and am (or am not) stuck"
+	// going to the host, and the standings coming back.
+	//
+	// Bots race too, and a bot really plays: the solver above on its own copy,
+	// one pair per move at a person's pace (slower when few pairs are open,
+	// as a person searches), shuffling when it is stuck if it may. The
+	// platform moves a bot when `turn()` names it, so `turn()` names the bot
+	// due next and `apply` moves every bot whose time has come.
+
+	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
+		let s = null;
+		const spec = () => LAYOUTS[s.layout] ?? LAYOUTS.pond;
+		const nextDue = (from, open) => from + spec().botMs * (0.6 + random() * 0.8) * (open <= 1 ? 1.5 : open <= 3 ? 1.15 : 1);
+		const optsOf = (o) => ({
+			layout: LAYOUTS[o?.layout] ? o.layout : "pond",
+			shuffles: SHUFFLES.includes(o?.shuffles) ? o.shuffles : 3,
+			deal: o?.deal === "daily" ? "daily" : "new",
+		});
+
+		/** Deal the layout: "daily" (today's) or "new" (from the run's seed). */
+		function start(how) {
+			const date = today(new Date(now()));
+			const daily = how === "daily";
+			const d = daily ? dailyDeal(date, s.layout)
+				: s.seed != null ? deal(s.layout, seedKey(s.seed, s.match + 1, s.layout))
+				: deal(s.layout, `tile-trail:random:${(random() * 2 ** 32) >>> 0}:${s.layout}`);
+			const g = geometry(d.layout);
+			Object.assign(s, {
+				match: s.match + 1,
+				phase: "play",
+				daily: daily ? date : null,
+				deal: d,
+				toClear: g.N,
+				progress: Object.fromEntries(s.players.map((id) => [id, 0])),
+				used: Object.fromEntries(s.players.map((id) => [id, 0])),
+				at: {},
+				times: {},
+				out: {},
+				winner: null,
+				next: null,
+				startedAt: now(),
+				boards: Object.fromEntries(s.bots.map((id) => [id, { present: "1".repeat(g.N), faces: d.faces }])),
+			});
+			s.due = Object.fromEntries(s.bots.map((id) => [id, nextDue(s.startedAt, 9)]));
+		}
+
+		const gone = (id) => !!(s.out[id] || s.left?.[id]);
+		const allGone = () => s.players.every(gone);
+
+		/** One bot's move: a pair, a shuffle when stuck, or out of moves. Returns what it did. */
+		function botMove(id, t) {
+			const g = geometry(s.deal.layout);
+			const b = s.boards[id];
+			const present = Uint8Array.from(b.present, Number);
+			const pair = plan(g, present, b.faces, random);
+			if (!pair) {
+				const used = s.used[id] ?? 0;
+				if (used < s.shuffles) {
+					b.faces = reshuffle(g, present, b.faces, shuffleKey(s.deal, id, used + 1));
+					s.used[id] = used + 1;
+					return { shuffled: true, open: matches(g, present, b.faces).length };
+				}
+				s.out = { ...s.out, [id]: true };
+				return { stuck: true };
+			}
+			present[pair[0]] = 0;
+			present[pair[1]] = 0;
+			b.present = Array.from(present).join("");
+			s.progress[id] = Math.min(s.toClear, (s.progress[id] ?? 0) + 2);
+			s.at[id] = Math.round(t - s.startedAt);
+			return { open: matches(g, present, b.faces).length };
+		}
+
+		return {
+			init({ seats, seed, match }) {
+				// The host's choices: the last race's (or the next game's, picked at
+				// the end), else the host's phone's last (`last()`).
+				const prev = s;
+				let saved = null;
+				try {
+					saved = prev ? (prev.next ?? { layout: prev.layout, shuffles: prev.shuffles, deal: "new" }) : last();
+				} catch {}
+				const o = optsOf(saved);
+				s = {
+					match: prev?.match ?? 0, // deals dealt in this run
+					phase: "setup", // "setup" | "play" | "over"
+					seed: Number.isInteger(seed) ? seed >>> 0 : null,
+					layout: o.layout,
+					shuffles: o.shuffles, // allowed each
+					next: null, // the next game's choices, picked at the end
+					daily: null,
+					deal: null,
+					toClear: 0,
+					progress: {},
+					used: {}, // shuffles used
+					at: {},
+					times: {},
+					out: {}, // id → true: stuck with no shuffle left
+					left: {}, // id → true: left the party
+					winner: null,
+					players: seats.map((p) => p.id),
+					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
+					boards: {},
+					startedAt: 0,
+					due: {},
+				};
+				// The setup only the first time (Lokesh, 2026-11-23): PLAY AGAIN
+				// deals at once, on the same choices or the next game's.
+				if (prev && (match ?? 0) > 0) start(o.deal);
+			},
+
+			apply({ action, by }) {
+				const a = action ?? {};
+				if (s.phase === "setup" && !a.start && ("layout" in a || "shuffles" in a)) {
+					if (by !== host()) return "only the host sets up";
+					if ("layout" in a) {
+						if (!LAYOUTS[a.layout]) return "no such layout";
+						s.layout = a.layout;
+					}
+					if ("shuffles" in a) {
+						if (!SHUFFLES.includes(a.shuffles)) return "no such setting";
+						s.shuffles = a.shuffles;
+					}
+					return;
+				}
+				if (a.start) {
+					if (by !== host()) return "only the host deals";
+					if (s.phase !== "setup") return "a race is on";
+					if (a.start !== "daily" && a.start !== "new") return "deal today's layout or a new one";
+					start(a.start);
+					return;
+				}
+				if (a.progress) {
+					const { match, cleared, shuffles, stuck, ms } = a.progress;
+					if (s.phase !== "play" || match !== s.match) return "that race is over";
+					if (!s.players.includes(by) || s.bots.includes(by)) return "not racing";
+					if (gone(by)) return "out of the race";
+					const c = Math.max(0, Math.min(s.toClear, cleared | 0));
+					// Never back down: a report that crossed a newer one must not drop it.
+					if (c > (s.progress[by] ?? 0)) {
+						s.at[by] = Math.round(now() - s.startedAt);
+						s.progress[by] = c;
+					}
+					s.used[by] = Math.max(s.used[by] ?? 0, Math.max(0, shuffles | 0));
+					if (ms != null && s.progress[by] === s.toClear) {
+						s.times[by] = Math.max(0, ms | 0);
+						s.winner = by;
+						s.phase = "over";
+						return;
+					}
+					if (stuck) {
+						s.out = { ...s.out, [by]: true };
+						if (allGone()) s.phase = "over";
+					}
+					return;
+				}
+				if (a.bot) {
+					if (!s.bots.includes(by)) return "not a bot";
+					if (s.phase !== "play") return;
+					const t = now();
+					for (const id of s.bots) {
+						if (gone(id) || !(s.due[id] <= t)) continue;
+						const r = botMove(id, t);
+						// From when it was due, not from now: the poll's lag must not slow
+						// it. A shuffle locks the bot's board for SHUFFLE_MS, as a person's.
+						s.due[id] = Math.max(nextDue(s.due[id] + (r.shuffled ? SHUFFLE_MS : 0), r.open ?? 9), t);
+						if (s.progress[id] === s.toClear) {
+							s.times[id] = Math.round(t - s.startedAt);
+							s.winner = id;
+							s.phase = "over";
+							return;
+						}
+						if (allGone()) {
+							s.phase = "over";
+							return;
+						}
+					}
+					return;
+				}
+				return "unknown move";
+			},
+
+			view: () => ({
+				match: s.match,
+				phase: s.phase,
+				layout: s.layout,
+				shuffles: s.shuffles,
+				daily: s.daily,
+				deal: s.deal,
+				toClear: s.toClear,
+				progress: { ...s.progress },
+				used: { ...s.used },
+				out: { ...s.out },
+				left: { ...(s.left ?? {}) },
+				times: { ...s.times },
+				winner: s.winner,
+				players: [...s.players],
+			}),
+
+			/** The bot due soonest, while a race is on: the platform polls it. */
+			turn() {
+				if (s.phase !== "play") return [];
+				const live = s.bots.filter((id) => !gone(id));
+				if (!live.length) return [];
+				return [live.reduce((a, b) => ((s.due[b] ?? 0) < (s.due[a] ?? 0) ? b : a))];
+			},
+			bot: () => ({ bot: 1 }),
+
+			/**
+			 * Places at the end: the winner, then the rest by tiles cleared (the
+			 * card derives "YOU WIN" / "X WINS" on each phone). Alone, it is the
+			 * time it took, or how far it got before it was stuck — never a score,
+			 * so no time shows as a "best score".
+			 */
+			result() {
+				if (s.phase !== "over") return null;
+				const ranking = standings(s.players, s.progress, s.at, s.winner, s.left ?? {});
+				// What game.json's achievements and records read (the arcade's docs/platform.md).
+				const facts = { layout: s.layout, daily: !!s.daily, shuffles: s.shuffles };
+				const seatFacts = Object.fromEntries(
+					s.players.map((id) => [
+						id,
+						{
+							cleared: id === s.winner,
+							shuffled: s.used[id] ?? 0,
+							...(s.out[id] ? { stuck: true } : {}),
+							...(s.left?.[id] ? { left: true } : {}),
+							...(s.times[id] != null ? { ms: s.times[id] } : {}),
+						},
+					]),
+				);
+				const pct = (id) => (s.toClear ? Math.round(((s.progress[id] ?? 0) / s.toClear) * 100) : 0);
+				const allowed = s.shuffles === ANY ? "any" : String(s.shuffles);
+				const details = [{ label: "Layout", value: `${LAYOUTS[s.layout].label} · ${s.toClear} tiles` }];
+				if (s.daily) details.push({ label: "Today's layout", value: s.daily });
+				details.push({ label: "Shuffles", value: s.shuffles ? `${allowed} each, +15 s` : "none" });
+				if (s.winner && s.times[s.winner] != null) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
+				if (s.players.length === 1) {
+					const id = s.players[0];
+					const ms = s.times[id];
+					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };
+				}
+				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY CLEARED IT" }) };
+			},
+
+			// Clocks differ between phones, so the heir gets durations: the race's
+			// time so far, and when the copy was taken (wall clock, which phones
+			// share well enough), so the seconds between the copy and the takeover
+			// count too (at most TAKEOVER_MAX_MS: a stale copy must not jump ahead).
+			snapshot: () => JSON.parse(JSON.stringify({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt, takenAt: Date.now() })),
+			restore({ snapshot }) {
+				const t = now();
+				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, Date.now() - snapshot.takenAt)) : 0;
+				s = { ...JSON.parse(JSON.stringify(snapshot)), startedAt: t - (snapshot.elapsed ?? 0) - since };
+				delete s.elapsed;
+				delete s.takenAt;
+				s.left ??= {};
+				// The bots start their next pair afresh, as a new host's would.
+				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, nextDue(t, 9)])) : {};
+			},
+
+			/**
+			 * A player left the party for good: out of this race (placed after
+			 * everyone who stayed), a bot no longer polled. Everyone gone or stuck
+			 * ends it.
+			 */
+			leave({ seat }) {
+				if (!s.players.includes(seat) || s.left?.[seat]) return false;
+				s.left = { ...(s.left ?? {}), [seat]: true };
+				if (s.phase === "play" && allGone()) s.phase = "over";
+				return true;
+			},
+
+			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
+			nextGame: () => optsOf(s.next ?? { layout: s.layout, shuffles: s.shuffles, deal: "new" }),
+			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules); PLAY AGAIN deals with them. */
+			setNext({ layout, shuffles, deal: how } = {}) {
+				if (s.phase !== "over") return "only once the game is over";
+				if (layout != null && !LAYOUTS[layout]) return "no such layout";
+				if (shuffles != null && !SHUFFLES.includes(shuffles)) return "no such setting";
+				if (how != null && how !== "daily" && how !== "new") return "today's layout or a new one";
+				const n = optsOf(s.next ?? { layout: s.layout, shuffles: s.shuffles, deal: "new" });
+				s.next = optsOf({ ...n, ...(layout != null ? { layout } : {}), ...(shuffles != null ? { shuffles } : {}), ...(how != null ? { deal: how } : {}) });
+			},
+		};
+	}
+
 	globalThis.tileTrailRules = {
-		SYMBOLS, CELLS, MAX_LAYERS, LEVELS, LEVEL_IDS,
-		createLayout, isTileFree, getFreeTiles, findMatchingPairs,
-		isValidMove, removePair, remainingTiles, isSolvable, shuffleTiles,
-		rngFrom, today, seedKey, dailyPuzzle, puzzleFor, race
+		LAYOUTS, LAYOUT_IDS, SUITS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, ATTEMPTS, faceCode, faceIndex,
+		geometry, isFree, freeTiles, matches, canMatch, rngFrom, hashString, streamOf, liftOrder, dealInto, deal, reshuffle,
+		seedKey, dailyKey, dailyDeal, shuffleKey, today, clock, standings, plan, race,
 	};
-}
+})();

@@ -4,8 +4,8 @@
   "id": "tile-trail",
   "name": "TILE TRAIL",
   "title": "Tile Trail",
-  "blurb": "Match pairs of free tiles in a layered layout. Race to clear the board.",
-  "description": "A mahjong-style solitaire tile-matching game. Match two identical free tiles — not covered from above, with a free left or right side. The host deals one layered layout and everyone races on their own copy. First to clear wins; others ranked by progress, then time. Bots fill empty seats. Original tile symbols with smooth drag-and-drop matching.",
+  "blurb": "Match free tiles in pairs until the stack is gone. Alone, or a race on the same deal.",
+  "description": "Glazed garden tiles stacked in layers. Take two matching free tiles: nothing on top, the left or right side open. Every deal can be cleared, but a wrong pair can leave you stuck, and a shuffle costs 15 s. Alone against the clock, or race friends and bots on the same deal.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",
@@ -19,7 +19,6 @@
   "tags": [
     "alone",
     "puzzle",
-    "race",
     "daily"
   ],
   "categories": [
@@ -34,16 +33,16 @@
       "best": "min",
       "by": "facts.layout",
       "when": {
-        "facts.solved": true
+        "facts.cleared": true
       },
       "format": "time"
     },
     {
-      "id": "solved",
-      "title": "Layouts solved",
+      "id": "cleared",
+      "title": "Boards cleared",
       "best": "count",
       "when": {
-        "facts.solved": true
+        "facts.cleared": true
       }
     },
     {
@@ -51,64 +50,71 @@
       "title": "Daily streak",
       "best": "days",
       "when": {
-        "facts.solved": true,
+        "facts.cleared": true,
         "facts.daily": true
+      }
+    },
+    {
+      "id": "shuffles",
+      "title": "Fewest shuffles",
+      "of": "facts.shuffled",
+      "best": "min",
+      "by": "facts.layout",
+      "when": {
+        "facts.cleared": true
       }
     }
   ],
   "achievements": [
     {
       "id": "first-clear",
-      "title": "First Clear",
-      "description": "Clear a Tile Trail layout.",
-      "glyph": "⭐",
+      "title": "Clean Slate",
+      "description": "Clear a board.",
+      "glyph": "✅",
       "when": {
-        "facts.solved": true
+        "facts.cleared": true
       }
     },
     {
-      "id": "speed-easy",
-      "title": "Speedrun: Easy",
-      "description": "Clear an Easy layout in under 2 minutes.",
+      "id": "no-shuffle",
+      "title": "Straight Through",
+      "description": "Clear a board without a shuffle.",
+      "glyph": "🧭",
+      "when": {
+        "facts.cleared": true,
+        "facts.shuffled": 0
+      }
+    },
+    {
+      "id": "speed-pond",
+      "title": "Quick Pond",
+      "description": "Clear the Pond in under 90 seconds.",
       "glyph": "⚡",
       "when": {
-        "facts.solved": true,
-        "facts.layout": "easy",
+        "facts.cleared": true,
+        "facts.layout": "pond",
         "facts.ms": {
-          "<": 120000
+          "<": 90000
         }
       }
     },
     {
-      "id": "speed-hard",
-      "title": "Speedrun: Hard",
-      "description": "Clear a Hard layout in under 5 minutes.",
-      "glyph": "🚀",
+      "id": "hills",
+      "title": "Over the Hills",
+      "description": "Clear Two Hills.",
+      "glyph": "⛰️",
       "when": {
-        "facts.solved": true,
-        "facts.layout": "hard",
-        "facts.ms": {
-          "<": 300000
-        }
-      }
-    },
-    {
-      "id": "expert",
-      "title": "Expert",
-      "description": "Clear an Expert layout.",
-      "glyph": "🎓",
-      "when": {
-        "facts.solved": true,
-        "facts.layout": "expert"
+        "facts.cleared": true,
+        "facts.layout": "hills"
       }
     },
     {
       "id": "every-layout",
       "title": "Every Layout",
-      "description": "Clear a layout at every difficulty.",
+      "description": "Clear every layout.",
       "glyph": "🪜",
       "when": {
-        "facts.solved": true
+        "facts.cleared": true
       },
       "distinct": {
         "of": "facts.layout",
@@ -118,10 +124,10 @@
     {
       "id": "daily-7",
       "title": "7-Day Streak",
-      "description": "Clear today's puzzle 7 days in a row.",
+      "description": "Clear today's deal 7 days in a row.",
       "glyph": "📅",
       "when": {
-        "facts.solved": true,
+        "facts.cleared": true,
         "facts.daily": true
       },
       "days": 7
@@ -134,42 +140,19 @@
       "when": {
         "won": true,
         "bots": {
-          ">="": 1
+          ">=": 1
         }
       }
     },
     {
       "id": "fifty",
-      "title": "50 Solved",
-      "description": "Solve 50 layouts.",
+      "title": "50 Cleared",
+      "description": "Clear 50 boards.",
       "glyph": "💯",
       "when": {
-        "facts.solved": true
+        "facts.cleared": true
       },
       "count": 50
-    }
-  ],
-  "options": [
-    {
-      "id": "layout",
-      "label": "Layout",
-      "default": "medium",
-      "choices": [
-        { "value": "easy", "label": "EASY" },
-        { "value": "medium", "label": "MEDIUM" },
-        { "value": "hard", "label": "HARD" }
-      ]
-    },
-    {
-      "id": "shuffles",
-      "label": "Shuffles",
-      "default": 3,
-      "choices": [
-        { "value": 0, "label": "NONE" },
-        { "value": 1, "label": "1" },
-        { "value": 3, "label": "3" },
-        { "value": 5, "label": "5" }
-      ]
     }
   ],
   "license": "MIT",

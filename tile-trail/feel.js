@@ -19,7 +19,7 @@
 //   feel.pop(k)      a bubble (k: how loud, 0–1)
 //   feel.crash()     a crash: a rough, falling noise
 //   feel.win()       three rising notes
-//   feel.buzz(ms)    a vibration (through the page: a frame may not be)
+//   feel.buzz(ms)    a vibration (through the page: a frame may not vibrate)
 //   feel.reduced()   whether the player asked for less motion
 //
 // Both follow the player's switches in the arcade's Settings
