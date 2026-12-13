@@ -470,6 +470,15 @@ console.log("\nthe race");
 	check("a leave during the setup drops the seat from the race", s.leave({ seat: "pB" }) === true && s.leave({ seat: "bot_3" }) === true && JSON.stringify(s.view().players) === '["pA"]' && !s.view().left.pB);
 	s.apply({ action: { start: "new" }, by: "pA" });
 	check("…so the race is dealt to those still here, no bot polled, nobody ranked LEFT", JSON.stringify(Object.keys(s.view().progress)) === '["pA"]' && JSON.stringify(s.turn()) === "[]");
+	// …and still a race (seated three), never "alone" (coop), which the Worker refuses for this ffa game.
+	const sv = s.view();
+	s.apply({ action: { progress: { match: sv.match, cleared: sv.toClear, ms: 5000 } }, by: "pA" });
+	const sr = s.result();
+	check("seated three, two gone in the setup: the result is still a race (ffa), not alone", sr?.kind === "ffa" && JSON.stringify(sr.ranking) === '[["pA"]]', JSON.stringify(sr?.kind));
+	s.init({ seats: [{ id: "pA", bot: false }], seed: 2, match: 1 });
+	const sv2 = s.view();
+	s.apply({ action: { progress: { match: sv2.match, cleared: sv2.toClear, ms: 5000 } }, by: "pA" });
+	check("…and a rematch seated alone is alone again (coop)", s.result()?.kind === "coop", JSON.stringify(s.result()?.kind));
 }
 
 {

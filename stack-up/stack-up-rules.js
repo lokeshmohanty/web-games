@@ -430,6 +430,9 @@
 					seed: null,
 					daily: null, // the date, for today's race
 					players: ids,
+					// Seated at the start: alone is one seat, even if a friend leaves
+					// during the setup (the Worker takes only an ffa result for a race).
+					seated: seats.length,
 					bots: seats.filter((p) => p.bot).map((p) => p.id),
 					left: {},
 					progress: {}, // id → { score, best, moves, stuck }
@@ -589,7 +592,7 @@
 					{ label: "Target", value: targetLabel(s.target) },
 					...(s.daily ? [{ label: "Today's race", value: s.daily }] : []),
 				];
-				if (s.players.length === 1) {
+				if ((s.seated ?? s.players.length) === 1) {
 					const id = ids[0];
 					const p = s.progress[id] ?? {};
 					const title = s.winner ? `STACK OF ${s.target}!` : s.end === "stuck" ? `NO MOVES · ${p.score ?? 0} POINTS` : `TIME · ${p.score ?? 0} POINTS`;

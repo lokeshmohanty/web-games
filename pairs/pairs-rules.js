@@ -296,6 +296,9 @@
 					phase: "setup", // "setup" | "play" | "over"
 					...settingsOf(saved),
 					players: ids,
+					// Seated at the start: alone is one seat, even if a friend leaves
+					// during the setup (the Worker takes only an ffa result for a race).
+					seated: seats.length,
 					bots,
 					left: {},
 					opener: ids.includes(first) ? first : (ids[0] ?? null), // the arcade's "who starts"
@@ -401,7 +404,7 @@
 				const gone = ids.filter((id) => s.left[id]);
 				const ranking = [...standings(ids.filter((id) => !s.left[id]), s.scores), ...(gone.length ? [gone] : [])];
 				const scores = Object.fromEntries(ids.map((id) => [id, s.scores[id] ?? 0]));
-				const solo = ids.length === 1;
+				const solo = (s.seated ?? ids.length) === 1;
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				const facts = { grid: `${gridLabel(s.grid)} board`, deck: s.deck, level: s.level, solo, cleared: s.end === "cleared", turns: s.t };
 				const seatFacts = Object.fromEntries(
