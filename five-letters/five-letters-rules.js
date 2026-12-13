@@ -1,4 +1,4 @@
-// five-letters/five-letters-rules.js — Five Letters' rules: the words, the
+// five-letters/five-letters-rules.js — Guess the Word's rules: the words, the
 // marks, the dealer, the bots, the race.
 //
 // No document here and no platform: five-letters.js (the page) hands `race()`

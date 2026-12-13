@@ -1,11 +1,11 @@
-# Five Letters
+# Guess the Word
 
 A five-letter word is hidden. You have six guesses to find it, and every guess tells you something about its letters. Play alone, or race friends and bots: everyone hunts the same word at once.
 
 ## Setting up
 - The host picks before the first game. PLAY AGAIN deals the next word at once: a new word (after today's word too), on the same hints, timer and bots. At the end the host sees **Next game: … · CHANGE** to pick the next one; today's word can be picked there only if this run has not played it yet.
 - **Hints:** **ANY WORD** (the default: guess any word you like) or **USE THEM** (every hint you find must be used again: a letter found in its place stays there, a letter found in the word is in every later guess).
-- **Timer** (with others only): **60 S** (the default), **120 S** or **OFF**: the time for each guess, from the deal or your last guess. Run out and that row is lost: it shows struck through, every letter plain. Run out of rows and your game is over. The count shows at the top in your last 15 seconds. Alone there is no timer.
+- **Timer** (with others only): **60 S** (the default), **120 S** or **OFF**: the time for each guess, from the deal or your last guess. Run out and that row is lost: it shows struck through, every letter plain. A guess sent in the last moment that reaches the host after the time is up loses the row too, but your word stays typed for the next one. Run out of rows and your game is over. The count shows at the top in your last 15 seconds. Alone there is no timer.
 - **Bots** (with bots only): **EASY**, **NORMAL** (the default) or **SHARP**.
 - **TODAY'S WORD** is the same for everyone that day (the day by the host's clock). **A NEW WORD** deals a fresh one.
 
@@ -42,4 +42,4 @@ A five-letter word is hidden. You have six guesses to find it, and every guess t
 
 ## Controls
 - **Tap** the keys under the tray: the letters, **ENTER**, and **⌫** to take a letter back.
-- **Keyboard:** type the letters, **Enter** to guess, **Backspace** to take one back.
+- **Keyboard:** type the letters, **Enter** to guess, **Backspace** to take one back. After a button outside the game (the rules, say), a click on the tray or on a key gives the game the keyboard again.

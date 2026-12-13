@@ -4,7 +4,7 @@
  *
  *   node five-letters/test-five-letters.mjs
  *
- * The two things Five Letters must never do: mark a guess wrongly (repeated
+ * The two things Guess the Word must never do: mark a guess wrongly (repeated
  * letters above all), and let a phone see what it should not — the word
  * before the end, or another player's letters. Both are checked here, with
  * the race played through the same managed rules the platform runs on the
@@ -604,6 +604,22 @@ console.log("\nthe guess timer");
 	check("a guess for the lost row is taken as sent already (nothing changes)", rules.apply({ action: { guess: { match: 1, n: 0, word: "crane" } }, by: "you" }) === undefined && rules.view({ seat: "you" }).you.rows.length === 1);
 	rules.apply({ action: { guess: { match: 1, n: 1, word: other(W, 3) } }, by: "you" });
 	check("…and the next row is guessed as usual", rules.view({ seat: "you" }).you.rows.length === 2 && rules.view({ seat: "you" }).you.rows[1].w !== "");
+	// A guess sent in time on its phone that reaches the host just after the grace, before any lapse
+	// prompt: the same apply settles the lapse first. The row is the timer's; the guess is not put
+	// down anywhere (the page keeps its letters for the next row and says so: five-letters.js onState).
+	{
+		const late = table(["me", "you"], 1, { timer: 60, seed: 62 });
+		late.rules.apply({ action: { start: "new" }, by: "me" });
+		const W2 = word(late.rules);
+		late.clock.t = 61_100;
+		const g = other(W2, 5);
+		const out = late.rules.apply({ action: { guess: { match: 1, n: 0, word: g } }, by: "you" });
+		const rows = late.rules.view({ seat: "you" }).you.rows;
+		check("a guess that reaches the host after its row lapsed: no refusal, the row is the timer's, the word nowhere", out === undefined && rows.length === 1 && rows[0].late === true && rows[0].w === "");
+		late.rules.apply({ action: { guess: { match: 1, n: 1, word: g } }, by: "you" });
+		const again = late.rules.view({ seat: "you" }).you.rows;
+		check("…sent again for the next row, it is taken there, its time the next row's", again.length === 2 && again[1].w === g && late.rules.view({ seat: "me" }).boards.you.rowAt === 61_100);
+	}
 	clock.t = 10 * 60_000;
 	rules.apply({ action: { lapse: 1 }, by: "you" });
 	v = rules.view({ seat: "me" });
