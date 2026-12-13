@@ -278,12 +278,24 @@
 	// got stuck, the bots ranked as they stand (review of 2026-12-12: a 5×5
 	// race until stuck took 7k–20k swipes, minutes of waiting).
 
-	/** Race lengths (Lokesh, the design of 2026-12-12): 3 or 5 minutes, or until everyone is stuck. */
-	const LENGTHS = { 3: 180_000, 5: 300_000, stuck: 0 };
-	const LENGTH_IDS = ["3", "5", "stuck"];
+	/**
+	 * Game lengths (Lokesh, 2026-12-13): 1, 3, 5 or 10 minutes, or no limit —
+	 * play ends only when the boards are out of moves. "stuck" was the old id
+	 * of no limit ("until everyone is stuck"): a phone's kept settings may say it.
+	 */
+	const LENGTHS = { 1: 60_000, 3: 180_000, 5: 300_000, 10: 600_000, none: 0 };
+	const LENGTH_IDS = ["1", "3", "5", "10", "none"];
+	const lengthId = (x) => (x === "stuck" ? "none" : x);
+	/**
+	 * The modes (Lokesh, 2026-12-13), picked by the host before the first game:
+	 * TURNS, one shared board swiped in turn, the default with two or more
+	 * players; RACE, a board each on the same chips. Alone it is neither: one
+	 * board, one player. People sharing one phone can only take turns.
+	 */
+	const MODES = ["turns", "race"];
 	/** The target stack: the first to build one wins at once. 0: none, the score decides. */
 	const TARGETS = [8, 9, 10, 11, 0];
-	const DEFAULTS = { size: 4, length: "3", target: 9 };
+	const DEFAULTS = { size: 4, length: "3", target: 9, mode: "turns" };
 	/** A bot swipes every 0.55–1.25 s, a quick person's pace. */
 	const BOT_MS = [550, 1250];
 	/** Once every person is stuck: the host's time a poll may spend on bot swipes, and the longest the race goes on. */
@@ -295,14 +307,18 @@
 	/** A phone's clock may run a little ahead of the host's: its "time's up" is taken this early. */
 	const GRACE_MS = 1500;
 
-	const lengthLabel = (id) => (id === "stuck" ? "until stuck" : `${id} min`);
+	const lengthLabel = (id) => (lengthId(id) === "none" ? "no limit" : `${id} min`);
 	const targetLabel = (t) => (t ? `stack of ${t}` : "no target");
+	const modeLabel = (m) => (m === "race" ? "race" : m === "alone" ? "alone" : "turns");
 	const settingsOf = (x) => ({
 		size: SIZES.includes(x?.size) ? x.size : DEFAULTS.size,
-		length: LENGTH_IDS.includes(x?.length) ? x.length : DEFAULTS.length,
+		length: LENGTH_IDS.includes(lengthId(x?.length)) ? lengthId(x.length) : DEFAULTS.length,
 		target: TARGETS.includes(x?.target) ? x.target : DEFAULTS.target,
+		mode: MODES.includes(x?.mode) ? x.mode : DEFAULTS.mode,
 	});
-	const validSettings = (x) => !!x && SIZES.includes(x.size) && LENGTH_IDS.includes(x.length) && TARGETS.includes(x.target);
+	/** Kept settings a card's tap can go straight in on (a mode is optional: settings kept before modes had none). */
+	const validSettings = (x) =>
+		!!x && SIZES.includes(x.size) && LENGTH_IDS.includes(lengthId(x.length)) && TARGETS.includes(x.target) && (x.mode == null || MODES.includes(x.mode));
 
 	/** "2026-12-12", in the player's own time zone. */
 	const today = (now = new Date()) =>
@@ -327,31 +343,55 @@
 		return winner ? [[winner], ...places] : places;
 	}
 
+	/** Every seat id in `x` (keys and values, however deep) through `map`: a kept game's seats onto today's. */
+	function remap(x, map) {
+		if (typeof x === "string") return map.has(x) ? map.get(x) : x;
+		if (Array.isArray(x)) return x.map((v) => remap(v, map));
+		if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [map.has(k) ? map.get(k) : k, remap(v, map)]));
+		return x;
+	}
+
 	/**
-	 * The race as managed rules. `host()` names the party's host (the only
-	 * one who sets up), `now()` is the host's clock in ms, `last()` the
-	 * host's phone's last settings, `wall()` the wall clock a snapshot is
-	 * stamped with (the heir adds the time since: phones' wall clocks agree
-	 * where their uptime clocks do not); tests pass their own.
+	 * The game as managed rules: a race, a game of turns, or one board alone.
+	 * `host()` names the party's host (the only one who sets up), `now()` is
+	 * the host's clock in ms, `last()` the host's phone's last settings,
+	 * `kept()` the game this phone was playing alone when it was left
+	 * (`{ snap }`, a snapshot; null for none), `wall()` the wall clock a
+	 * snapshot is stamped with (the heir adds the time since: phones' wall
+	 * clocks agree where their uptime clocks do not); tests pass their own.
 	 */
-	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null, wall = () => Date.now() } = {}) {
+	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null, kept = () => null, wall = () => Date.now() } = {}) {
 		let s = null;
 		const nextDue = (from) => from + BOT_MS[0] + random() * (BOT_MS[1] - BOT_MS[0]);
 		const people = () => s.players.filter((id) => !s.bots.includes(id));
 		const done = (id) => !!(s.progress[id]?.stuck || s.left[id]);
 		const endAt = () => (s.ms ? s.startedAt + s.ms : Infinity);
+		const turns = () => s.how === "turns";
 
 		function finish(end) {
 			s.phase = "over";
 			s.end = end;
 			s.hurry = false;
 			s.hurrySince = null;
+			s.turn = null;
+		}
+
+		/** The next player round the table after `id` who is still here (turns). */
+		function nextAfter(id, list = s.players, gone = s.left) {
+			const n = list.length;
+			const at = list.indexOf(id);
+			for (let k = 1; k <= n; k++) {
+				const next = list[(at + k) % n];
+				if (!gone[next]) return next;
+			}
+			return null;
 		}
 
 		/** Has the race ended: the clock, or everyone stuck? Else, should the bots hurry? */
 		function settle() {
 			if (s.phase !== "play") return;
 			if (now() >= endAt()) return finish("time");
+			if (turns()) return;
 			if (s.players.every(done)) return finish("stuck");
 			const ppl = people();
 			s.hurry = ppl.length > 0 && ppl.every(done) && s.bots.some((id) => !done(id));
@@ -374,9 +414,13 @@
 			s.daily = how === "daily" ? date : null;
 			s.seed = how === "daily" ? dailySeed(date, s.size) : hashString(`stack-up:${s.baseSeed}:${s.match}:${(random() * 2 ** 32) >>> 0}`);
 			const fresh = newGame(s.seed, s.size);
+			// Alone is one seat from the start (a friend who left during the setup keeps it a race).
+			// People sharing a phone can only take turns.
+			const mode = s.seated === 1 ? "alone" : s.locals.length || s.mode === "turns" ? "turns" : "race";
 			Object.assign(s, {
 				match: s.match + 1,
 				phase: "play",
+				how: mode,
 				winner: null,
 				end: null,
 				hurry: false,
@@ -384,12 +428,18 @@
 				rr: 0, // the bot a hurried poll starts with (round-robin)
 				race: (random() * 2 ** 32) >>> 0, // this race, apart from any other on the same seed (a phone's saved board)
 				next: null,
-				progress: Object.fromEntries(s.players.map((id) => [id, { score: 0, best: fresh.best, moves: 0, stuck: false }])),
-				games: Object.fromEntries(s.bots.map((id) => [id, newGame(s.seed, s.size)])),
+				// Turns: each player's own score and the tallest stack their own swipes built.
+				progress: Object.fromEntries(s.players.map((id) => [id, { score: 0, best: mode === "turns" ? 0 : fresh.best, moves: 0, stuck: false }])),
+				games: mode === "turns" ? {} : Object.fromEntries(s.bots.map((id) => [id, newGame(s.seed, s.size)])),
+				board: mode === "turns" ? fresh : null, // the one shared board (turns)
+				n: 0, // swipes on it
+				last: null, // the last swipe on it: { by, dir, gained, top, n }
+				turn: null,
 				ms: LENGTHS[s.length],
 				startedAt: now(),
 			});
-			s.due = Object.fromEntries(s.bots.map((id) => [id, nextDue(s.startedAt)]));
+			s.due = mode === "turns" ? {} : Object.fromEntries(s.bots.map((id) => [id, nextDue(s.startedAt)]));
+			if (mode === "turns") s.turn = s.left[s.opener] ? nextAfter(s.opener) : s.opener;
 		}
 
 		/** One bot swipe: its own board, from the same seed. */
@@ -406,6 +456,78 @@
 			s.progress[id] = { score: out.game.score, best: out.game.best, moves: out.game.moves, stuck: out.game.stuck };
 		}
 
+		/**
+		 * A swipe on the shared board by the player on turn (turns). A swipe that
+		 * moves nothing is refused: no new stack, and it is still their turn.
+		 */
+		function swipeShared(dir, by) {
+			if (by !== s.turn) return "not your turn";
+			if (!DIRS.includes(dir)) return "no such way";
+			if (now() >= endAt()) return finish("time");
+			const out = play(s.board, dir);
+			if (!out) return "nothing moves that way";
+			const top = Math.max(0, ...out.slide.merges.map((m) => m.height));
+			const p = s.progress[by] ?? { score: 0, best: 0, moves: 0, stuck: false };
+			s.board = out.game;
+			s.n += 1;
+			s.progress[by] = { ...p, score: p.score + out.slide.gained, best: Math.max(p.best, top), moves: p.moves + 1 };
+			s.last = { by, dir, gained: out.slide.gained, top, n: s.n };
+			if (reached(by)) return;
+			if (out.game.stuck) return finish("stuck");
+			s.turn = nextAfter(by);
+			if (!s.turn) finish("empty");
+		}
+
+		/** The clock from durations (a snapshot's): `quiet` is time to add for a spell nobody played. */
+		function load(snapshot, quiet) {
+			const t = now();
+			s = JSON.parse(JSON.stringify(snapshot));
+			s.startedAt = t - (snapshot.elapsed ?? 0) - quiet;
+			s.hurrySince = snapshot.hurryFor == null ? null : t - snapshot.hurryFor - quiet;
+			s.due = Object.fromEntries(Object.entries(snapshot.due ?? {}).map(([id, d]) => [id, t + Math.max(0, d - quiet)]));
+			delete s.elapsed;
+			delete s.hurryFor;
+			delete s.takenAt;
+			// Kept before modes: a race, or alone.
+			s.how ??= (s.seated ?? s.players.length) === 1 ? "alone" : "race";
+			s.mode ??= DEFAULTS.mode;
+			s.locals ??= [];
+		}
+
+		/**
+		 * The game this phone was playing alone when it was left, onto today's
+		 * table: the same one person and as many bots (any ids: the person's is
+		 * new in a new tab, and the bots are seated afresh). Null if there is
+		 * none, it is over, or the table is not the same shape.
+		 */
+		function keptFor(seats) {
+			let k = null;
+			try {
+				k = kept();
+			} catch {}
+			const snap = k?.snap;
+			if (!snap || snap.phase !== "play" || !Array.isArray(snap.players) || !Array.isArray(snap.bots) || !validSettings(snap)) return null;
+			if (!Number.isInteger(snap.seed) || !snap.progress) return null;
+			const persons = seats.filter((p) => !p.bot);
+			const bots = seats.filter((p) => p.bot && !p.local).map((p) => p.id);
+			if (persons.length !== 1 || seats.some((p) => p.local)) return null;
+			const was = snap.players.filter((id) => !snap.bots.includes(id));
+			if (was.length !== 1 || snap.bots.length !== bots.length || snap.players.length !== seats.length) return null;
+			return remap(snap, new Map([[was[0], persons[0].id], ...snap.bots.map((id, i) => [id, bots[i]])]));
+		}
+
+		function snapshot() {
+			return {
+				...JSON.parse(JSON.stringify(s)),
+				startedAt: 0,
+				elapsed: now() - s.startedAt,
+				hurryFor: s.hurrySince == null ? null : now() - s.hurrySince,
+				hurrySince: null,
+				due: Object.fromEntries(Object.entries(s.due).map(([id, t]) => [id, t - now()])),
+				takenAt: wall(),
+			};
+		}
+
 		return {
 			init({ seats, seed }) {
 				// The setup only the first time (memory setup-only-first-time;
@@ -413,19 +535,30 @@
 				// last settings (or the next game's, from CHANGE at the end), and
 				// so does one person at a table they have set up before (a card's
 				// tap). Friends at a party's first game, or a first ever game, see
-				// the setup.
+				// the setup. A game left unfinished alone is offered first (RESUME).
 				const prev = s;
 				let saved = null;
 				try {
 					saved = prev ? { ...settingsOf(prev), daily: false, ...(prev.next ?? {}) } : last();
 				} catch {}
 				const ids = seats.map((p) => p.id);
-				const persons = seats.filter((p) => !p.bot).length;
+				// People beside the host (sameDevice) are bot ids marked local: they are people.
+				const locals = seats.filter((p) => p.bot && p.local).map((p) => p.id);
+				const persons = seats.filter((p) => !p.bot).length + locals.length;
 				const straight = prev ? prev.match > 0 : persons === 1 && validSettings(saved);
+				// Who swipes first in turns (Lokesh, 2026-12-13): the host, then on
+				// each rematch the next player round the table.
+				let opener = ids.includes(host()) ? host() : (ids[0] ?? null);
+				if (prev?.opener && prev.match > 0) {
+					const after = nextAfter(prev.opener, prev.players, {});
+					const order = [...prev.players.slice(prev.players.indexOf(after)), ...prev.players.slice(0, prev.players.indexOf(after))];
+					opener = order.find((id) => ids.includes(id)) ?? opener;
+				}
 				s = {
-					match: prev?.match ?? 0, // races dealt in this run
-					phase: "setup", // "setup" | "play" | "over"
+					match: prev?.match ?? 0, // games dealt in this run
+					phase: "setup", // "setup" | "resume" | "play" | "over"
 					...settingsOf(saved),
+					how: null, // as dealt: "alone" | "race" | "turns"
 					baseSeed: Number.isInteger(seed) ? seed >>> 0 : 0,
 					seed: null,
 					daily: null, // the date, for today's race
@@ -433,23 +566,59 @@
 					// Seated at the start: alone is one seat, even if a friend leaves
 					// during the setup (the Worker takes only an ffa result for a race).
 					seated: seats.length,
-					bots: seats.filter((p) => p.bot).map((p) => p.id),
+					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
+					locals,
+					// One person and no one beside them: a game left unfinished is kept on this phone.
+					lone: persons === 1 && !locals.length,
 					left: {},
 					progress: {}, // id → { score, best, moves, stuck }
-					games: {}, // bot → its board (the host's only)
-					due: {}, // bot → when it swipes next (the host's clock)
+					games: {}, // bot → its board (the host's only; race)
+					due: {}, // bot → when it swipes next (the host's clock; race)
+					board: null, // the shared board (turns)
+					n: 0,
+					last: null,
+					turn: null, // whose swipe (turns)
+					opener,
 					winner: null, // who built the target first
-					end: null, // "target" | "time" | "stuck"
+					end: null, // "target" | "time" | "stuck" | "called" | "empty"
 					hurry: false,
 					ms: 0,
 					startedAt: 0,
+					straight, // a NEW GAME on the RESUME screen goes straight in
+					held: null, // the kept game, while RESUME is offered
 					next: null, // the next game's settings, picked at the end (CHANGE)
 				};
+				if (!prev) {
+					const held = keptFor(seats);
+					if (held) {
+						s.held = held;
+						s.phase = "resume";
+						return;
+					}
+				}
 				if (straight) deal(saved?.daily ? "daily" : "new");
 			},
 
 			apply({ action, by }) {
 				const a = action ?? {};
+				if (a.resume != null) {
+					// RESUME, or NEW GAME instead: only offered alone, before anything else.
+					if (by !== host()) return "only the host";
+					if (s.phase !== "resume" || !s.held) return "nothing to resume";
+					if (a.resume === true) {
+						const { straight, opener } = s;
+						load(s.held, 0); // the clock stood still while it was put away
+						s.straight = straight;
+						s.opener ??= opener;
+						s.held = null;
+						if (s.ms && now() >= endAt()) finish("time");
+						return;
+					}
+					s.held = null;
+					s.phase = "setup";
+					if (s.straight) deal("new");
+					return;
+				}
 				if (a.set) {
 					// A setting, picked on the setup screen: everyone sees it.
 					if (by !== host()) return "only the host sets up";
@@ -458,7 +627,8 @@
 					if ("size" in x && !SIZES.includes(x.size)) return "no such board";
 					if ("length" in x && !LENGTH_IDS.includes(x.length)) return "no such length";
 					if ("target" in x && !TARGETS.includes(x.target)) return "no such target";
-					for (const k of ["size", "length", "target"]) if (k in x) s[k] = x[k];
+					if ("mode" in x && !MODES.includes(x.mode)) return "no such mode";
+					for (const k of ["size", "length", "target", "mode"]) if (k in x) s[k] = x[k];
 					return;
 				}
 				if (a.start) {
@@ -468,9 +638,15 @@
 					deal(a.start === "daily" ? "daily" : "new");
 					return;
 				}
+				if (a.swipe != null) {
+					if (s.phase !== "play" || (a.match != null && a.match !== s.match)) return "that game is over";
+					if (!turns()) return "everyone swipes their own board";
+					return swipeShared(a.swipe, by);
+				}
 				if (a.progress) {
 					const { match, score, best, moves, stuck } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
+					if (turns()) return "one board, swiped in turn";
 					if (!s.players.includes(by) || s.bots.includes(by)) return "not racing";
 					// The phone's word is taken (memory casual-not-competitive).
 					s.progress[by] = {
@@ -495,7 +671,7 @@
 				if (a.bot) {
 					// A bot's poll: every bot whose swipe is due makes it.
 					if (!s.bots.includes(by)) return "not a bot";
-					if (s.phase !== "play") return;
+					if (s.phase !== "play" || turns()) return;
 					settle();
 					if (s.phase !== "play") return;
 					const t = now();
@@ -534,35 +710,71 @@
 				return "unknown move";
 			},
 
-			view: () => ({
-				match: s.match,
-				phase: s.phase,
-				size: s.size,
-				length: s.length,
-				target: s.target,
-				daily: s.daily,
-				seed: s.seed,
-				race: s.race ?? null,
-				players: [...s.players],
-				left: { ...s.left },
-				progress: Object.fromEntries(Object.entries(s.progress).map(([id, p]) => [id, { ...p }])),
-				winner: s.winner,
-				end: s.end,
-				hurry: s.hurry,
-				ms: s.ms,
-				// How far into the race, by the host's clock, when this view was made: a phone that
-				// joins (or reloads) mid-race sets its countdown from it.
-				elapsed: s.phase === "play" ? Math.max(0, now() - s.startedAt) : null,
-			}),
+			view: ({ seat = null } = {}) => {
+				const held = s.phase === "resume" && s.held ? s.held : null;
+				const mine = held ? held.players.find((id) => !held.bots.includes(id)) : null;
+				return {
+					match: s.match,
+					phase: s.phase,
+					size: s.size,
+					length: s.length,
+					target: s.target,
+					mode: s.mode,
+					how: s.how,
+					daily: s.daily,
+					seed: s.seed,
+					race: s.race ?? null,
+					you: seat,
+					players: [...s.players],
+					bots: [...s.bots],
+					left: { ...s.left },
+					progress: Object.fromEntries(Object.entries(s.progress).map(([id, p]) => [id, { ...p }])),
+					winner: s.winner,
+					end: s.end,
+					hurry: s.hurry,
+					ms: s.ms,
+					// Turns: the shared board, the swipe count, whose turn, and the last swipe (to animate it).
+					board: s.board ? s.board.board.slice() : null,
+					k: s.board ? s.board.k : null,
+					n: s.n ?? 0,
+					turn: s.turn ?? null,
+					last: s.last ? { ...s.last } : null,
+					// Alone: keep the game on this phone while it is on (the page saves the snapshot).
+					keep: !!s.lone,
+					// The game kept from last time, while RESUME is offered: what it was.
+					resume: held
+						? {
+								how: held.how,
+								size: held.size,
+								length: held.length,
+								target: held.target,
+								daily: held.daily,
+								bots: held.bots.length,
+								left: held.ms ? Math.max(0, held.ms - (held.elapsed ?? 0)) : null,
+								score: held.progress?.[mine]?.score ?? 0,
+							}
+						: null,
+					// How far into the race, by the host's clock, when this view was made: a phone that
+					// joins (or reloads) mid-race sets its countdown from it.
+					elapsed: s.phase === "play" ? Math.max(0, now() - s.startedAt) : null,
+				};
+			},
 
-			/** The bot due soonest, while a race is on: the platform polls it. */
+			/** Turns: the player on turn. A race: the bot due soonest (the platform polls it). */
 			turn() {
 				if (s.phase !== "play") return [];
+				if (turns()) return s.turn && !s.left[s.turn] ? [s.turn] : [];
 				const live = s.bots.filter((id) => !done(id));
 				if (!live.length) return [];
 				return [live.reduce((a, b) => ((s.due[b] ?? 0) < (s.due[a] ?? 0) ? b : a))];
 			},
-			bot: () => ({ bot: 1 }),
+			/** A bot's move: in turns its swipe on the shared board (the platform's pause is its beat); in a race a poll. */
+			bot({ seat } = {}) {
+				if (!turns()) return { bot: 1 };
+				if (s.phase !== "play" || seat !== s.turn || !s.bots.includes(seat)) return null;
+				const dir = chooseMove(s.board.board, s.size, random);
+				return dir ? { swipe: dir, match: s.match } : null;
+			},
 
 			/**
 			 * Places at the end (the card derives YOU WIN / X WINS on each
@@ -579,7 +791,8 @@
 				const ranking = [...standings(ids.filter((id) => !s.left[id]), s.progress, s.winner), ...(gone.length ? [gone] : [])];
 				const scores = Object.fromEntries(ids.map((id) => [id, s.progress[id]?.score ?? 0]));
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
-				const facts = { board: `${s.size}×${s.size} board`, race: lengthLabel(s.length), target: s.target, daily: !!s.daily, end: s.end };
+				// `mode`: turns scores are a share of one board, not comparable with a board of one's own.
+				const facts = { board: `${s.size}×${s.size} board`, mode: s.how, race: lengthLabel(s.length), target: s.target, daily: !!s.daily, end: s.end };
 				const seatFacts = Object.fromEntries(
 					ids.map((id) => {
 						const p = s.progress[id] ?? {};
@@ -587,29 +800,46 @@
 					}),
 				);
 				const details = [
+					...(s.how === "alone" ? [] : [{ label: "Mode", value: s.how === "turns" ? "Turns" : "Race" }]),
 					{ label: "Board", value: `${s.size}×${s.size}` },
-					{ label: "Race", value: lengthLabel(s.length) },
+					{ label: "Length", value: lengthLabel(s.length) },
 					{ label: "Target", value: targetLabel(s.target) },
-					...(s.daily ? [{ label: "Today's race", value: s.daily }] : []),
+					...(s.how === "turns" ? [{ label: "Swipes", value: s.n }] : []),
+					...(s.daily ? [{ label: "Today's chips", value: s.daily }] : []),
 				];
 				if ((s.seated ?? s.players.length) === 1) {
 					const id = ids[0];
 					const p = s.progress[id] ?? {};
-					const title = s.winner ? `STACK OF ${s.target}!` : s.end === "stuck" ? `NO MOVES · ${p.score ?? 0} POINTS` : `TIME · ${p.score ?? 0} POINTS`;
+					const title = s.winner ? `STACK OF ${s.target}!` : s.end === "stuck" ? `NO SPACE LEFT · ${p.score ?? 0} POINTS` : `TIME · ${p.score ?? 0} POINTS`;
 					return { kind: "coop", ranking: [[id]], scores, title, facts, seatFacts, details };
 				}
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},
 
-			/** A person left for good: out of the race, ranked last; the rest race on. */
+			/** The host's SKIP TURN (turns): the turn passes, the board as it was. */
+			skip({ seat } = {}) {
+				if (s.phase !== "play" || !turns() || seat !== s.turn) return false;
+				s.turn = nextAfter(seat);
+				if (!s.turn) finish("empty");
+				return true;
+			},
+
+			/** A person left for good: out of the game, ranked last; the rest play on (their turn is skipped). */
 			leave({ seat }) {
 				if (!s.players.includes(seat) || s.left[seat]) return false;
-				if (s.phase === "setup") {
+				if (s.phase === "setup" || s.phase === "resume") {
 					s.players = s.players.filter((id) => id !== seat);
 					s.bots = s.bots.filter((id) => id !== seat);
+					s.locals = s.locals.filter((id) => id !== seat);
+					if (s.opener === seat) s.opener = s.players[0] ?? null;
 					return true;
 				}
 				s.left[seat] = true;
+				if (s.phase === "play" && turns()) {
+					if (!s.players.some((id) => !s.left[id])) finish("empty");
+					else if (s.turn === seat) s.turn = nextAfter(seat);
+					return true;
+				}
 				settle();
 				return true;
 			},
@@ -628,9 +858,10 @@
 				if ("size" in change && !SIZES.includes(change.size)) return "no such board";
 				if ("length" in change && !LENGTH_IDS.includes(change.length)) return "no such length";
 				if ("target" in change && !TARGETS.includes(change.target)) return "no such target";
+				if ("mode" in change && !MODES.includes(change.mode)) return "no such mode";
 				if ("daily" in change && typeof change.daily !== "boolean") return "daily is yes or no";
 				const next = { daily: false, ...settingsOf(s), ...(s.next ?? {}) };
-				for (const k of ["size", "length", "target", "daily"]) if (k in change) next[k] = change[k];
+				for (const k of ["size", "length", "target", "mode", "daily"]) if (k in change) next[k] = change[k];
 				s.next = next;
 			},
 
@@ -638,33 +869,19 @@
 			// the snapshot — the last change, which may be a while before the
 			// handover — and the wall-clock time it was taken, to add the quiet
 			// spell since (review of 2026-12-12: without it the heir's race ran
-			// that much longer).
-			snapshot: () => ({
-				...JSON.parse(JSON.stringify(s)),
-				startedAt: 0,
-				elapsed: now() - s.startedAt,
-				hurryFor: s.hurrySince == null ? null : now() - s.hurrySince,
-				hurrySince: null,
-				due: Object.fromEntries(Object.entries(s.due).map(([id, t]) => [id, t - now()])),
-				takenAt: wall(),
-			}),
-			restore({ snapshot }) {
-				const t = now();
-				const quiet = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(QUIET_MAX_MS, wall() - snapshot.takenAt)) : 0;
-				s = JSON.parse(JSON.stringify(snapshot));
-				s.startedAt = t - (snapshot.elapsed ?? 0) - quiet;
-				s.hurrySince = snapshot.hurryFor == null ? null : t - snapshot.hurryFor - quiet;
-				s.due = Object.fromEntries(Object.entries(snapshot.due ?? {}).map(([id, d]) => [id, t + Math.max(0, d - quiet)]));
-				delete s.elapsed;
-				delete s.hurryFor;
-				delete s.takenAt;
+			// that much longer). The same snapshot is what a phone alone keeps
+			// to RESUME, where the clock stands still while it is put away.
+			snapshot,
+			restore({ snapshot: snap }) {
+				const quiet = Number.isFinite(snap.takenAt) ? Math.max(0, Math.min(QUIET_MAX_MS, wall() - snap.takenAt)) : 0;
+				load(snap, quiet);
 			},
 		};
 	}
 
 	globalThis.stackUpRules = {
-		DIRS, SIZES, LENGTHS, LENGTH_IDS, TARGETS, DEFAULTS, BOT_MS, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
+		DIRS, SIZES, LENGTHS, LENGTH_IDS, MODES, TARGETS, DEFAULTS, BOT_MS, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
 		rngFrom, hashString, lines, slide, canMove, tallest, pointsFor, spawnFor, newGame, play, legalMoves,
-		evaluate, chooseMove, quickMove, today, dailySeed, clock, standings, lengthLabel, targetLabel, settingsOf, validSettings, race,
+		evaluate, chooseMove, quickMove, today, dailySeed, clock, standings, lengthLabel, targetLabel, modeLabel, lengthId, settingsOf, validSettings, remap, race,
 	};
 })();

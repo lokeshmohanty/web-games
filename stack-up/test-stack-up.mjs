@@ -201,7 +201,7 @@ console.log("\nthe race, as the platform runs it");
 	check("the host's pick is everyone's", rules.apply({ action: { set: { size: 5, length: "5", target: 0 } }, by: "pA" }) == null
 		&& (v = rules.view({ seat: "pB" })).size === 5 && v.length === "5" && v.target === 0);
 	check("only the host starts", typeof rules.apply({ action: { start: "new" }, by: "pB" }) === "string");
-	check("the host starts today's race", rules.apply({ action: { start: "daily", size: 4, length: "3", target: 9 }, by: "pA" }) == null);
+	check("the host starts today's race", rules.apply({ action: { start: "daily", size: 4, length: "3", target: 9, mode: "race" }, by: "pA" }) == null);
 	v = rules.view({ seat: "pB" });
 	check("everyone gets the same seed: today's, for that board", v.phase === "play" && v.daily === R.today(new Date(t)) && v.seed === R.dailySeed(v.daily, 4));
 	check("the view carries no bot boards or clocks", !("games" in v) && !("due" in v) && v.elapsed === 0 && v.ms === 180_000);
@@ -232,7 +232,7 @@ console.log("\nthe race, as the platform runs it");
 	check("the heir restores the race mid-way", hv.phase === "play" && hv.progress.pB.score === 120 && hv.seed === snap.seed && hv.elapsed >= 1000);
 	check("and its bots carry on", same(heir.turn(), ["bot_1"]));
 	// The end: the next game, then PLAY AGAIN straight in.
-	check("the next game starts as this one", same(rules.nextGame(), { daily: false, size: 4, length: "3", target: 9 }));
+	check("the next game starts as this one", same(rules.nextGame(), { daily: false, size: 4, length: "3", target: 9, mode: "race" }));
 	check("CHANGE picks the next game's settings", rules.setNext({ size: 5, target: 10 }) == null && rules.nextGame().size === 5);
 	check("a bad pick is refused", typeof rules.setNext({ length: "7" }) === "string");
 	const seed1 = v.seed;
@@ -248,7 +248,7 @@ console.log("\nthe race, as the platform runs it");
 	let t = 0;
 	const rules = R.race({ host: () => "a", now: () => t });
 	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 3, match: 0 });
-	rules.apply({ action: { start: "new" }, by: "a" });
+	rules.apply({ action: { start: "new", mode: "race" }, by: "a" });
 	const m = rules.view({ seat: null }).match;
 	rules.apply({ action: { progress: { match: m, score: 40, best: 4, moves: 20 } }, by: "a" });
 	rules.apply({ action: { progress: { match: m, score: 64, best: 5, moves: 24 } }, by: "b" });
@@ -263,9 +263,9 @@ console.log("\nthe race, as the platform runs it");
 	// Until stuck: the race ends when everyone is stuck.
 	const rules = R.race({ host: () => "a", now: () => 0 });
 	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 3, match: 0 });
-	rules.apply({ action: { start: "new", length: "stuck", target: 0 }, by: "a" });
+	rules.apply({ action: { start: "new", length: "none", target: 0, mode: "race" }, by: "a" });
 	const m = rules.view({ seat: null }).match;
-	check("a race until stuck has no clock", rules.view({ seat: null }).ms === 0 && typeof rules.apply({ action: { timeup: m }, by: "a" }) === "string");
+	check("a race with no limit has no clock", rules.view({ seat: null }).ms === 0 && typeof rules.apply({ action: { timeup: m }, by: "a" }) === "string");
 	rules.apply({ action: { progress: { match: m, score: 500, best: 7, moves: 200, stuck: true } }, by: "a" });
 	check("one stuck, the race goes on", rules.view({ seat: null }).phase === "play");
 	rules.apply({ action: { progress: { match: m, score: 300, best: 7, moves: 150, stuck: true } }, by: "b" });
@@ -276,7 +276,7 @@ console.log("\nthe race, as the platform runs it");
 	// Someone leaves: ranked last, and the race no longer waits for them.
 	const rules = R.race({ host: () => "a", now: () => 0 });
 	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 3, match: 0 });
-	rules.apply({ action: { start: "new", length: "stuck" }, by: "a" });
+	rules.apply({ action: { start: "new", length: "none", mode: "race" }, by: "a" });
 	const m = rules.view({ seat: null }).match;
 	rules.apply({ action: { progress: { match: m, score: 10, best: 3, moves: 5, stuck: true } }, by: "a" });
 	check("a leave is taken", rules.leave({ seat: "b" }) === true);
@@ -290,7 +290,7 @@ console.log("\nthe race, as the platform runs it");
 	let t = 0;
 	const rules = R.race({ host: () => "a", now: () => t });
 	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 1, match: 0 });
-	rules.apply({ action: { start: "new" }, by: "a" });
+	rules.apply({ action: { start: "new", mode: "race" }, by: "a" });
 	const m = rules.view({ seat: null }).match;
 	rules.apply({ action: { progress: { match: m, score: 100, best: 5, moves: 30 } }, by: "b" });
 	rules.leave({ seat: "b" });
@@ -307,7 +307,7 @@ console.log("\nthe race, as the platform runs it");
 	const rules = R.race({ host: () => "a", now: () => 0 });
 	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 3, match: 0 });
 	rules.leave({ seat: "b" });
-	rules.apply({ action: { start: "new", length: "stuck" }, by: "a" });
+	rules.apply({ action: { start: "new", length: "none", mode: "race" }, by: "a" });
 	const m = rules.view({ seat: null }).match;
 	rules.apply({ action: { progress: { match: m, score: 10, best: 3, moves: 5, stuck: true } }, by: "a" });
 	const r = rules.result();
@@ -326,16 +326,16 @@ console.log("\nthe race, as the platform runs it");
 	const fresh = R.race({ host: () => "me", now: () => 0, last: () => null });
 	fresh.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
 	check("a first ever game opens on the setup", fresh.view({ seat: "me" }).phase === "setup");
-	const back = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 5, length: "stuck", target: 11 }) });
+	const back = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 5, length: "stuck", target: 11 }) }); // kept before 2026-12-13: "until stuck" is no limit now
 	back.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
 	let v = back.view({ seat: "me" });
-	check("a card's tap, set up before, goes straight in with the last settings", v.phase === "play" && v.size === 5 && v.length === "stuck" && v.target === 11);
+	check("a card's tap, set up before, goes straight in with the last settings (an old \"until stuck\" is no limit)", v.phase === "play" && v.size === 5 && v.length === "none" && v.ms === 0 && v.target === 11 && v.how === "alone");
 	const odd = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 9 }) });
 	odd.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
 	check("settings that no longer fit fall back to the setup", odd.view({ seat: "me" }).phase === "setup" && odd.view({ seat: "me" }).size === 4);
 	back.apply({ action: { progress: { match: v.match, score: 4321, best: 9, moves: 300, stuck: true } }, by: "me" });
 	const r = back.result();
-	check("alone, the result is played, with a title that says how it ended", r?.kind === "coop" && same(r.ranking, [["me"]]) && r.scores.me === 4321 && r.title === "NO MOVES · 4321 POINTS", JSON.stringify(r));
+	check("alone, the result is played, with a title that says how it ended", r?.kind === "coop" && same(r.ranking, [["me"]]) && r.scores.me === 4321 && r.title === "NO SPACE LEFT · 4321 POINTS", JSON.stringify(r));
 	check("the title fits the end card (40 characters)", r.title.length <= 40);
 	const goal = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 4, length: "3", target: 8 }) });
 	goal.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
@@ -351,7 +351,7 @@ console.log("\nthe race, as the platform runs it");
 		const rules = R.race({ host: () => "host", now: () => t, random: rngFrom(seed) });
 		const seats = [{ id: "bot_1", bot: true }, { id: "bot_2", bot: true }, { id: "bot_3", bot: true }];
 		rules.init({ seats, opts: {}, seed, match: 0 });
-		rules.apply({ action: { start: "new", ...settings }, by: "host" });
+		rules.apply({ action: { start: "new", mode: "race", ...settings }, by: "host" });
 		let polls = 0;
 		while (!rules.result() && polls < 20000) {
 			t += 850;
@@ -381,7 +381,7 @@ console.log("\nthe race, as the platform runs it");
 	let t = 0;
 	const rules = R.race({ host: () => "me", now: () => t, random: rngFrom(9) });
 	rules.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], opts: {}, seed: 9, match: 0 });
-	rules.apply({ action: { start: "new", length: "3", target: 0 }, by: "me" });
+	rules.apply({ action: { start: "new", length: "3", target: 0, mode: "race" }, by: "me" });
 	const m = rules.view({ seat: null }).match;
 	t = 20_000;
 	rules.apply({ action: { bot: 1 }, by: "bot_1" });
@@ -402,12 +402,12 @@ console.log("\nthe race, as the platform runs it");
 	// The worst case for hurrying (review of 2026-12-12): 5×5 until stuck, no
 	// target, seven bots — thousands of swipes each. Each poll keeps to its
 	// budget, and the race ends at most HURRY_CAP_MS after the person got stuck.
-	for (const [length, target] of [["stuck", 0], ["5", 0], ["stuck", 11]]) {
+	for (const [length, target] of [["none", 0], ["5", 0], ["none", 11]]) {
 		let t = 0;
 		const rules = R.race({ host: () => "me", now: () => t, random: rngFrom(3) });
 		const seats = [{ id: "me", bot: false }, ...Array.from({ length: 7 }, (_, i) => ({ id: `bot_${i}`, bot: true }))];
 		rules.init({ seats, opts: {}, seed: 7, match: 0 });
-		rules.apply({ action: { start: "new", size: 5, length, target }, by: "me" });
+		rules.apply({ action: { start: "new", size: 5, length, target, mode: "race" }, by: "me" });
 		const m = rules.view({ seat: null }).match;
 		t = 1000;
 		rules.apply({ action: { progress: { match: m, score: 0, best: 1, moves: 0, stuck: true } }, by: "me" });
@@ -449,7 +449,7 @@ console.log("\nthe race, as the platform runs it");
 	let wall = 1_700_000_000_000;
 	const host = R.race({ host: () => "a", now: () => tHost, wall: () => wall });
 	host.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 1, match: 0 });
-	host.apply({ action: { start: "new" }, by: "a" });
+	host.apply({ action: { start: "new", mode: "race" }, by: "a" });
 	tHost = 120_000;
 	wall += 120_000;
 	host.apply({ action: { progress: { match: 1, score: 40, best: 3, moves: 10 } }, by: "a" });
@@ -479,6 +479,311 @@ console.log("\nthe race, as the platform runs it");
 	again.apply({ action: { start: "daily" }, by: "a" });
 	const two = again.view({ seat: null });
 	check("today's race twice: the same seed, a different race", one.seed === two.seed && Number.isInteger(one.race) && one.race !== two.race, `${one.race} ${two.race}`);
+}
+
+
+// ---------------------------------------------------------------------------
+console.log("\ngame lengths");
+
+{
+	check("1, 3, 5, 10 minutes or no limit", same(R.LENGTH_IDS, ["1", "3", "5", "10", "none"]) && R.LENGTHS["1"] === 60_000 && R.LENGTHS["10"] === 600_000 && R.LENGTHS.none === 0);
+	check("labels: \"1 min\" … \"no limit\"", R.lengthLabel("1") === "1 min" && R.lengthLabel("10") === "10 min" && R.lengthLabel("none") === "no limit");
+	const rules = R.race({ host: () => "a", now: () => 0 });
+	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 1, match: 0 });
+	check("the host can pick each of them", R.LENGTH_IDS.every((length) => rules.apply({ action: { set: { length } }, by: "a" }) == null && rules.view({ seat: null }).length === length));
+	check("…and nothing else (the old \"stuck\" id is not a choice any more)", typeof rules.apply({ action: { set: { length: "stuck" } }, by: "a" }) === "string" && typeof rules.apply({ action: { set: { length: "2" } }, by: "a" }) === "string");
+	rules.apply({ action: { set: { length: "1" } }, by: "a" });
+	rules.apply({ action: { start: "new" }, by: "a" });
+	check("a 1 minute game has a one minute clock", rules.view({ seat: null }).ms === 60_000);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nturns: one shared board, swiped in turn");
+
+/** A table in turns: the host "a", then the seats given; started, clock at `t.now`. */
+function turnsTable(seats, settings = {}, t = { now: 0 }, random = rngFrom(4)) {
+	const rules = R.race({ host: () => "a", now: () => t.now, random });
+	rules.init({ seats, opts: {}, seed: 5, match: 0 });
+	rules.apply({ action: { start: "new", ...settings }, by: "a" });
+	return rules;
+}
+/** A legal swipe for the shared board, and one that moves nothing (if there is one). */
+const ways = (v) => {
+	const moves = legalMoves(v.board, v.size);
+	return { ok: moves[0], none: DIRS.find((d) => !moves.includes(d)) ?? null };
+};
+
+{
+	const t = { now: 0 };
+	const seats = [{ id: "a", bot: false }, { id: "b", bot: false }, { id: "bot_1", bot: true }];
+	const rules = R.race({ host: () => "a", now: () => t.now, random: rngFrom(4) });
+	rules.init({ seats, opts: {}, seed: 5, match: 0, first: "b" });
+	let v = rules.view({ seat: "a" });
+	check("with two or more players the mode is turns by default", v.phase === "setup" && v.mode === "turns");
+	check("the host can pick race, or turns again", rules.apply({ action: { set: { mode: "race" } }, by: "a" }) == null && rules.view({ seat: null }).mode === "race"
+		&& rules.apply({ action: { set: { mode: "turns" } }, by: "a" }) == null && typeof rules.apply({ action: { set: { mode: "relay" } }, by: "a" }) === "string");
+	rules.apply({ action: { start: "new" }, by: "a" });
+	v = rules.view({ seat: "b" });
+	check("one shared board, in the view, and the host swipes first (not the platform's random opener)", v.how === "turns" && v.board?.length === 16 && v.board.filter(Boolean).length === 2 && v.turn === "a" && same(rules.turn(), ["a"]));
+	check("no bot boards, no bot clocks", !("games" in v) && !("due" in v));
+	const w = ways(v);
+	check("only the player on turn may swipe", typeof rules.apply({ action: { swipe: w.ok, match: v.match }, by: "b" }) === "string" && rules.view({ seat: null }).n === 0);
+	check("a bot cannot swipe out of turn either", rules.bot({ seat: "bot_1" }) === null);
+	if (w.none) {
+		check("a swipe that moves nothing is refused, and it is still their turn", typeof rules.apply({ action: { swipe: w.none, match: v.match }, by: "a" }) === "string" && rules.view({ seat: null }).turn === "a" && rules.view({ seat: null }).k === v.k);
+	} else check("a swipe that moves nothing is refused, and it is still their turn (crafted below)", true);
+	check("a swipe from an old game is refused", typeof rules.apply({ action: { swipe: w.ok, match: v.match - 1 }, by: "a" }) === "string");
+	// Play the swipes ourselves, by the seat on turn, and check each one.
+	const order = [];
+	let credited = true;
+	let landed = true;
+	for (let n = 0; n < 12; n++) {
+		const before = rules.view({ seat: null });
+		const who = before.turn;
+		order.push(who);
+		const dir = who === "bot_1" ? rules.bot({ seat: who }).swipe : ways(before).ok;
+		const slid = slide(before.board, before.size, dir);
+		const err = rules.apply({ action: { swipe: dir, match: before.match }, by: who });
+		const after = rules.view({ seat: null });
+		if (err || after.phase !== "play") break;
+		// The swiper's score grows by exactly what their swipe merged; nobody else's moves.
+		for (const id of before.players) {
+			const want = (before.progress[id].score ?? 0) + (id === who ? slid.gained : 0);
+			if (after.progress[id].score !== want) credited = false;
+		}
+		// The board is the slide plus one new stack, the seeded k-th.
+		const spawn = spawnFor(before.seed, before.k, slid.board);
+		const want = slid.board.slice();
+		want[spawn.at] = spawn.height;
+		if (!same(after.board, want) || after.k !== before.k + 1 || after.n !== before.n + 1) landed = false;
+		if (!(after.last?.by === who && after.last.dir === dir && after.last.gained === slid.gained)) landed = false;
+	}
+	check("turns go round in seat order: a, b, bot_1, a, …", same(order.slice(0, 6), ["a", "b", "bot_1", "a", "b", "bot_1"]), order.join(","));
+	check("each swipe's points go to the swiper alone", credited);
+	check("each swipe lands one new stack from the seed, and says who swiped which way for how much", landed);
+	// Someone leaves: skipped from then on, placed last.
+	t.now = 5000;
+	const turnNow = rules.view({ seat: null }).turn;
+	rules.leave({ seat: "b" });
+	let seen = [];
+	for (let n = 0; n < 6; n++) {
+		const before = rules.view({ seat: null });
+		seen.push(before.turn);
+		const dir = ways(before).ok;
+		rules.apply({ action: { swipe: dir, match: before.match }, by: before.turn });
+	}
+	check("a player who leaves is skipped", !seen.includes("b") && (turnNow !== "b" || seen[0] !== "b"), seen.join(","));
+	// The clock: the game's length is the whole game.
+	t.now = 180_000 + 1;
+	const v2 = rules.view({ seat: null });
+	rules.apply({ action: { swipe: ways(v2).ok, match: v2.match }, by: v2.turn });
+	v = rules.view({ seat: null });
+	check("when the clock runs out the game ends (a swipe then does not land)", v.phase === "over" && v.end === "time" && v.n === v2.n);
+	const r = rules.result();
+	check("the result: by score, the leaver last, a race-like ffa with the mode in its facts", r.kind === "ffa" && same(r.ranking.at(-1), ["b"]) && r.facts.mode === "turns" && !("title" in r), JSON.stringify(r.ranking));
+	check("…the details say turns and how many swipes", r.details.some((d) => d.label === "Mode" && d.value === "Turns") && r.details.some((d) => d.label === "Swipes" && d.value === v.n));
+	// PLAY AGAIN: the next player starts.
+	rules.init({ seats, opts: {}, seed: 6, match: 1 });
+	v = rules.view({ seat: null });
+	check("PLAY AGAIN goes straight in, still turns, and the next player round the table swipes first", v.phase === "play" && v.how === "turns" && v.turn === "b", v.turn);
+	rules.init({ seats, opts: {}, seed: 7, match: 2 });
+	check("…and the one after that the time after", rules.view({ seat: null }).turn === "bot_1");
+	rules.init({ seats, opts: {}, seed: 8, match: 3 });
+	check("…round to the host again", rules.view({ seat: null }).turn === "a");
+	// The turn-wait banner's SKIP TURN.
+	check("SKIP TURN passes the turn, the board as it was", rules.skip({ seat: "a" }) === true && rules.view({ seat: null }).turn === "b" && rules.view({ seat: null }).n === 0);
+	check("…only for the seat on turn", rules.skip({ seat: "a" }) === false);
+}
+
+{
+	// Crafted boards: a swipe that moves nothing; the target built.
+	const t = { now: 0 };
+	const rules = turnsTable([{ id: "a", bot: false }, { id: "b", bot: false }], { target: 9 }, t);
+	const snap = JSON.parse(JSON.stringify(rules.snapshot()));
+	snap.board.board = [8, 8, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+	rules.restore({ snapshot: snap });
+	const v = rules.view({ seat: null });
+	check("crafted: a swipe that moves nothing (up) is refused, and it stays a's turn", typeof rules.apply({ action: { swipe: "up", match: v.match }, by: "a" }) === "string" && rules.view({ seat: null }).turn === "a" && rules.view({ seat: null }).n === 0);
+	rules.apply({ action: { swipe: "left", match: v.match }, by: "a" });
+	const end = rules.view({ seat: null });
+	check("building the target stack wins at once, for the one who swiped it", end.phase === "over" && end.end === "target" && end.winner === "a" && end.progress.a.score === 2 ** 9 && end.progress.a.best === 9);
+	const r = rules.result();
+	check("…first in the result, alone at the top", same(r.ranking[0], ["a"]) && r.seatFacts.a.reached === true && r.seatFacts.b.reached === false);
+}
+
+{
+	// Bots only, in turns: the board is played out until no space is left for new chips.
+	const t = { now: 0 };
+	const rules = turnsTable([{ id: "bot_1", bot: true }, { id: "bot_2", bot: true }, { id: "bot_3", bot: true }], { target: 0, length: "none" }, t, rngFrom(12));
+	let polls = 0;
+	const order = [];
+	while (!rules.result() && polls < 20000) {
+		const [who] = rules.turn();
+		if (!who) break;
+		if (order.length < 9) order.push(who);
+		const err = rules.apply({ action: rules.bot({ seat: who }), by: who });
+		if (err) break;
+		polls++;
+	}
+	const v = rules.view({ seat: null });
+	check("bots take their turns in seat order", same(order, ["bot_1", "bot_2", "bot_3", "bot_1", "bot_2", "bot_3", "bot_1", "bot_2", "bot_3"]), order.join(","));
+	check("the game ends when the board is out of moves", v.phase === "over" && v.end === "stuck" && !canMove(v.board, v.size), `${v.phase} ${v.end}`);
+	const r = rules.result();
+	const total = Object.values(v.progress).reduce((n, p) => n + p.score, 0);
+	check("…the highest score wins; every swipe's points went to someone", r.ranking.flat().length === 3 && r.scores[r.ranking[0][0]] === Math.max(...Object.values(r.scores)) && total > 0);
+	console.log(`  ·    3 bots in turns: ${v.n} swipes, scores ${Object.values(r.scores).join(", ")}`);
+	// Equal scores share a place.
+	check("equal scores share a place", same(standings(["x", "y", "z"], { x: { score: 8 }, y: { score: 8 }, z: { score: 4 } }, null), [["x", "y"], ["z"]]));
+}
+
+{
+	// Phones' clocks: time's up in turns, with nobody swiping.
+	const t = { now: 0 };
+	const rules = turnsTable([{ id: "a", bot: false }, { id: "b", bot: false }], { length: "1" }, t);
+	const m = rules.view({ seat: null }).match;
+	check("turns: time's up early is refused", rules.apply({ action: { timeup: m }, by: "b" }) === "not yet");
+	t.now = 60_000;
+	check("turns: time's up at the end of the clock ends the game", rules.apply({ action: { timeup: m }, by: "b" }) == null && rules.view({ seat: null }).end === "time");
+	check("turns: a phone's own progress is not taken (one board)", (() => {
+		const x = turnsTable([{ id: "a", bot: false }, { id: "b", bot: false }]);
+		return typeof x.apply({ action: { progress: { match: x.view({ seat: null }).match, score: 999, best: 9 } }, by: "b" }) === "string";
+	})());
+}
+
+{
+	// People beside the host on one phone (sameDevice): they can only take turns.
+	const rules = R.race({ host: () => "a", now: () => 0, last: () => ({ size: 4, length: "3", target: 9, mode: "race" }) });
+	rules.init({ seats: [{ id: "a", bot: false }, { id: "bot_1", bot: true, local: true }, { id: "bot_2", bot: true }], opts: {}, seed: 1, match: 0 });
+	let v = rules.view({ seat: "a" });
+	check("a person beside you is a person: friends' first game opens on the setup", v.phase === "setup" && same(v.bots, ["bot_2"]));
+	rules.apply({ action: { start: "new", mode: "race" }, by: "a" });
+	v = rules.view({ seat: "a" });
+	check("…and the game is turns, even with race picked", v.how === "turns" && v.turn === "a");
+	rules.apply({ action: { swipe: ways(v).ok, match: v.match }, by: "a" });
+	check("…the person beside you swipes next (the platform hands them the phone; no bot plays them)", same(rules.turn(), ["bot_1"]) && rules.bot({ seat: "bot_1" }) === null);
+	v = rules.view({ seat: "bot_1" });
+	check("…and their swipe counts for them", rules.apply({ action: { swipe: ways(v).ok, match: v.match }, by: "bot_1" }) == null && rules.view({ seat: null }).progress.bot_1.moves === 1);
+	check("…nobody here is kept for RESUME (other people)", rules.view({ seat: null }).keep === false);
+}
+
+{
+	// Records: turns scores are a share of one board; the facts say which mode it was.
+	const alone = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 4, length: "3", target: 8 }) });
+	alone.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
+	alone.apply({ action: { progress: { match: alone.view({ seat: null }).match, score: 80, best: 4, moves: 9, stuck: true } }, by: "me" });
+	const race = R.race({ host: () => "a", now: () => 0 });
+	race.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 1, match: 0 });
+	race.apply({ action: { start: "new", mode: "race", target: 0, length: "none" }, by: "a" });
+	race.leave({ seat: "b" });
+	race.apply({ action: { progress: { match: race.view({ seat: null }).match, score: 8, best: 3, moves: 2, stuck: true } }, by: "a" });
+	check("facts.mode: alone, race or turns", alone.result()?.facts.mode === "alone" && race.result()?.facts.mode === "race");
+	const manifest = JSON.parse(readFileSync(new URL("./game.json", import.meta.url), "utf8"));
+	const rec = (id) => manifest.records.find((r) => r.id === id);
+	check("game.json: Best score and Tallest stack only from alone and race", ["score", "stack"].every((id) => same(rec(id)?.when, { "facts.mode": { in: ["alone", "race"] } })));
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nresume: a game left alone, kept on the phone");
+
+{
+	// Alone with two bots, in turns: put away mid-game, then opened again in a new tab (new ids).
+	let t = 50_000;
+	let wall = 1_700_000_000_000;
+	let kept = null;
+	const seats1 = [{ id: "me-1", bot: false }, { id: "bot_a", bot: true }, { id: "bot_b", bot: true }];
+	const one = R.race({ host: () => "me-1", now: () => t, wall: () => wall, random: rngFrom(3), last: () => ({ size: 4, length: "3", target: 0, mode: "turns" }), kept: () => kept });
+	one.init({ seats: seats1, opts: {}, seed: 1, match: 0 });
+	let v = one.view({ seat: "me-1" });
+	check("alone with bots, set up before: straight in, kept on this phone", v.phase === "play" && v.how === "turns" && v.keep === true);
+	for (let n = 0; n < 7; n++) {
+		const before = one.view({ seat: null });
+		const who = before.turn;
+		one.apply({ action: who === "me-1" ? { swipe: ways(before).ok, match: before.match } : one.bot({ seat: who }), by: who });
+	}
+	t += 40_000;
+	const was = one.view({ seat: null });
+	kept = { snap: JSON.parse(JSON.stringify(one.snapshot())) }; // what the page stores
+	// Hours later, a new tab: other ids, the clock far on.
+	t = 9_000;
+	wall += 3 * 3600_000;
+	const seats2 = [{ id: "me-2", bot: false }, { id: "bot_x", bot: true }, { id: "bot_y", bot: true }];
+	const two = R.race({ host: () => "me-2", now: () => t, wall: () => wall, random: rngFrom(9), last: () => ({ size: 4, length: "3", target: 0, mode: "turns" }), kept: () => kept });
+	two.init({ seats: seats2, opts: {}, seed: 2, match: 0 });
+	v = two.view({ seat: "me-2" });
+	check("opened again: RESUME is offered first, not a new game", v.phase === "resume" && v.resume?.how === "turns" && v.resume.bots === 2 && v.resume.score === was.progress["me-1"].score, JSON.stringify(v.resume));
+	check("…saying the time it had left", v.resume.left === 180_000 - was.elapsed, `${v.resume.left} vs ${180_000 - was.elapsed}`);
+	check("…nobody on turn meanwhile", two.turn().length === 0);
+	check("only the host answers it", typeof two.apply({ action: { resume: true }, by: "bot_x" }) === "string");
+	two.apply({ action: { resume: true }, by: "me-2" });
+	v = two.view({ seat: "me-2" });
+	check("RESUME: the same board, scores and swipes", v.phase === "play" && same(v.board, was.board) && v.n === was.n && v.k === was.k && v.match === was.match);
+	check("…on today's seats: me-1 → me-2, bot_a → bot_x, bot_b → bot_y", same(v.players, ["me-2", "bot_x", "bot_y"]) && v.progress["me-2"].score === was.progress["me-1"].score && v.progress.bot_y.score === was.progress.bot_b.score
+		&& v.turn === { "me-1": "me-2", bot_a: "bot_x", bot_b: "bot_y" }[was.turn], JSON.stringify(v.progress));
+	check("…and the clock where it stood (the time away is not counted)", v.elapsed === was.elapsed, `${v.elapsed} vs ${was.elapsed}`);
+	const who = v.turn;
+	check("…and play goes on", two.apply({ action: who === "me-2" ? { swipe: ways(v).ok, match: v.match } : two.bot({ seat: who }), by: who }) == null && two.view({ seat: null }).n === was.n + 1);
+	// NEW GAME instead.
+	const three = R.race({ host: () => "me-3", now: () => 0, last: () => ({ size: 5, length: "1", target: 0, mode: "turns" }), kept: () => kept });
+	three.init({ seats: [{ id: "me-3", bot: false }, { id: "bot_1", bot: true }, { id: "bot_2", bot: true }], opts: {}, seed: 3, match: 0 });
+	three.apply({ action: { resume: false }, by: "me-3" });
+	v = three.view({ seat: null });
+	check("NEW GAME instead: a fresh game on the last settings", v.phase === "play" && v.n === 0 && v.size === 5 && v.length === "1" && v.board.filter(Boolean).length === 2);
+	// Not offered: another table, or friends.
+	const other = R.race({ host: () => "me", now: () => 0, last: () => null, kept: () => kept });
+	other.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], opts: {}, seed: 3, match: 0 });
+	check("not offered at a table of another shape (one bot, not two): the setup as before", other.view({ seat: null }).phase === "setup");
+	const friends = R.race({ host: () => "me", now: () => 0, last: () => null, kept: () => kept });
+	friends.init({ seats: [{ id: "me", bot: false }, { id: "pal", bot: false }, { id: "bot_1", bot: true }], opts: {}, seed: 3, match: 0 });
+	check("…nor with a friend at the table", friends.view({ seat: null }).phase === "setup" && friends.view({ seat: null }).keep === false);
+	const over = R.race({ host: () => "me", now: () => 0, last: () => null, kept: () => ({ snap: { ...kept.snap, phase: "over" } }) });
+	over.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }, { id: "bot_2", bot: true }], opts: {}, seed: 3, match: 0 });
+	check("…nor for a game that was over", over.view({ seat: null }).phase === "setup");
+	const junk = R.race({ host: () => "me", now: () => 0, last: () => null, kept: () => ({ snap: { phase: "play", players: "x" } }) });
+	junk.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 3, match: 0 });
+	check("…nor for something that is not a game", junk.view({ seat: null }).phase === "setup");
+	// PLAY AGAIN after a resumed game: never offered again in the same run.
+	two.init({ seats: seats2, opts: {}, seed: 4, match: 1 });
+	check("PLAY AGAIN after a resumed game goes straight into a new one", two.view({ seat: null }).phase === "play" && two.view({ seat: null }).n === 0);
+}
+
+{
+	// Alone, no bots, a race board on the phone: the rules keep the clock; the page keeps the board (its own `current`).
+	let t = 0;
+	let kept = null;
+	const one = R.race({ host: () => "p1", now: () => t, last: () => ({ size: 4, length: "5", target: 9 }), kept: () => kept });
+	one.init({ seats: [{ id: "p1", bot: false }], opts: {}, seed: 1, match: 0 });
+	const m = one.view({ seat: null }).match;
+	t = 70_000;
+	one.apply({ action: { progress: { match: m, score: 120, best: 5, moves: 30 } }, by: "p1" });
+	kept = { snap: JSON.parse(JSON.stringify(one.snapshot())) };
+	const was = one.view({ seat: null });
+	const two = R.race({ host: () => "p2", now: () => 5, last: () => ({ size: 4, length: "5", target: 9 }), kept: () => kept });
+	two.init({ seats: [{ id: "p2", bot: false }], opts: {}, seed: 2, match: 0 });
+	check("alone: RESUME offered", two.view({ seat: null }).phase === "resume" && two.view({ seat: null }).resume.how === "alone" && two.view({ seat: null }).resume.left === 230_000);
+	two.apply({ action: { resume: true }, by: "p2" });
+	const v = two.view({ seat: "p2" });
+	check("alone: the same race (seed and race nonce: the page's saved board matches), score and clock", v.phase === "play" && v.seed === was.seed && v.race === was.race && v.progress.p2.score === 120 && v.elapsed === 70_000);
+	two.apply({ action: { progress: { match: v.match, score: 140, best: 5, moves: 31, stuck: true } }, by: "p2" });
+	check("alone: and it ends as it would have", two.result()?.kind === "coop" && two.result().title === "NO SPACE LEFT · 140 POINTS");
+}
+
+{
+	// Alone with a bot in a race: the bot's own board comes back too.
+	let t = 0;
+	let kept = null;
+	const one = R.race({ host: () => "p1", now: () => t, random: rngFrom(2), last: () => ({ size: 4, length: "3", target: 0, mode: "race" }), kept: () => kept });
+	one.init({ seats: [{ id: "p1", bot: false }, { id: "bot_1", bot: true }], opts: {}, seed: 1, match: 0 });
+	for (let k = 0; k < 10; k++) {
+		t += 900;
+		one.apply({ action: { bot: 1 }, by: "bot_1" });
+	}
+	kept = { snap: JSON.parse(JSON.stringify(one.snapshot())) };
+	const was = one.view({ seat: null }).progress.bot_1;
+	const two = R.race({ host: () => "p9", now: () => 0, random: rngFrom(2), last: () => null, kept: () => kept });
+	two.init({ seats: [{ id: "p9", bot: false }, { id: "bot_7", bot: true }], opts: {}, seed: 2, match: 0 });
+	two.apply({ action: { resume: true }, by: "p9" });
+	const v = two.view({ seat: null });
+	check("race with a bot: resumed, the bot's score and swipes as they were, and it swipes on", v.how === "race" && v.progress.bot_7.moves === was.moves && v.progress.bot_7.score === was.score && same(two.turn(), ["bot_7"]));
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
