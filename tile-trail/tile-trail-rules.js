@@ -596,6 +596,9 @@
 					left: {}, // id → true: left the party
 					winner: null,
 					players: seats.map((p) => p.id),
+					// Seated at the start: alone is one seat, even if a friend leaves
+					// during the setup (the Worker takes only an ffa result for a race).
+					seated: seats.length,
 					bots: seats.filter((p) => p.bot && !p.local).map((p) => p.id),
 					boards: {},
 					startedAt: 0,
@@ -733,7 +736,7 @@
 				if (s.daily) details.push({ label: "Today's layout", value: s.daily });
 				details.push({ label: "Shuffles", value: s.shuffles ? `${allowed} each, +15 s` : "none" });
 				if (s.winner && s.times[s.winner] != null) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
-				if (s.players.length === 1) {
+				if ((s.seated ?? s.players.length) === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
 					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };

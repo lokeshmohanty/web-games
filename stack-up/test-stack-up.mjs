@@ -302,6 +302,26 @@ console.log("\nthe race, as the platform runs it");
 }
 
 {
+	// A friend who leaves during the setup: still a race (seated two), never "alone"
+	// (coop), which the Worker refuses for this ffa game.
+	const rules = R.race({ host: () => "a", now: () => 0 });
+	rules.init({ seats: [{ id: "a", bot: false }, { id: "b", bot: false }], opts: {}, seed: 3, match: 0 });
+	rules.leave({ seat: "b" });
+	rules.apply({ action: { start: "new", length: "stuck" }, by: "a" });
+	const m = rules.view({ seat: null }).match;
+	rules.apply({ action: { progress: { match: m, score: 10, best: 3, moves: 5, stuck: true } }, by: "a" });
+	const r = rules.result();
+	check("seated two, one left in the setup: the result is still a race (ffa), not alone", r?.kind === "ffa" && same(rules.view({ seat: null }).players, ["a"]) && same(r.ranking, [["a"]]), JSON.stringify(r?.kind));
+	const heir = R.race({ host: () => "a", now: () => 0 });
+	heir.restore({ snapshot: JSON.parse(JSON.stringify(rules.snapshot())) });
+	check("…and so it is for an heir", heir.result()?.kind === "ffa");
+	rules.init({ seats: [{ id: "a", bot: false }], opts: {}, seed: 3, match: 1 });
+	const m2 = rules.view({ seat: null }).match;
+	rules.apply({ action: { progress: { match: m2, score: 10, best: 3, moves: 5, stuck: true } }, by: "a" });
+	check("…and a rematch seated alone is alone again (coop)", rules.view({ seat: null }).phase === "over" && rules.result()?.kind === "coop", JSON.stringify(rules.result()?.kind));
+}
+
+{
 	// Alone: a first game opens on the setup; a phone that has played before goes straight in.
 	const fresh = R.race({ host: () => "me", now: () => 0, last: () => null });
 	fresh.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });

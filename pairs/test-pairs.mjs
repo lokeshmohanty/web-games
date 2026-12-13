@@ -415,6 +415,14 @@ console.log("\nskip, and leaving");
 	const t5 = table([["ana"], ["bo"]], {});
 	t5.rules.leave({ seat: "bo" });
 	check("a leave during the setup takes the seat off the table", same(view(t5).players, ["ana"]));
+	// …and it is still a game of two (seated two), never "alone" (coop), which the
+	// Worker refuses for this ffa game.
+	t5.rules.apply({ action: { start: 1 }, by: "ana" });
+	const r5 = playOut(t5);
+	check("seated two, one left in the setup: the result is still ffa, not alone", r5?.kind === "ffa" && same(r5.ranking, [["ana"]]) && r5.facts.solo === false, JSON.stringify(r5?.kind));
+	const t6 = table([["ana"]], {});
+	t6.rules.apply({ action: { start: 1 }, by: "ana" });
+	check("…while one seat from the start is alone (coop)", playOut(t6)?.kind === "coop");
 }
 
 // ---------------------------------------------------------------------------
