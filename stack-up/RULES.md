@@ -1,30 +1,42 @@
 # Stack Up
 
-Swipe the table and every stack of chips slides. Two stacks of the same height that meet become one stack, a chip taller. Then a new stack lands on an empty spot. Build tall stacks for points. Play alone, or race friends and bots on the same chips.
+Swipe the table and every stack of chips slides. Two stacks of the same height that meet become one stack, a chip taller. Then a new stack lands on an empty spot. Build tall stacks for points. Play alone, take turns on one board with friends and bots, or race them on the same chips.
 
 ## How to play
 - Swipe up, down, left or right. Every stack slides that way as far as it can.
 - Two stacks of the same height that meet become one stack a chip taller. A stack made this way does not merge again in the same swipe. In a row of three equal stacks, the two nearest the wall you swiped toward merge.
 - After every swipe that moves something, one new stack lands on an empty spot: a single chip, or now and then a stack of two. A swipe that moves nothing does not count.
-- When no swipe can move anything, you are **stuck** and your game is over.
+- When the board is full and no swipe can bring two stacks of the same height together, there is **no space left for new chips**, and that board's game is over.
+
+## The setup
+- With two or more players the host picks the **mode**: **Turns** (the default) or **Race**.
+- The host also picks the **board** (4 × 4 or 5 × 5), the **game length** (1, 3, 5 or 10 minutes, or no limit) and a **target stack** (8, 9, 10, 11, or none). The defaults are 4 × 4, 3 minutes and a stack of 9. With no limit, play goes on until there is no space left for new chips.
+- The host starts a **new game** or **today's chips**, which are the same for everyone that day on that board.
+- The settings are asked only before the first game. **PLAY AGAIN** starts the next game straight away with the same settings. At the end, the host's **Next game · CHANGE** changes the mode, the board, the length, the target or the chips for the next one.
+
+## Turns
+- Everybody plays **one board**, one swipe at a time, round the table. The host swipes first; in the next game, the next player does.
+- The points your swipe makes are yours. The strip at the top shows everyone's score, lights up whose turn it is, and shows **+points** by the name of whoever just scored.
+- A swipe that moves nothing does not count, and it is still your turn.
+- Only the player whose turn it is can swipe; everyone else sees the board move.
+- Bots take their turn after a short moment. Friends on one phone pass it round, and the game says whose turn it is.
+- The game ends when someone builds the target stack (they win at once), when time runs out, or when there is no space left for new chips. Then the highest score wins, and equal scores share a place.
+- Anyone who leaves is skipped from then on, and placed last.
 
 ## The race
-- The host picks the **board** (4 × 4 or 5 × 5), the **race** (3 minutes, 5 minutes, or until everyone is stuck) and a **target stack** (8, 9, 10, 11, or none). The defaults are 4 × 4, 3 minutes and a stack of 9.
-- The host starts a **NEW RACE** or **TODAY'S RACE**, which is the same for everyone that day on that board.
 - Everyone plays their own board. The chips are the same for everyone: the 20th stack to land has the same height for every player, and lands on the same draw among each player's empty spots. Boards still differ, because players swipe differently.
 - The strip at the top shows each racer's score and tallest stack.
-- If you get stuck, your score stands and the race goes on for everyone else.
-- Bots race too. Each one swipes about once a second. If every person is stuck, the bots hurry: they play out the time they had left (or, until stuck, the rest of their games) in a few seconds. The wait is never more than 10 seconds: then the race is **called**, and the bots are placed by the scores they have.
-- The host's settings are asked only before the first race. **PLAY AGAIN** starts the next race straight away with the same settings. At the end, the host's **Next game · CHANGE** changes the board, the race, the target or the chips for the next one.
+- If your board has no space left for new chips, your score stands and the race goes on for everyone else.
+- Bots race too. Each one swipes about once a second. If every person is out of space, the bots hurry: they play out the time they had left (or, with no limit, the rest of their games) in a few seconds. The wait is never more than 10 seconds: then the race is **called**, and the bots are placed by the scores they have.
+- The first player to build the target stack wins at once. Otherwise, when time runs out (or every board is out of space, or the race is called), the highest score wins. Equal scores share a place.
+- Anyone who leaves during a race is placed last.
 
 ## Scoring
 - A merge that makes a stack of height *h* scores 2 to the power *h*: 4 points for a stack of 2, 8 for a stack of 3, and so on, doubling each time.
 
-## Winning
-- The first player to build the **target stack** wins at once.
-- Otherwise, when time runs out (or everyone is stuck, or the race is called), the highest score wins. Equal scores share a place.
-- Anyone who leaves during a race is placed last.
-- Alone, you play for a high score and a tall stack. Your best score and tallest stack on each board are kept.
+## Alone
+- You play for a high score and a tall stack. Your best score and tallest stack on each board are kept, from games alone and races. Scores in Turns are shared out, so they are not kept as bests.
+- Leave a game alone (with or without bots) before it ends, or reload the page, and it is kept on your phone: the board, the scores and the time left. Open Stack Up again and **RESUME** it, or start a **NEW GAME** instead. A finished game is not kept.
 
 ## Example
 A row reads 1, 1, 2 and empty. Swipe left: the two 1s become a 2 at the wall, and the 2 slides up beside it: 2, 2, empty, empty, for 4 points. The new 2 does not merge again in that swipe. Swipe left again and the two 2s become a 3, for 8 more.

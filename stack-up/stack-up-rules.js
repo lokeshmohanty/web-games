@@ -513,7 +513,8 @@
 			if (persons.length !== 1 || seats.some((p) => p.local)) return null;
 			const was = snap.players.filter((id) => !snap.bots.includes(id));
 			if (was.length !== 1 || snap.bots.length !== bots.length || snap.players.length !== seats.length) return null;
-			return remap(snap, new Map([[was[0], persons[0].id], ...snap.bots.map((id, i) => [id, bots[i]])]));
+			// Everyone is back at the table: nobody has left.
+			return remap({ ...snap, left: {} }, new Map([[was[0], persons[0].id], ...snap.bots.map((id, i) => [id, bots[i]])]));
 		}
 
 		function snapshot() {
@@ -727,6 +728,7 @@
 					you: seat,
 					players: [...s.players],
 					bots: [...s.bots],
+					locals: [...(s.locals ?? [])], // people sharing the host's phone: turns only
 					left: { ...s.left },
 					progress: Object.fromEntries(Object.entries(s.progress).map(([id, p]) => [id, { ...p }])),
 					winner: s.winner,
