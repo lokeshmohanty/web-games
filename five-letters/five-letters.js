@@ -48,7 +48,7 @@ const deck = {
 		store.set("seen", deckTo(seen));
 	},
 };
-const rules = FL.race({ host: () => arcade.party?.host ?? null, deck, last: () => ({ strict: storage.strict === true }) });
+const rules = FL.race({ host: () => arcade.party?.host ?? null, deck, last: () => ({ strict: storage.strict === true, timer: storage.timer, level: storage.level }) });
 arcade.managed(rules);
 
 // ------------------------------------------------------------------ chrome
@@ -115,24 +115,30 @@ style.textContent = `
 	.fl-msg { height: 2.6em; line-height: 1.3; font-size: 0.8rem; color: var(--ink-2); text-align: center; width: 100%; max-width: 420px; overflow: hidden;
 		display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; flex: none; }
 	.fl-msg b { color: var(--ink); }
-	/* The keyboard: as wide as the phone allows, never under 44 px tall. */
-	.fl-keys { display: flex; flex-direction: column; gap: var(--kg, 6px); width: 100%; max-width: 520px; flex: none; touch-action: manipulation; }
+	/* The keyboard: as wide as the phone allows, never under 44 px tall. Each
+	   key's button takes half the gap around it, so a tap between two keys
+	   is always one of them; what shows is its cap. */
+	.fl-keys { display: flex; flex-direction: column; width: 100%; max-width: 520px; flex: none; touch-action: manipulation; }
 	.fl-keys[hidden] { display: none; }
-	.fl-krow { display: flex; gap: var(--kg, 6px); justify-content: center; }
-	.fl-k { flex: 1 1 0; min-width: 0; height: var(--kh, 50px); padding: 0; border-radius: 7px; border: 0; cursor: pointer;
-		font: inherit; font-family: var(--fl-mono); font-weight: 700; font-size: 1.05rem; text-transform: uppercase;
-		color: var(--ink); background: var(--surface-2); box-shadow: 0 3px 0 var(--fl-edge); -webkit-user-select: none; user-select: none;
-		transition: transform 70ms ease-out, box-shadow 70ms ease-out; position: relative; }
+	.fl-krow { display: flex; justify-content: center; }
+	.fl-k { flex: 1 1 0; min-width: 0; height: calc(var(--kh, 50px) + var(--kg, 6px)); padding: calc(var(--kg, 6px) / 2); border: 0; background: none;
+		cursor: pointer; font: inherit; font-family: var(--fl-mono); font-weight: 700; font-size: 1.05rem; text-transform: uppercase; color: var(--ink);
+		-webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 	.fl-k.wide { flex: 1.55 1 0; font-size: 0.75rem; letter-spacing: 0.06em; }
-	.fl-k.down { transform: translateY(3px) rotate(var(--kr, 0deg)); box-shadow: 0 0 0 var(--fl-edge); }
-	.fl-k.home { background: var(--fl-home); color: var(--fl-on-home); box-shadow: 0 3px 0 color-mix(in oklch, var(--fl-home) 60%, var(--ink)); }
-	.fl-k.near { background: var(--fl-near-bg); color: var(--ink); box-shadow: inset 0 0 0 2px var(--fl-near), 0 3px 0 color-mix(in oklch, var(--fl-near) 50%, var(--surface)); }
+	.fl-cap { position: relative; display: grid; place-items: center; height: 100%; border-radius: 7px; pointer-events: none;
+		background: var(--surface-2); box-shadow: 0 3px 0 var(--fl-edge); transition: transform 70ms ease-out, box-shadow 70ms ease-out; }
+	.fl-k.down .fl-cap { transform: translateY(3px) rotate(var(--kr, 0deg)); box-shadow: 0 0 0 var(--fl-edge); }
+	.fl-k.home .fl-cap { background: var(--fl-home); color: var(--fl-on-home); box-shadow: 0 3px 0 color-mix(in oklch, var(--fl-home) 60%, var(--ink)); }
+	.fl-k.near .fl-cap { background: var(--fl-near-bg); color: var(--ink); box-shadow: inset 0 0 0 2px var(--fl-near), 0 3px 0 color-mix(in oklch, var(--fl-near) 50%, var(--surface)); }
 	/* A letter not in the word: the key sinks flat, its letter struck through. */
-	.fl-k.out { background: var(--bg); color: var(--fl-on-out); box-shadow: inset 0 0 0 1px var(--rule); text-decoration: line-through; text-decoration-thickness: 2px; }
-	.fl-k.home::after, .fl-k.near::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; }
-	.fl-k.home::after { background: var(--fl-on-home); border-radius: 1px; }
-	.fl-k.near::after { border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--fl-near); }
-	@media (prefers-reduced-motion: reduce) { .fl-k { transition: none; } }
+	.fl-k.out .fl-cap { background: var(--bg); color: var(--fl-on-out); box-shadow: inset 0 0 0 1px var(--rule); text-decoration: line-through; text-decoration-thickness: 2px; }
+	.fl-k.home .fl-cap::after, .fl-k.near .fl-cap::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; }
+	.fl-k.home .fl-cap::after { background: var(--fl-on-home); border-radius: 1px; }
+	.fl-k.near .fl-cap::after { border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--fl-near); }
+	@media (prefers-reduced-motion: reduce) { .fl-cap { transition: none; } }
+	/* A row the guess timer took: sunk, with a stroke across each block. */
+	.fl-t.late::before { content: ""; position: absolute; left: 22%; right: 22%; top: 50%; height: 2px; background: var(--ink-3); transform: rotate(-24deg); }
+	.fl-read.hurry b { color: var(--danger); }
 	/* The word, at the end. */
 	.fl-answer { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none; }
 	.fl-answer[hidden] { display: none; }
@@ -153,6 +159,10 @@ style.textContent = `
 	.fl-opt button.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 	.fl-opt button.on small { color: var(--ink-2); font-weight: 400; }
 	.fl-opt button:disabled { cursor: default; }
+	/* The next game's choices: a row each, the label beside its buttons, so all of them sit above the tucked end card. */
+	.fl-opt.compact { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 6px; }
+	.fl-opt.compact > span { text-align: left; }
+	.fl-opt.compact button { min-height: 44px; padding: 2px; font-size: 0.8rem; }
 	.fl-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.fl-go .neon-btn { min-height: 48px; width: 100%; }
 	/* The second choice, outlined (the shell's --accent button is under 4.5:1 in neon). */
@@ -219,7 +229,8 @@ for (const line of KEY_ROWS) {
 	const row = el("div", "fl-krow");
 	for (const ch of line) {
 		const k = ch === "<" ? "enter" : ch === ">" ? "back" : ch;
-		const b = el("button", `fl-k${k.length > 1 ? " wide" : ""}`, k === "enter" ? "ENTER" : k === "back" ? "⌫" : ch);
+		const b = el("button", `fl-k${k.length > 1 ? " wide" : ""}`);
+		b.append(el("span", "fl-cap", k === "enter" ? "ENTER" : k === "back" ? "⌫" : ch));
 		b.type = "button";
 		b.tabIndex = -1; // a key never takes the focus: the physical keyboard always types into the row
 		b.dataset.key = k;
@@ -278,6 +289,11 @@ function startClock() {
 	}
 }
 const elapsed = () => myDone()?.ms ?? (raceStart ? Date.now() - raceStart : 0);
+/** What is left of this row's guess timer (ms), or null with no timer running for me. The host settles it on its own clock. */
+function timeLeft() {
+	if (state.phase !== "play" || !state.timer || !playing() || gone() || myDone() || !raceStart) return null;
+	return state.timer * 1000 - (Date.now() - raceStart - (state.boards?.[me()]?.rowAt ?? 0));
+}
 
 // --------------------------------------------------------------- typing
 
@@ -439,6 +455,7 @@ function onState() {
 		turning = -1;
 		sent = null;
 		typed = state.phase === "play" ? loadDraft() : "";
+		typedFor = myRows().length;
 		if (state.phase === "play") startClock();
 	}
 	if (sent && (sent.match !== state.match || myRows().length > sent.n)) {
@@ -446,20 +463,42 @@ function onState() {
 		typed = "";
 		saveDraft();
 	}
+	if (!sent && state.phase === "play" && typedFor !== myRows().length) {
+		// A row the guess timer took: what was typed for it goes.
+		if (typed && typedFor >= 0 && myRows().at(-1)?.late) say("Time's up: that row is gone.");
+		if (typedFor >= 0) typed = "";
+		typedFor = myRows().length;
+	}
+	sendDeck();
 	if (myRows().length > shownRows && turning < 0) reveal(shownRows);
 	if (state.phase === "setup") {
 		typed = "";
 		sent = null;
 	}
 	if (state.phase === "over") finish();
-	if (state.phase === "play" && isHost() && storage.strict !== state.strict) store.set("strict", state.strict);
+	if (state.phase === "play" && isHost()) {
+		// The choices played, remembered on the host's device for its next first game.
+		if (storage.strict !== state.strict) store.set("strict", state.strict);
+		if (state.players.length > 1 && storage.timer !== state.timer) store.set("timer", state.timer);
+		if (state.bots && storage.level !== state.level) store.set("level", state.level);
+	}
 	if (state.match !== lastMatch) {
 		lastMatch = state.match;
 		choosingNext = false;
+		miniOf.clear();
 	}
 	render();
 	settle();
 }
+
+/** This phone's dealt words, to the host (once a mount): the host deals none of them to the table. */
+let deckSent = false;
+function sendDeck() {
+	if (deckSent || isHost() || !playing() || !storage.seen) return;
+	deckSent = true;
+	arcade.act({ deck: storage.seen });
+}
+let typedFor = -1; // the row the typing is for
 
 /** The race is over here: the word joins this phone's deck, the typing goes, a best is kept. */
 function finish() {
@@ -499,6 +538,7 @@ function finish() {
 let choosingNext = false;
 let lastNext = "";
 const ruleWords = (strict) => (strict ? "use your hints" : "any word");
+const timerWords = (t) => (t ? `${t} s a guess` : "no timer");
 function nextGame() {
 	if (state.phase !== "over" || !isHost()) return null;
 	try {
@@ -509,7 +549,10 @@ function nextGame() {
 }
 function pickNext(change) {
 	if (rules.setNext(change) !== undefined) return;
-	store.set("strict", rules.nextGame().strict);
+	const n = rules.nextGame();
+	store.set("strict", n.strict);
+	if (state.players.length > 1) store.set("timer", n.timer);
+	if (state.bots) store.set("level", n.level);
 	renderNext();
 }
 function renderNext() {
@@ -529,17 +572,18 @@ function renderNext() {
 		render();
 	};
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${n.word === "daily" ? "today's word" : "a new word"} · ${ruleWords(n.strict)}`));
+	const extra = [state.players.length > 1 ? timerWords(n.timer) : null, state.bots ? `${n.level} bots` : null].filter(Boolean);
+	what.append(document.createTextNode("Next game: "), el("b", null, [n.word === "daily" ? "today's word" : "a new word", ruleWords(n.strict), ...extra].join(" · ")));
 	const line = el("div", "fl-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
-	nextEl.replaceChildren(line, ...optionRows(n, pickNext, { withWord: true }));
+	nextEl.replaceChildren(line, ...optionRows(n, pickNext, { withWord: true, compact: true, dailyPlayed: n.dailyPlayed }));
 }
 
 /** The choices, as rows of buttons; `pick(change)` sends one. */
-function optionRows(o, pick, { withWord = false, disabled = false } = {}) {
+function optionRows(o, pick, { withWord = false, disabled = false, compact = false, dailyPlayed = false } = {}) {
 	const row = (label, key, list, current) => {
-		const box = el("div", "fl-opt");
+		const box = el("div", `fl-opt${compact ? " compact" : ""}`);
 		const group = el("div");
 		group.style.setProperty("--n", String(list.length));
 		group.setAttribute("role", "group");
@@ -548,10 +592,10 @@ function optionRows(o, pick, { withWord = false, disabled = false } = {}) {
 			const b = el("button", String(value) === String(current) ? "on" : "");
 			b.type = "button";
 			b.dataset[key] = String(value);
-			b.disabled = disabled;
+			b.disabled = disabled || (key === "word" && value === "daily" && dailyPlayed);
 			b.setAttribute("aria-pressed", String(String(value) === String(current)));
 			b.append(el("span", null, text));
-			if (small) b.append(el("small", null, small));
+			if (small && !compact) b.append(el("small", null, small));
 			b.addEventListener("click", () => pick({ [key]: value }));
 			group.append(b);
 		}
@@ -559,7 +603,10 @@ function optionRows(o, pick, { withWord = false, disabled = false } = {}) {
 		return box;
 	};
 	const rows = [row("HINTS", "strict", [[false, "ANY WORD", "guess freely"], [true, "USE THEM", "keep what you found"]], o.strict)];
-	if (withWord) rows.push(row("WORD", "word", [["new", "A NEW WORD"], ["daily", "TODAY'S"]], o.word));
+	// The guess timer, with others only; the bots' level, with bots only.
+	if (state.players.length > 1) rows.push(row("TIMER", "timer", [[0, "OFF"], [60, "60 S"], [120, "120 S"]], o.timer));
+	if (state.bots) rows.push(row("BOTS", "level", [["easy", "EASY"], ["normal", "NORMAL"], ["sharp", "SHARP"]], o.level));
+	if (withWord) rows.push(row("WORD", "word", [["new", "A NEW WORD"], ["daily", dailyPlayed ? "TODAY'S · PLAYED" : "TODAY'S"]], o.word));
 	return rows;
 }
 
@@ -653,14 +700,18 @@ function renderHud() {
 	hud.classList.toggle("idle", idle);
 	const rows = myRows().length;
 	const left = idle ? "" : myDone() ? (myDone().solved ? `✓ ${myDone().n}` : "✗") : `${Math.min(ROWS, rows + 1)}/${ROWS}`;
-	const right = idle ? "" : clock(elapsed());
+	const left_ = timeLeft();
+	const hurry = left_ != null && left_ < 15_000;
+	const right = idle ? "" : hurry ? `0:${String(Math.max(0, Math.ceil(left_ / 1000))).padStart(2, "0")}` : clock(elapsed());
 	const mid = idle ? "SETUP" : `${state.daily ? "TODAY'S WORD" : "A NEW WORD"}${state.strict ? " · HINTS" : ""}`;
-	const key = `${left}|${mid}|${right}`;
+	const key = `${left}|${mid}|${right}|${hurry}`;
 	if (key === lastHud) return;
 	lastHud = key;
+	clockEl.classList.toggle("hurry", hurry);
 	rowEl.replaceChildren(el("span", null, "GUESS"), el("b", null, left || "--"));
 	titleEl.replaceChildren(el("strong", null, "FIVE LETTERS"), document.createTextNode(mid));
-	clockEl.replaceChildren(el("span", null, "TIME"), el("b", null, right || "-:--"));
+	clockEl.replaceChildren(el("span", null, hurry ? "GUESS IN" : "TIME"), el("b", null, right || "-:--"));
+	clockEl.setAttribute("aria-label", hurry ? `${Math.max(0, Math.ceil(left_ / 1000))} seconds to guess` : "");
 }
 
 function renderBoard() {
@@ -673,10 +724,11 @@ function renderBoard() {
 			let cls = "fl-t";
 			let ch = "";
 			if (r < rows.length) {
-				ch = rows[r].w[c];
-				if (r < shownRows) {
+				ch = rows[r].w[c] ?? "";
+				if (r < shownRows || rows[r].late) {
 					const d = rows[r].m[c];
 					cls += d === "2" ? " home" : d === "1" ? " near" : " out";
+					if (rows[r].late) cls += " late";
 				} else cls += " sent";
 			} else if (r === next && state.phase === "play" && playing()) {
 				const word = sent ? sent.word : typed;
@@ -686,8 +738,8 @@ function renderBoard() {
 			}
 			if (t.className !== cls) t.className = cls;
 			if (t.textContent !== ch) t.textContent = ch;
-			const mark = cls.includes("home") ? "in its place" : cls.includes("near") ? "in the word, elsewhere" : cls.includes("out") ? "not in the word" : "";
-			const label = ch ? `${ch.toUpperCase()}${mark ? `, ${mark}` : ""}` : "empty";
+			const mark = cls.includes("late") ? "timed out" : cls.includes("home") ? "in its place" : cls.includes("near") ? "in the word, elsewhere" : cls.includes("out") ? "not in the word" : "";
+			const label = ch ? `${ch.toUpperCase()}${mark ? `, ${mark}` : ""}` : mark || "empty";
 			if (t.getAttribute("aria-label") !== label) t.setAttribute("aria-label", label);
 		}
 	}
@@ -861,6 +913,7 @@ arcade.on("roster", () => {
 	render();
 });
 arcade.on("rejected", (m) => {
+	if (m?.a?.deck || m?.a?.lapse) return;
 	if (m?.a?.guess && sent) {
 		// The host refused the guess: the letters come back to be changed.
 		typed = sent.word;
@@ -874,6 +927,12 @@ setInterval(() => {
 	if (state.phase !== "play") return;
 	// A guess lost on the way is sent again; catchUp throttles itself.
 	catchUp();
+	// The guess timer: the host settles a lapse on any act; its page prompts it each second
+	// (and a phone whose own time is up prompts it too).
+	if (state.timer && now() - lapsedAt > 1000 && (isHost() || (timeLeft() ?? 1) < -FL.TIMER_GRACE_MS)) {
+		lapsedAt = now();
+		arcade.act({ lapse: 1 });
+	}
 	renderHud();
 	if (sayUntil && sayUntil <= now()) {
 		sayUntil = 0;
@@ -881,6 +940,7 @@ setInterval(() => {
 	}
 }, 200);
 
+let lapsedAt = 0;
 let storageReady = false;
 arcade.init.then((init) => {
 	storage = init.storage ?? {};

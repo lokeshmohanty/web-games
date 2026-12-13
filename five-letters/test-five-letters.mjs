@@ -28,7 +28,7 @@ const check = (label, ok, detail = "") => {
 console.log("\nthe words");
 
 check(`every five-letter ENABLE word is a guess (${ALLOWED_LIST.length})`, ALLOWED_LIST.length === 8636 && ALLOWED.size === 8636);
-check(`a large set of answers (${ANSWERS.length}), 2,500–3,500`, ANSWERS.length >= 2500 && ANSWERS.length <= 3500);
+check(`a large set of answers (${ANSWERS.length}), about 2,500 (2,400–3,500)`, ANSWERS.length >= 2400 && ANSWERS.length <= 3500);
 check("every answer is five lower-case letters, once, and a guess too", new Set(ANSWERS).size === ANSWERS.length && ANSWERS.every((w) => /^[a-z]{5}$/.test(w) && ALLOWED.has(w)));
 check("the lists carry an id (a deck from another list is not used)", /^[0-9a-f]{12}$/.test(LIST_ID));
 {
@@ -122,9 +122,9 @@ console.log("\ndealing");
 	check(`${ANSWERS.length} words dealt one by one: every one different`, dup === 0 && seen.size === ANSWERS.length);
 	const again = drawNew(seedKey(7, 99999), seen, last);
 	check("…then the deck starts again, never with the word just played", again.fresh && again.index !== last);
-	const saved = deckTo(new Set([0, 5, 2510, 77]));
+	const saved = deckTo(new Set([0, 5, 2400, 77]));
 	const back = deckFrom(saved);
-	check(`a deck kept in storage comes back whole (${JSON.stringify(saved).length} bytes for the whole list)`, back.size === 4 && [0, 5, 2510, 77].every((i) => back.has(i)));
+	check(`a deck kept in storage comes back whole (${JSON.stringify(saved).length} bytes for the whole list)`, back.size === 4 && [0, 5, 2400, 77].every((i) => back.has(i)));
 	check("a deck from another list, or broken, is an empty one", deckFrom({ ...saved, id: "other" }).size === 0 && deckFrom({ id: LIST_ID, bits: "!!" }).size === 0 && deckFrom(null).size === 0);
 	const big = deckTo(new Set(ANSWERS.map((_, i) => i)));
 	check(`the whole deck fits storage easily (${JSON.stringify(big).length} bytes)`, JSON.stringify(big).length < 1000 && deckFrom(big).size === ANSWERS.length);
@@ -158,6 +158,8 @@ const other = (w, k = 0) => ALLOWED_LIST.filter((g) => g !== w)[k * 97];
 	const rules = R.race({ host: () => "host", now: () => t, random: rngFrom(3), deck: memDeck() });
 	rules.init({ seats, seed: 77, match: 0 });
 	check("a first game opens on the setup", rules.view({ seat: "host" }).phase === "setup");
+	check("…with the guess timer at 60 s and normal bots (the defaults with others)", rules.view({ seat: "host" }).timer === 60 && rules.view({ seat: "host" }).level === "normal");
+	rules.apply({ action: { timer: 0 }, by: "host" }); // this test moves the clock in big steps
 	check("only the host sets up and deals", typeof rules.apply({ action: { strict: true }, by: "guest" }) === "string" && typeof rules.apply({ action: { start: "new" }, by: "guest" }) === "string");
 	rules.apply({ action: { start: "new" }, by: "host" });
 	const W = word(rules);
@@ -195,14 +197,14 @@ const other = (w, k = 0) => ALLOWED_LIST.filter((g) => g !== w)[k * 97];
 	check("guesses in capitals are taken (as lower case)", said.slice(1).every((x) => x === undefined));
 	const before = rules.view({ seat: "guest" }).you.rows.length;
 	check("a guess sent twice (the same row) is taken once", rules.apply({ action: { guess: { match: v.match, n: 0, word: other(W, 9) } }, by: "guest" }) === undefined && rules.view({ seat: "guest" }).you.rows.length === before);
-	for (let k = 0; k < 40 && rules.view({ seat: "host" }).boards.bot_1.marks.length < 2; k++) {
+	for (let k = 0; k < 120 && rules.view({ seat: "host" }).boards.bot_1.marks.length < 2; k++) {
 		t += 1000;
 		rules.apply({ action: { bot: 1 }, by: "bot_1" });
 	}
 	looks();
 	v = rules.view({ seat: "guest" });
 	check("the guest's view: its own rows with letters and marks", v.you.rows.length === 2 && v.you.rows.every((r) => /^[a-z]{5}$/.test(r.w) && /^[012]{5}$/.test(r.m)));
-	check("…everyone's marks, and no one else's letters", v.boards.host.marks.length === 2 && v.boards.bot_1.marks.length >= 2 && !("rows" in v.boards.host) && Object.values(v.boards).every((b) => b.marks.every((m) => /^[012]{5}$/.test(m))));
+	check("…everyone's marks, and no one else's letters", v.boards.host.marks.length === 2 && v.boards.bot_1.marks.length >= 2 && !("rows" in v.boards.host) && Object.values(v.boards).every((b) => b.marks.every((m) => /^[012]{5}$/.test(m)) && Object.keys(b).every((k) => ["marks", "late", "rowAt", "solved", "done", "ms"].includes(k))));
 	check("a spectator's view: marks only, no rows of its own", rules.view({ seat: null }).you === null);
 	check("the rules' refusals never name the word", said.every((x) => x === undefined || !String(x).includes(W)));
 	// The guest gets it; the host runs out; the bot finishes.
@@ -227,7 +229,7 @@ const other = (w, k = 0) => ALLOWED_LIST.filter((g) => g !== w)[k * 97];
 	check(`no view ever held the word before the end, or another's letters (${leaks.length} leaks)`, !leaks.length, leaks.slice(0, 4).join("; "));
 	v = rules.view({ seat: "guest" });
 	check("over once everyone is done; now every view shows the word", v.phase === "over" && ["host", "guest", "bot_1", null].every((seat) => rules.view({ seat }).answer === W));
-	check("…but still no one else's letters", Object.values(rules.view({ seat: "host" }).boards).every((b) => Object.keys(b).every((k) => ["marks", "solved", "done", "ms"].includes(k))));
+	check("…but still no one else's letters", Object.values(rules.view({ seat: "host" }).boards).every((b) => Object.keys(b).every((k) => ["marks", "late", "rowAt", "solved", "done", "ms"].includes(k))));
 	const r = rules.result();
 	check("a race's result is free-for-all (kindFits ffa), no scores", r.kind === "ffa" && !("scores" in r), JSON.stringify(r));
 	check("the details say the word and each player", r.details[0].value === W.toUpperCase() && r.details.some((d) => d.label === "Ben" && /^3 of 6 · /.test(d.value)), JSON.stringify(r.details));
@@ -243,12 +245,14 @@ const other = (w, k = 0) => ALLOWED_LIST.filter((g) => g !== w)[k * 97];
 }
 
 /** A race of people (who never guess unless told) and bots, with a clock the test moves. */
-function table(people, bots, { seed = 9, host = people[0] ?? "host", strict = false, random = rngFrom(11) } = {}) {
+function table(people, bots, { seed = 9, host = people[0] ?? "host", strict = false, random = rngFrom(11), timer = 0, level = null } = {}) {
 	const clock = { t: 0 };
 	const seats = [...people.map((id) => ({ id, name: id, bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, name: `Bot ${i + 1}`, bot: true }))];
 	const rules = R.race({ host: () => host, now: () => clock.t, random, deck: memDeck() });
 	rules.init({ seats, seed, match: 0 });
 	if (strict) rules.apply({ action: { strict: true }, by: host });
+	rules.apply({ action: { timer }, by: host });
+	if (level) rules.apply({ action: { level }, by: host });
 	return { rules, clock, seats };
 }
 /** Poll the bots as the platform does (0.6–1.1 s apart) until the race ends or `until` says. */
@@ -319,7 +323,7 @@ console.log("\nleaving");
 	const W = word(rules);
 	rules.apply({ action: { guess: { match: 1, n: 0, word: W } }, by: "me" });
 	const r = rules.result();
-	check("…the race is the one player's, and its result still ffa (not co-op)", r?.kind === "ffa" && JSON.stringify(r.ranking) === '[["me"]]', JSON.stringify(r));
+	check("…the race is the one player's, and its result still ffa (not co-op), titled THE OTHERS LEFT (not YOU WIN)", r?.kind === "ffa" && JSON.stringify(r.ranking) === '[["me"]]' && r.title === "THE OTHERS LEFT", JSON.stringify(r));
 }
 {
 	// Leaving mid-race: nobody waits on the leaver.
@@ -339,6 +343,7 @@ console.log("\nleaving");
 	all.apply({ action: { start: "new" }, by: "a" });
 	for (const id of ["a", "b", "bot_1"]) all.leave({ seat: id });
 	check("everyone gone: the race ends, NOBODY GOT it", all.view({ seat: null }).phase === "over" && /^NOBODY GOT [A-Z]{5}$/.test(all.result().title));
+	check("leave once it is over changes nothing", all.leave({ seat: "a" }) === false);
 	const b = table(["me"], 1).rules;
 	b.apply({ action: { start: "new" }, by: "me" });
 	b.leave({ seat: "bot_1" });
@@ -347,7 +352,7 @@ console.log("\nleaving");
 
 console.log("\nthe heir");
 {
-	// The heir's clock: the time between the copy and the takeover counts, at most ten minutes.
+	// The heir's clock: the time between the copy and the takeover counts, at most two minutes (two phones' clocks).
 	const { rules: a, clock } = table(["me", "you"], 1);
 	a.apply({ action: { start: "new" }, by: "me" });
 	clock.t = 30_000;
@@ -356,19 +361,20 @@ console.log("\nthe heir");
 	const snap = a.snapshot();
 	check("the copy says when it was taken", Number.isFinite(snap.takenAt));
 	const heir = (lag) => {
-		const h = R.race({ host: () => "you", now: () => 7_000_000, deck: memDeck() });
-		h.restore({ snapshot: { ...JSON.parse(JSON.stringify(snap)), takenAt: Date.now() - lag } });
+		const h = R.race({ host: () => "you", now: () => snap.takenAt + lag, deck: memDeck() });
+		h.restore({ snapshot: JSON.parse(JSON.stringify(snap)) });
 		return h;
 	};
+	check("the copy is taken on the injected clock", snap.takenAt === 30_000);
 	const e3 = heir(3000).snapshot().elapsed;
-	check(`a takeover 3 s after the copy: the clock reads 33 s (${e3})`, Math.abs(e3 - 33_000) < 300);
+	check(`a takeover 3 s after the copy: the clock reads 33 s (${e3})`, e3 === 33_000);
 	const eBig = heir(3_600_000).snapshot().elapsed;
-	check(`an hour-old copy adds at most ten minutes (${eBig})`, Math.abs(eBig - 630_000) < 300);
+	check(`an hour-old copy adds at most two minutes (${eBig})`, eBig === 150_000);
 	const h = heir(0);
 	check("the heir's views are the host's (the word, the rows, the race id)", ["me", "you", null].every((seat) => JSON.stringify(h.view({ seat })) === JSON.stringify(a.view({ seat }))) && ANSWERS[h.snapshot().answer] === W);
 	h.apply({ action: { guess: { match: 1, n: 1, word: W } }, by: "you" });
 	check("…a guess to the heir is marked against the same word", h.view({ seat: "you" }).you.done?.solved === true && h.view({ seat: "you" }).you.done.n === 2);
-	const hc = { t: 7_000_000 };
+	const hc = { t: 30_000 };
 	const h2 = R.race({ host: () => "you", now: () => hc.t, deck: memDeck() });
 	h2.restore({ snapshot: JSON.parse(JSON.stringify(h.snapshot())) });
 	h2.apply({ action: { guess: { match: 1, n: 0, word: W } }, by: "me" });
@@ -389,7 +395,7 @@ console.log("\nthe bots");
 		const cache = {};
 		while (rows.length < ROWS) {
 			const t0 = performance.now();
-			const g = botGuess(rows, rng, cache);
+			const g = botGuess(rows, rng, cache, "sharp");
 			slowest = Math.max(slowest, performance.now() - t0);
 			if (!isWord(g)) {
 				hist[ROWS + 1]++;
@@ -402,13 +408,13 @@ console.log("\nthe bots");
 	}
 	const solved = N - hist[0];
 	const mean = hist.slice(1, ROWS + 1).reduce((a, c, i) => a + c * (i + 1), 0) / solved;
-	check(`a bot finds the word within six ${((100 * solved) / N).toFixed(1)}% of the time (${N} words)`, solved / N >= 0.95);
+	check(`a sharp bot finds the word within six ${((100 * solved) / N).toFixed(1)}% of the time (${N} words)`, solved / N >= 0.95);
 	check(`…in ${mean.toFixed(2)} guesses on average: good, not perfect`, mean >= 3.6 && mean <= 4.4);
 	const slow = hist.slice(5, ROWS + 1).reduce((a, b) => a + b, 0) + hist[0];
 	check(`…and beatable: ${slow} of ${N} take five guesses or more, or miss (${hist.slice(1, ROWS + 1).join(" / ")})`, slow / N >= 0.1);
 	check("a bot only ever guesses words", hist[ROWS + 1] === 0);
 	check(`one bot guess is quick (the slowest ${slowest.toFixed(2)} ms)`, slowest < 20);
-	const firsts = new Set(Array.from({ length: 40 }, (_, k) => botGuess([], rngFrom(k))));
+	const firsts = new Set(Array.from({ length: 40 }, (_, k) => botGuess([], rngFrom(k), {}, "sharp")));
 	check(`its first guess varies (${firsts.size} different in 40 races), from words with common letters`, firsts.size >= 15 && [...firsts].every((w) => openersOf().map((i) => ANSWERS[i]).includes(w)));
 	const c = candidatesOf([{ w: "crane", m: marksOf("crane", "plant") }]);
 	check(`its candidates fit every mark (${c.length} after CRANE on PLANT, PLANT among them)`, c.includes(ANSWERS.indexOf("plant")) && c.every((i) => marksOf("crane", ANSWERS[i]) === marksOf("crane", "plant")));
@@ -420,8 +426,66 @@ console.log("\nthe bots");
 	const res = rules.result();
 	check(`bots only: the race reaches a result (${r.polls} polls)`, rules.view({ seat: null }).phase === "over" && res?.ranking?.flat().length === 3 && res.kind === "ffa", JSON.stringify(res?.ranking));
 	check("a bot never makes a move the rules refuse", r.refused === 0, `${r.refused}`);
-	const times = Object.values(rules.snapshot().done).map((d) => d.ms);
-	check(`bots play at a person's pace (${times.map(R.clock).join(", ")})`, times.every((ms) => ms >= 15_000 && ms <= 200_000), times);
+}
+{
+	// The bots' pace, by level, while a person races them; once every person is done they hurry.
+	for (const level of R.LEVEL_IDS) {
+		const { rules, clock } = table(["me"], 3, { level, seed: 50 });
+		rules.apply({ action: { start: "new" }, by: "me" });
+		const gaps = [];
+		const was = {};
+		let last = { ...rules.snapshot().rowAt };
+		runBots(rules, clock, {
+			until: () => {
+				const at = rules.snapshot().rowAt;
+				for (const id of Object.keys(at)) if (at[id] !== last[id]) gaps.push(at[id] - (last[id] ?? 0));
+				last = { ...at };
+				return Object.keys(rules.snapshot().done).length === 3;
+			},
+		});
+		void was;
+		const [lo, hi] = R.LEVELS[level].think[1];
+		const slowest = Math.max(...gaps);
+		const quickest = Math.min(...gaps);
+		check(`${level} bots think ${(quickest / 1000).toFixed(0)}–${(slowest / 1000).toFixed(0)} s a guess while a person races (their pace ${lo / 1000}–${hi / 1000} s)`, quickest >= Math.min(lo, R.LEVELS[level].think[0][0]) - 1 && slowest <= hi + 1200, gaps);
+	}
+	const { rules, clock } = table(["me"], 2, { seed: 51 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	clock.t = 3000;
+	rules.apply({ action: { guess: { match: 1, n: 0, word: word(rules) } }, by: "me" });
+	const due = rules.snapshot();
+	const t0 = clock.t;
+	runBots(rules, clock);
+	const end = Math.max(...Object.values(rules.snapshot().done).map((d) => d.ms));
+	const rows = Math.max(...Object.values(rules.snapshot().rows).map((r) => r.length));
+	check(`once every person is done the bots hurry: their last ${rows} rows in ${((end - t0) / 1000).toFixed(1)} s, not ${rows * 20}+`, rules.view({ seat: "me" }).phase === "over" && end - t0 <= rows * (R.HURRY[1] + 1200), { end, t0 });
+	void due;
+}
+{
+	// Bot levels: easy about 4.8 guesses, normal about 4.3, sharp about 3.9 (a miss counts 7).
+	const want = { easy: [4.55, 5.15], normal: [4.05, 4.55], sharp: [3.75, 4.15] };
+	for (const level of R.LEVEL_IDS) {
+		const rng = rngFrom(99);
+		let solved = 0;
+		let sum = 0;
+		const N = 800;
+		for (let k = 0; k < N; k++) {
+			const W = ANSWERS[Math.floor(rng() * ANSWERS.length)];
+			const rows = [];
+			const cache = {};
+			while (rows.length < ROWS) {
+				const g = botGuess(rows, rng, cache, level);
+				rows.push({ w: g, m: marksOf(g, W) });
+				if (rows.at(-1).m === "22222") break;
+			}
+			if (rows.at(-1).m === "22222") {
+				solved++;
+				sum += rows.length;
+			}
+		}
+		const avg = (sum + 7 * (N - solved)) / N;
+		check(`${level}: ${avg.toFixed(2)} guesses on average (a miss counts 7), ${((100 * solved) / N).toFixed(1)}% found within six (${N} words)`, avg >= want[level][0] && avg <= want[level][1] && solved / N >= 0.8);
+	}
 }
 {
 	// The worst poll: eight bots, all due at once, on every row.
@@ -466,18 +530,25 @@ console.log("\nthe setup only the first time, the deck");
 	check("…and it joins this device's deck", deck.size === 1 && deck.seen().has(rules.snapshot().answer));
 	rules.apply({ action: { guess: { match: first.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
-	check("at the end, the next game is this one's rule and a new word", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new" }));
+	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, level: "normal", dailyPlayed: true }), JSON.stringify(rules.nextGame()));
+	check("…so CHANGE does not offer today's word again", typeof rules.setNext({ word: "daily" }) === "string");
 	rules.init({ seats, seed: 31, match: 1 });
 	let v = rules.view({ seat: "me" });
 	check("PLAY AGAIN deals at once, the same rule, a new word and race", v.phase === "play" && v.strict === true && v.daily === null && v.match === first.match + 1 && v.race !== first.race && deck.size === 2);
 	rules.apply({ action: { guess: { match: v.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
-	check("CHANGE refuses what is not a choice", typeof rules.setNext({ strict: "yes" }) === "string" && typeof rules.setNext({ word: "old" }) === "string");
-	rules.setNext({ strict: false, word: "daily" });
-	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "daily" }));
+	check("CHANGE refuses what is not a choice", typeof rules.setNext({ strict: "yes" }) === "string" && typeof rules.setNext({ word: "old" }) === "string" && typeof rules.setNext({ timer: 30 }) === "string" && typeof rules.setNext({ level: "hard" }) === "string");
+	rules.setNext({ strict: false, timer: 120, level: "sharp" });
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, level: "sharp", dailyPlayed: true }));
 	rules.init({ seats, seed: 32, match: 2 });
 	v = rules.view({ seat: "me" });
-	check("…and PLAY AGAIN deals it", v.phase === "play" && v.strict === false && v.daily !== null);
+	check("…and PLAY AGAIN deals it", v.phase === "play" && v.strict === false && v.daily === null && v.timer === 120 && v.level === "sharp");
+	const other2 = R.race({ host: () => "me", now: () => 0, deck: memDeck() });
+	other2.init({ seats, seed: 34, match: 0 });
+	other2.apply({ action: { start: "new" }, by: "me" });
+	other2.apply({ action: { guess: { match: 1, n: 0, word: word(other2) } }, by: "me" });
+	other2.leave({ seat: "bot_1" });
+	check("a run that has not played today's word may pick it next", other2.nextGame().dailyPlayed === false && other2.setNext({ word: "daily" }) === undefined);
 	const fresh = R.race({ host: () => "me", now: () => 0, last: () => ({ strict: true }) });
 	fresh.init({ seats, seed: 33, match: 0 });
 	check("a fresh mount opens on the setup again, with the phone's last choice", fresh.view({ seat: "me" }).phase === "setup" && fresh.view({ seat: "me" }).strict === true);
@@ -511,6 +582,86 @@ console.log("\nthe setup only the first time, the deck");
 	}
 	check(`PLAY AGAIN ${ANSWERS.length} times on one device: every word once before any repeats`, twice === 0 && dealt.size === ANSWERS.length, `${twice} twice, ${dealt.size}`);
 	check("…then the deck starts again", deck.size === 1);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe guess timer");
+{
+	const { rules, clock } = table(["me", "you"], 1, { timer: 60, seed: 60 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	const W = word(rules);
+	clock.t = 30_000;
+	rules.apply({ action: { guess: { match: 1, n: 0, word: other(W) } }, by: "me" });
+	clock.t = 60_500;
+	rules.apply({ action: { lapse: 1 }, by: "me" });
+	check("60 s per guess: at 60.5 s (inside the grace) nobody has lost a row yet", rules.view({ seat: "you" }).you.rows.length === 0);
+	clock.t = 61_200;
+	rules.apply({ action: { lapse: 1 }, by: "me" });
+	let v = rules.view({ seat: "you" });
+	check("…past it, the one who has not guessed loses a row: blank, every mark out, shown as timed out", v.you.rows.length === 1 && v.you.rows[0].w === "" && v.you.rows[0].m === "00000" && v.you.rows[0].late === true && JSON.stringify(rules.view({ seat: "me" }).boards.you.late) === "[0]");
+	check("…its time is the deadline, and the next row's time starts there", rules.view({ seat: "me" }).boards.you.rowAt === 60_000);
+	check("…the one who guessed at 30 s has until 90 s", rules.view({ seat: "me" }).you.rows.length === 1);
+	check("a guess for the lost row is taken as sent already (nothing changes)", rules.apply({ action: { guess: { match: 1, n: 0, word: "crane" } }, by: "you" }) === undefined && rules.view({ seat: "you" }).you.rows.length === 1);
+	rules.apply({ action: { guess: { match: 1, n: 1, word: other(W, 3) } }, by: "you" });
+	check("…and the next row is guessed as usual", rules.view({ seat: "you" }).you.rows.length === 2 && rules.view({ seat: "you" }).you.rows[1].w !== "");
+	clock.t = 10 * 60_000;
+	rules.apply({ action: { lapse: 1 }, by: "you" });
+	v = rules.view({ seat: "me" });
+	check("a wanderer: every row used up by the timer, done, and the race does not wait on them", v.you.done?.solved === false && v.you.rows.length === ROWS && rules.view({ seat: "you" }).you.done?.solved === false);
+	check("…a strict guess ignores a timed-out row", R.strictMiss([{ w: "", m: "00000", late: true }], "crane") === null);
+	runBots(rules, clock);
+	check("…the bot, never timed, hurries and the race ends", rules.view({ seat: "me" }).phase === "over");
+	const alone = table(["me"], 0, { timer: 60 }).rules;
+	alone.apply({ action: { start: "new" }, by: "me" });
+	check("alone the timer is never in force", alone.view({ seat: "me" }).timer === 0);
+	const off = table(["me", "you"], 0, { timer: 0 });
+	off.rules.apply({ action: { start: "new" }, by: "me" });
+	off.clock.t = 3_600_000;
+	off.rules.apply({ action: { lapse: 1 }, by: "me" });
+	check("OFF: an hour without a guess loses nothing", off.rules.view({ seat: "me" }).you.rows.length === 0);
+	// The heir keeps the timer: rowAt is race time, the clock restored with the gap.
+	const t2 = table(["me", "you"], 0, { timer: 60, seed: 61 });
+	t2.rules.apply({ action: { start: "new" }, by: "me" });
+	t2.clock.t = 50_000;
+	const snap = t2.rules.snapshot();
+	const hc = { t: snap.takenAt + 5000 };
+	const h = R.race({ host: () => "you", now: () => hc.t, deck: memDeck() });
+	h.restore({ snapshot: snap });
+	h.apply({ action: { lapse: 1 }, by: "you" });
+	check("the heir: 55 s into the race, nobody has lost a row", h.view({ seat: "me" }).you.rows.length === 0);
+	hc.t += 7000;
+	h.apply({ action: { lapse: 1 }, by: "you" });
+	check("…at 62 s both have", h.view({ seat: "me" }).you.rows.length === 1 && h.view({ seat: "you" }).you.rows.length === 1);
+}
+
+console.log("\nevery phone's deck");
+{
+	// The host skips the words any seat's phone has been dealt.
+	const hostDeck = memDeck();
+	const guestSeen = new Set(ANSWERS.map((_, i) => i).filter((i) => i % 2 === 0)); // the guest has had every other word
+	const rules = R.race({ host: () => "me", now: () => 0, deck: hostDeck });
+	const seats = [{ id: "me", bot: false }, { id: "you", bot: false }];
+	rules.init({ seats, seed: 70, match: 0 });
+	check("a phone sends its deck (any phase)", rules.apply({ action: { deck: deckTo(guestSeen) }, by: "you" }) === undefined);
+	check("…a deck from another list, or too big, is refused", typeof rules.apply({ action: { deck: { id: "x", bits: "" } }, by: "you" }) === "string" && typeof rules.apply({ action: { deck: { id: LIST_ID, bits: "A".repeat(5000) } }, by: "you" }) === "string");
+	let bad = 0;
+	for (let k = 1; k <= 30; k++) {
+		if (k > 1) rules.init({ seats, seed: 70, match: k - 1 });
+		else rules.apply({ action: { start: "new" }, by: "me" });
+		const i = rules.snapshot().answer;
+		if (guestSeen.has(i)) bad++;
+		guestSeen.add(i); // the guest's phone keeps it too, at the end
+		rules.apply({ action: { guess: { match: k, n: 0, word: ANSWERS[i] } }, by: "me" });
+		rules.apply({ action: { guess: { match: k, n: 0, word: ANSWERS[i] } }, by: "you" });
+	}
+	check("30 new words: none the guest's phone was dealt before", bad === 0, `${bad}`);
+	// When the table has had every word, the host's own deck decides.
+	const full = deckTo(new Set(ANSWERS.map((_, i) => i)));
+	const r2 = R.race({ host: () => "me", now: () => 0, deck: memDeck([3, 4, 5]) });
+	r2.init({ seats, seed: 71, match: 0 });
+	r2.apply({ action: { deck: full }, by: "you" });
+	r2.apply({ action: { start: "new" }, by: "me" });
+	check("a guest who has had them all: the host's deck deals (one the host has not had)", ![3, 4, 5].includes(r2.snapshot().answer));
 }
 
 console.log("\nthe clock");

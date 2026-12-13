@@ -14,8 +14,9 @@
 // round trip for its marks, and the host's phone — and the heir's copy,
 // which takes over if the host goes — hold everything, as in every game
 // here (the trusted host). Marking on each phone would need the word, or
-// something that gives it away: with 2,511 answers a hash of the word is
-// found by trying them all.
+// something that gives it away: with about 2,500 answers a hash of the word
+// is found by trying them all. Today's word is the exception: every phone
+// can work it out from the date (dailyIndex), which is fine among friends.
 
 (() => {
 	const W = globalThis.fiveLettersWords;
@@ -93,6 +94,7 @@
 	function strictMiss(rows, word) {
 		const nth = ["1st", "2nd", "3rd", "4th", "5th"];
 		for (const { w, m } of rows) {
+			if (!w) continue; // a row lost to the timer found nothing
 			for (let i = 0; i < LEN; i++) if (m[i] === "2" && word[i] !== w[i]) return `Keep ${w[i].toUpperCase()} in the ${nth[i]} place`;
 			const need = {};
 			for (let i = 0; i < LEN; i++) if (m[i] !== "0") need[w[i]] = (need[w[i]] ?? 0) + 1;
@@ -220,17 +222,27 @@
 	// candidates), and guesses one of them: most often the one that would
 	// split the rest into the most, and the smallest, groups by the marks it
 	// would get back (entropy), measured on a sample so one guess costs a
-	// few milliseconds; sometimes the second or third best; a third of the
-	// time a hunch, any candidate at all; and early on, two guesses in five a
-	// slip, as if it forgot its near marks — so it is good, and beatable.
-	// Its first guess is one of the answers with the most common letters, a
-	// different one each race. test-five-letters.mjs holds its numbers: in
-	// six nearly always, near four on average.
+	// few milliseconds; sometimes the second or third best; some of the time
+	// a hunch, any candidate at all; and some of the time a slip, as if it
+	// forgot its near marks. How often, and how long it thinks, is its level
+	// (the host's setting): a sharp bot is good, a normal one about a casual
+	// player, an easy one slower and looser still. Its first guess is one of
+	// the answers with the most common letters, a different one each race.
+	// test-five-letters.mjs holds each level's numbers.
 
 	const PROBES = 36; // candidates weighed per guess, at most
 	const AGAINST = 240; // candidates each is weighed against, at most
-	const HUNCH = 0.35;
-	const SLIP = 0.4;
+	/**
+	 * hunch: a guess is any candidate; slip: a guess forgets the near marks,
+	 * on rows before `slipUntil`; stray: a guess keeps only the letters in
+	 * place; wild: the first guess is any answer, not a good opener; think: ms before a guess (first, then each next).
+	 */
+	const LEVELS = {
+		easy: { hunch: 1, slip: 0.75, slipUntil: 5, stray: 0.6, wild: 1, think: [[20000, 45000], [20000, 45000]] },
+		normal: { hunch: 0.8, slip: 0.6, slipUntil: 4, stray: 0.12, wild: 0.6, think: [[20000, 45000], [20000, 45000]] },
+		sharp: { hunch: 0.35, slip: 0.4, slipUntil: 3, stray: 0, wild: 0, think: [[7000, 14000], [12000, 26000]] },
+	};
+	const LEVEL_IDS = ["easy", "normal", "sharp"];
 	let openers = null;
 	/** The 120 answers whose letters (each once) are commonest in the answers, in their places too. */
 	function openersOf() {
@@ -281,14 +293,15 @@
 	/**
 	 * The answers a player who forgot every near mark would still try: the
 	 * homes in their places, no letter that was out (and not found elsewhere
-	 * in its row). A bot's slip.
+	 * in its row). A bot's slip; `homesOnly`, a stray: only the letters in
+	 * place kept.
 	 */
-	function looseOf(rows) {
+	function looseOf(rows, homesOnly = false) {
 		return ANSWERS.filter((w) =>
 			rows.every(({ w: g, m }) => {
 				for (let i = 0; i < LEN; i++) {
 					if (m[i] === "2" && w[i] !== g[i]) return false;
-					if (m[i] === "0" && w.includes(g[i]) && ![...g].some((c, j) => c === g[i] && m[j] !== "0")) return false;
+					if (!homesOnly && m[i] === "0" && w.includes(g[i]) && ![...g].some((c, j) => c === g[i] && m[j] !== "0")) return false;
 				}
 				return true;
 			}),
@@ -323,9 +336,12 @@
 	/**
 	 * A bot's next guess, given its rows so far: a word. `cache`: { k, list }
 	 * (its candidates after k rows), kept between calls and updated here.
+	 * `level`: one of LEVELS.
 	 */
-	function botGuess(rows, random = Math.random, cache = {}) {
+	function botGuess(rows, random = Math.random, cache = {}, level = "normal") {
+		const L = LEVELS[level] ?? LEVELS.normal;
 		if (!rows.length) {
+			if (random() < L.wild) return ANSWERS[Math.floor(random() * ANSWERS.length)];
 			const o = openersOf();
 			return ANSWERS[o[Math.floor(random() * o.length)]];
 		}
@@ -333,11 +349,15 @@
 		cache.list = list;
 		cache.k = rows.length;
 		if (!list.length) return ANSWERS[0]; // cannot happen: the answer always fits its own marks
-		if (rows.length <= 3 && list.length > 2 && random() < SLIP) {
+		if (list.length > 2 && random() < L.stray) {
+			const loose = looseOf(rows, true);
+			return loose[Math.floor(random() * loose.length)];
+		}
+		if (rows.length < L.slipUntil && list.length > 2 && random() < L.slip) {
 			const loose = looseOf(rows);
 			return loose[Math.floor(random() * loose.length)];
 		}
-		if (list.length <= 2 || random() < HUNCH) return ANSWERS[list[Math.floor(random() * list.length)]];
+		if (list.length <= 2 || random() < L.hunch) return ANSWERS[list[Math.floor(random() * list.length)]];
 		const A = answerCodes();
 		const against = sample(list, AGAINST, random);
 		const scored = sample(list, PROBES, random)
@@ -350,14 +370,18 @@
 
 	// ------------------------------------------------------------ the race
 
-	/** Bots think this long before a guess (ms, a range): read the marks, think, type. */
-	const BOT_FIRST = [7000, 14000];
-	const BOT_NEXT = [12000, 26000];
+	/** Once every person is done, a bot still on its rows guesses this soon (ms, a range): nobody waits on bots. */
+	const HURRY = [1000, 2000];
 	/** The most bots one poll plays, so a poll stays short whatever the table. */
 	const BOTS_A_POLL = 3;
-	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken. */
-	const TAKEOVER_MAX_MS = 10 * 60_000;
+	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken (clocks on two phones differ). */
+	const TAKEOVER_MAX_MS = 2 * 60_000;
 	const WORDS = ["new", "daily"];
+	/** The guess timer's choices (seconds a guess; 0 off), and how long past it a guess sent in time may still arrive. */
+	const TIMERS = [0, 60, 120];
+	const TIMER_GRACE_MS = 1000;
+	/** A row lost to the timer: no letters, every mark out. */
+	const LATE = { w: "", m: "00000", late: true };
 
 	/** A row's worth, for the places of those who did not get the word: homes count 2, nears 1; their best row. */
 	const best = (rows) => rows.reduce((b, { m }) => Math.max(b, [...m].reduce((a, d) => a + Number(d), 0)), 0);
@@ -395,37 +419,75 @@
 	 * The managed rules. `host()`: the host's id (the setup is theirs).
 	 * `deck`: this device's dealt words — { seen() → Set of indices,
 	 * mark(index, fresh) } (the page keeps it in storage). `last()`: the
-	 * host's last choices, for a first game's setup.
+	 * host's last choices, for a first game's setup. `now()`: the wall
+	 * clock (every time here is one: race times, the guess timer, the heir's
+	 * gap).
 	 */
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, deck = null, last = () => null } = {}) {
 		let s = null;
 		const caches = new Map(); // bot id → its candidates (botGuess), not in the snapshot
+		const optsOf = (o) => ({
+			strict: o?.strict === true,
+			word: o?.word === "daily" ? "daily" : "new",
+			timer: TIMERS.includes(o?.timer) ? o.timer : 60,
+			level: LEVEL_IDS.includes(o?.level) ? o.level : "normal",
+		});
+		const word = () => ANSWERS[s.answer];
+		const gone = (id) => !!s.left?.[id];
+		const people = () => s.players.filter((id) => !s.bots.includes(id));
+		/** Every person is done (or gone): the bots still on their rows hurry. */
+		const peopleDone = () => people().every((id) => gone(id) || s.done[id]);
+		/** When a bot guesses next, from `from`: its level's pace, or at once (HURRY) when nobody is left to race it. */
 		const think = (from, first) => {
-			const [a, b] = first ? BOT_FIRST : BOT_NEXT;
+			const [a, b] = peopleDone() ? HURRY : (LEVELS[s.level] ?? LEVELS.normal).think[first ? 0 : 1];
 			return from + a + random() * (b - a);
 		};
-		const optsOf = (o) => ({ strict: o?.strict === true, word: o?.word === "daily" ? "daily" : "new" });
-		const word = () => ANSWERS[s.answer];
+		const hurry = () => {
+			if (s.phase !== "play" || !peopleDone()) return;
+			const t = now();
+			for (const id of s.bots) if (!gone(id) && !s.done[id]) s.due[id] = Math.min(s.due[id] ?? Infinity, think(t, false));
+		};
+		/** The guess timer in force (ms; 0 off): never alone. */
+		const timerMs = () => ((s.seated ?? s.players.length) > 1 ? (s.timer ?? 0) * 1000 : 0);
+		const elapsed = () => now() - s.startedAt;
+		const today_ = () => today(new Date(now()));
 
-		/** Deal the word: "daily" (today's) or "new" (from the run's seed and this device's deck). */
+		/** Every seat's dealt words, as the host knows them (its own deck and those the phones sent). */
+		function seenBy() {
+			let own = new Set();
+			try {
+				own = deck?.seen() ?? own;
+			} catch {}
+			const all = new Set(own);
+			for (const id of s.players) for (const i of deckFrom(s.decks?.[id])) all.add(i);
+			return { own, all };
+		}
+
+		/** Deal the word: "daily" (today's) or "new" (from the run's seed, skipping every seat's dealt words). */
 		function start(how) {
-			const date = today(new Date(now()));
+			const date = today_();
 			const daily = how === "daily";
 			let index;
 			let fresh = false;
-			if (daily) index = dailyIndex(date);
-			else {
+			if (daily) {
+				index = dailyIndex(date);
+				s.playedDaily = date;
+			} else {
 				const key = s.seed != null ? seedKey(s.seed, s.match + 1) : `five-letters:random:${(random() * 2 ** 32) >>> 0}`;
-				let seen = new Set();
-				try {
-					seen = deck?.seen() ?? seen;
-				} catch {}
-				({ index, fresh } = drawNew(key, seen, s.answer ?? -1));
+				const { own, all } = seenBy();
+				// Words none of the table has been dealt; when there are none, words the host has not.
+				({ index, fresh } = drawNew(key, all, s.answer ?? -1));
+				if (fresh) ({ index, fresh } = drawNew(key, own, s.answer ?? -1));
 			}
-			// Dealt on this device: not dealt here again until the deck is spent (today's word too).
+			// Dealt: not dealt again on the host's device, nor (as far as the host knows) on anyone's.
 			try {
 				deck?.mark(index, fresh);
 			} catch {}
+			for (const id of Object.keys(s.decks ?? {})) {
+				const d = deckFrom(s.decks[id]);
+				d.add(index);
+				s.decks[id] = deckTo(d);
+			}
 			caches.clear();
 			Object.assign(s, {
 				match: s.match + 1,
@@ -434,6 +496,7 @@
 				daily: daily ? date : null,
 				answer: index,
 				rows: Object.fromEntries(s.players.map((id) => [id, []])),
+				rowAt: Object.fromEntries(s.players.map((id) => [id, 0])),
 				done: {},
 				next: null,
 				startedAt: now(),
@@ -441,22 +504,37 @@
 			s.due = Object.fromEntries(s.bots.map((id) => [id, think(s.startedAt, true)]));
 		}
 
-		const gone = (id) => !!s.left?.[id];
 		/** Everyone has the word, is out of rows, or has left: the race is over. */
 		const settle = () => {
 			if (s.phase === "play" && s.players.every((id) => gone(id) || s.done[id])) s.phase = "over";
 		};
 
-		/** Put a guess down for `id` (checked already): marked, and done on the word or the last row. */
-		function put(id, w) {
-			const m = marksOf(w, word());
+		/** Put a row down for `id` (checked already) at `at` ms into the race: marked, and done on the word or the last row. */
+		function put(id, w, at = Math.max(0, Math.round(elapsed()))) {
+			const row = w ? { w, m: marksOf(w, word()) } : { ...LATE };
 			const rows = s.rows[id];
-			rows.push({ w, m });
-			const ms = Math.max(0, Math.round(now() - s.startedAt));
-			if (m === "22222") s.done[id] = { solved: true, n: rows.length, ms };
-			else if (rows.length >= ROWS) s.done[id] = { solved: false, n: rows.length, ms };
+			rows.push(row);
+			s.rowAt[id] = at;
+			if (row.m === "22222") s.done[id] = { solved: true, n: rows.length, ms: at };
+			else if (rows.length >= ROWS) s.done[id] = { solved: false, n: rows.length, ms: at };
 			settle();
-			return m;
+			hurry();
+			return row.m;
+		}
+
+		/**
+		 * The guess timer: a person whose guess is more than the timer (and a
+		 * moment's grace) past their last row, or the deal, loses that row —
+		 * a blank, every mark out — and the next row's time starts. Wall
+		 * clock: whoever holds the race, and any phone's prompt, settles it.
+		 */
+		function lapse() {
+			const T = timerMs();
+			if (!T || s.phase !== "play") return;
+			const t = elapsed();
+			for (const id of people()) {
+				while (!gone(id) && !s.done[id] && t - (s.rowAt[id] ?? 0) >= T + TIMER_GRACE_MS) put(id, "", (s.rowAt[id] ?? 0) + T);
+			}
 		}
 
 		return {
@@ -464,7 +542,7 @@
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new" }) : last();
+					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer, level: prev.level }) : last();
 				} catch {}
 				const o = optsOf(saved);
 				s = {
@@ -473,10 +551,15 @@
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					strict: o.strict,
+					timer: o.timer, // seconds a guess (TIMERS); in force only with others
+					level: o.level, // the bots' (LEVELS)
 					next: null, // the next game's choices, picked at the end
 					daily: null,
+					playedDaily: prev?.playedDaily ?? null, // today's word was played in this run: not offered again today
 					answer: prev?.answer ?? null, // an index into ANSWERS: never in a view before the end
-					rows: {}, // id → [{ w, m }]
+					decks: { ...(prev?.decks ?? {}) }, // id → { id, bits }: each phone's dealt words, as it sent them
+					rows: {}, // id → [{ w, m, late? }]
+					rowAt: {}, // id → ms into the race its current row began (the guess timer)
 					done: {}, // id → { solved, n, ms }
 					left: {}, // id → true: left the party
 					players: seats.map((p) => p.id),
@@ -486,15 +569,28 @@
 					startedAt: 0,
 					due: {},
 				};
-				if (prev && (match ?? 0) > 0) start(o.word);
+				if (prev && (match ?? 0) > 0) start(o.word === "daily" && s.playedDaily === today_() ? "new" : o.word);
 			},
 
 			apply({ action, by }) {
 				const a = action ?? {};
-				if (s.phase === "setup" && !a.start && "strict" in a) {
+				lapse();
+				if (a.deck) {
+					// A phone's dealt words, so the host deals none of them to the table.
+					if (!s.players.includes(by) || s.bots.includes(by)) return "not seated";
+					const d = a.deck;
+					if (!d || d.id !== LIST_ID || typeof d.bits !== "string" || d.bits.length > 2048) return "not a deck";
+					s.decks[by] = { id: d.id, bits: d.bits };
+					return;
+				}
+				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a || "level" in a)) {
 					if (by !== host()) return "only the host sets up";
-					if (typeof a.strict !== "boolean") return "no such setting";
-					s.strict = a.strict;
+					if ("strict" in a && typeof a.strict !== "boolean") return "no such setting";
+					if ("timer" in a && !TIMERS.includes(a.timer)) return "no such timer";
+					if ("level" in a && !LEVEL_IDS.includes(a.level)) return "no such level";
+					if ("strict" in a) s.strict = a.strict;
+					if ("timer" in a) s.timer = a.timer;
+					if ("level" in a) s.level = a.level;
 					return;
 				}
 				if (a.start) {
@@ -504,6 +600,7 @@
 					start(a.start);
 					return;
 				}
+				if (a.lapse) return; // a phone saw a timer run out: lapse() above settled it
 				if (a.guess) {
 					const { match, n, word: w } = a.guess;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
@@ -534,7 +631,7 @@
 						if (played >= BOTS_A_POLL || s.phase !== "play") break;
 						const cache = caches.get(id) ?? {};
 						caches.set(id, cache);
-						put(id, botGuess(s.rows[id], random, cache));
+						put(id, botGuess(s.rows[id], random, cache, s.level));
 						played++;
 						s.due[id] = think(t, false);
 					}
@@ -546,6 +643,8 @@
 			/**
 			 * What `seat` sees: its own rows, letters and marks; everyone's
 			 * marks, never their letters; the word only once the race is over.
+			 * `rowAt`: when each seat's current row began (ms into the race),
+			 * for the guess timer's count.
 			 */
 			view({ seat }) {
 				const mine = s.players.includes(seat) ? s.rows[seat] ?? [] : null;
@@ -555,12 +654,19 @@
 					race: s.race,
 					phase: s.phase,
 					strict: s.strict,
+					timer: (s.seated ?? s.players.length) > 1 ? s.timer : 0,
+					level: s.level,
+					bots: s.bots.length,
 					daily: s.daily,
 					players: [...s.players],
 					left: { ...s.left },
-					you: mine ? { rows: mine.map(({ w, m }) => ({ w, m })), done: s.done[seat] ?? null } : null,
+					you: mine ? { rows: mine.map((r) => ({ w: r.w, m: r.m, ...(r.late ? { late: true } : {}) })), done: s.done[seat] ?? null } : null,
 					boards: Object.fromEntries(
-						s.players.map((id) => [id, { marks: (s.rows[id] ?? []).map((r) => r.m), solved: !!s.done[id]?.solved, done: !!s.done[id], ...(over && s.done[id] ? { ms: s.done[id].ms } : {}) }]),
+						s.players.map((id) => {
+							const rows = s.rows[id] ?? [];
+							const late = rows.flatMap((r, i) => (r.late ? [i] : []));
+							return [id, { marks: rows.map((r) => r.m), late, rowAt: s.rowAt?.[id] ?? 0, solved: !!s.done[id]?.solved, done: !!s.done[id], ...(over && s.done[id] ? { ms: s.done[id].ms } : {}) }];
+						}),
 					),
 					answer: over && s.answer != null ? word() : null,
 				};
@@ -602,22 +708,29 @@
 				if (s.daily) details.push({ label: "Today's word", value: s.daily });
 				if (s.strict) details.push({ label: "Rule", value: "use your hints" });
 				for (const id of ranking.flat()) if (details.length < 8) details.push({ label: (s.names?.[id] || "Player").slice(0, 32), value: line(id) });
-				if ((s.seated ?? s.players.length) === 1) {
+				const seated = s.seated ?? s.players.length;
+				if (seated === 1) {
 					const d = s.done[s.players[0]];
 					return { kind: "coop", ranking, facts, seatFacts, details, title: d?.solved ? `GOT IT IN ${d.n} · ${clock(d.ms)}` : `IT WAS ${W}` };
 				}
-				return { kind: "ffa", ranking, facts, seatFacts, details, ...(ranking.flat().some((id) => s.done[id]?.solved) ? {} : { title: `NOBODY GOT ${W}` }) };
+				// Everyone else left (in the setup, or in the race): no one was beaten.
+				const stayed = s.players.filter((id) => !gone(id));
+				const title = stayed.length === 1 ? "THE OTHERS LEFT" : ranking.flat().some((id) => s.done[id]?.solved) ? null : `NOBODY GOT ${W}`;
+				return { kind: "ffa", ranking, facts, seatFacts, details, ...(title ? { title } : {}) };
 			},
 
-			snapshot: () => JSON.parse(JSON.stringify({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt, takenAt: Date.now() })),
+			snapshot: () => JSON.parse(JSON.stringify({ ...s, due: {}, startedAt: 0, elapsed: now() - s.startedAt, takenAt: now() })),
 			restore({ snapshot }) {
 				const t = now();
-				// Race times are the wall clock's: the time since the copy was taken counts too (capped).
-				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, Date.now() - snapshot.takenAt)) : 0;
+				// Race times are the wall clock's: the time since the copy was taken counts too, at most
+				// TAKEOVER_MAX_MS (the heir's clock is another phone's).
+				const since = Number.isFinite(snapshot.takenAt) ? Math.max(0, Math.min(TAKEOVER_MAX_MS, t - snapshot.takenAt)) : 0;
 				s = { ...JSON.parse(JSON.stringify(snapshot)), startedAt: t - (snapshot.elapsed ?? 0) - since };
 				delete s.elapsed;
 				delete s.takenAt;
 				s.left ??= {};
+				s.decks ??= {};
+				s.rowAt ??= {};
 				caches.clear();
 				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, think(t, false)])) : {};
 			},
@@ -627,7 +740,7 @@
 			 * everyone who stayed), a bot no longer polled; nobody waits on them.
 			 */
 			leave({ seat }) {
-				if (!s.players.includes(seat) || s.left?.[seat]) return false;
+				if (!s.players.includes(seat) || s.left?.[seat] || s.phase === "over") return false;
 				if (s.phase === "setup") {
 					s.players = s.players.filter((id) => id !== seat);
 					s.bots = s.bots.filter((id) => id !== seat);
@@ -635,24 +748,32 @@
 				}
 				s.left = { ...(s.left ?? {}), [seat]: true };
 				settle();
+				hurry();
 				return true;
 			},
 
-			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
-			nextGame: () => optsOf(s.next ?? { strict: s.strict, word: "new" }),
+			/**
+			 * Not a rule: the next game's choices, for the host's page to offer
+			 * at the end ("Next game: … · CHANGE"); `dailyPlayed`: today's word
+			 * was dealt in this run already, so it is not offered again today.
+			 */
+			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, level: s.level }), dailyPlayed: s.playedDaily === today_() }),
 			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules). */
-			setNext({ strict, word: w } = {}) {
+			setNext({ strict, word: w, timer, level } = {}) {
 				if (s.phase !== "over") return "only once the game is over";
 				if (strict != null && typeof strict !== "boolean") return "no such setting";
 				if (w != null && !WORDS.includes(w)) return "today's word or a new one";
-				const n = optsOf(s.next ?? { strict: s.strict, word: "new" });
-				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}) });
+				if (w === "daily" && s.playedDaily === today_()) return "today's word was played already";
+				if (timer != null && !TIMERS.includes(timer)) return "no such timer";
+				if (level != null && !LEVEL_IDS.includes(level)) return "no such level";
+				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, level: s.level });
+				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}), ...(level != null ? { level } : {}) });
 			},
 		};
 	}
 
 	globalThis.fiveLettersRules = {
-		ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, LEN, ROWS, BOT_FIRST, BOT_NEXT, BOTS_A_POLL, PROBES, AGAINST, HUNCH, TAKEOVER_MAX_MS,
+		ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, LEN, ROWS, LEVELS, LEVEL_IDS, BOTS_A_POLL, PROBES, AGAINST, TAKEOVER_MAX_MS, TIMERS, TIMER_GRACE_MS, HURRY,
 		marksOf, codesOf, patternOf, patternText, isWord, strictMiss, rngFrom, hashString, today, clock,
 		dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
 	};

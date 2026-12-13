@@ -18,7 +18,7 @@ special: it is registered exactly as anyone's repository would be
 | Snakes & Ladders | [`snakes-and-ladders/`](snakes-and-ladders) | v2, managed | a fresh board dealt from the seed and checked fair each game, the die rolled on the host from state that travels to the heir, moves animated without holding anyone up; host settings: exactly 100 or bounce back, a balanced board or more snakes or more ladders (each tuned to its own length) |
 | Ludo | [`ludo/`](ludo) | v2, managed | a board game with a die: a seeded die whose state rides in the snapshot (an heir rolls on), a host's setup the first time and a 'Next game · CHANGE' at the end (board, teams and house rules: a capture rolls again, out on a 6 or a 1 too, three 6s, four tokens or two), a bot's whole turn as one move with an event log every phone plays through, a `"teams"` result |
 | Pairs | [`pairs/`](pairs) | v2, managed | a memory game on one shared board, turn-based: a pair keeps the turn, a miss passes it; only the faces that are up ever leave the host; bots that remember what they saw, imperfectly (easy / normal / sharp), and wait while a miss is on show; a `leave` hook that passes a turn on when its player goes; cards turned in 3D the way they were pushed; host settings the first time only: 4×4 / 4×6 / 6×6 and animals, food or shapes |
-| Five Letters | [`five-letters/`](five-letters) | v2, managed | a secret kept on the host: a guess goes to the host, which marks it, so each phone's view holds its own rows, everyone's marks (never their letters) and the word only at the end; a same-word race and a word of the day, words dealt from each device's own deck so none repeats until all have been; bots that keep the words fitting every mark and pick by entropy on a sample (a few ms a guess), at a person's pace; host settings the first time only: any word / use your hints |
+| Five Letters | [`five-letters/`](five-letters) | v2, managed | a secret kept on the host: a guess goes to the host, which marks it, so each phone's view holds its own rows, everyone's marks (never their letters) and the word only at the end; a same-word race and a word of the day, words dealt from each device's own deck so none repeats until all have been; bots that keep the words fitting every mark and pick by entropy on a sample (a few ms a guess), easy / normal / sharp, at a person's pace, hurrying once every person is done; a guess timer the game runs itself (no one is "on turn"): a lapsed guess loses its row; host settings the first time only: any word / use your hints, 60 s / 120 s / no timer, the bots' level |
 
 The arcade's SDK v2 is documented in
 [docs/sdk-v2.md](https://github.com/lokeshmohanty/games/blob/main/docs/sdk-v2.md):
@@ -98,7 +98,7 @@ node five-letters/tools/build-words.mjs /tmp/five-letters-sources
 - **Guesses (8,636):** every five-letter word in **ENABLE** (Enhanced North
   American Benchmark LEXicon), which is in the public domain.
   `enable1.txt` from github.com/dolph/dictionary at commit 694bf95.
-- **Answers (2,511):** the common ones among them, chosen by:
+- **Answers (2,485):** the common ones among them, chosen by:
   - **SCOWL** 2020.12.07 (Spell Checker Oriented Word Lists, Kevin
     Atkinson, wordlist.aspell.net): a word at size level 35 or below, or at
     40–50 when Wikipedia uses it 200 times or more; nothing SCOWL lists more
@@ -115,15 +115,39 @@ node five-letters/tools/build-words.mjs /tmp/five-letters-sources
     > about the suitability of this array for any purpose. It is provided
     > "as is" without express or implied warranty.
 
-    (SCOWL's `Copyright` file lists the sources it is built from, each
-    public domain or under a notice like this one.)
+    The levels used (50 and below) are built from public-domain lists
+    (Moby Words II, Brian Kelk's UK word list, Alan Beale's 12Dicts and
+    3esl, the 1990 US census names, the Jargon File), with the likely
+    inflections of their words added from Kevin Atkinson's inflection
+    database, which was made with WordNet 1.6 and so carries Princeton's
+    notice:
+
+    > WordNet 1.6 Copyright 1997 by Princeton University. All rights
+    > reserved.
+    >
+    > THIS SOFTWARE AND DATABASE IS PROVIDED "AS IS" AND PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+    > IMPLIED. BY WAY OF EXAMPLE, BUT NOT LIMITATION, PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES OF MERCHANT-
+    > ABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF THE
+    > LICENSED SOFTWARE, DATABASE OR DOCUMENTATION WILL NOT INFRINGE ANY
+    > THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+
+    The American spellings (`american-words.*`: color, honor, fiber…) come
+    from VarCon (Kevin Atkinson and Benjamin Titze, notices like the one
+    above) over Geoff Kuenning's Ispell lists (a BSD-style notice). The
+    generated `five-letters-words.js` carries SCOWL's whole `Copyright`
+    file — every one of these notices, verbatim — at its top, and the
+    Wikipedia counts' MIT licence beside it, so they ship with the words.
   - **English Wikipedia word counts** (2023-04-13) from
     github.com/IlyaSemenov/wikipedia-word-frequency at commit 798ea90, MIT
     licence (Copyright (c) 2015 Ilya Semenov): a level-35 word is kept when
     used 20 times or more.
   - then no plurals in -s (a word whose stem is a word: cards, boxes,
-    flies, elves), and none of the words in `SKIP` in the build script:
-    offensive, crude, archaic or obscure, a judgement written down there.
+    flies, elves) or irregular plurals (cacti, media, algae; teeth, geese,
+    women), and none of the words in `SKIP` in the build script:
+    offensive, crude, archaic, name-like or obscure, a judgement written
+    down there.
 
 No commercial game's word list was used or compared against.
 
