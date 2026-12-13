@@ -1,6 +1,6 @@
 # web-games
 
-Eleven games for [the arcade](https://www.lokeshmohanty.in/games/) — and the
+Twelve games for [the arcade](https://www.lokeshmohanty.in/games/) — and the
 worked example of a games repository the arcade lists. Nothing here is
 special: it is registered exactly as anyone's repository would be
 (`registry/lokeshmohanty/web-games.json` in
@@ -19,6 +19,7 @@ special: it is registered exactly as anyone's repository would be
 | Ludo | [`ludo/`](ludo) | v2, managed | a board game with a die: a seeded die whose state rides in the snapshot (an heir rolls on), a host's setup the first time and a 'Next game · CHANGE' at the end (board, teams and house rules: a capture rolls again, out on a 6 or a 1 too, three 6s, four tokens or two), a bot's whole turn as one move with an event log every phone plays through, a `"teams"` result |
 | Pairs | [`pairs/`](pairs) | v2, managed | a memory game on one shared board, turn-based: a pair keeps the turn, a miss passes it; only the faces that are up ever leave the host; bots that remember what they saw, imperfectly (easy / normal / sharp), and wait while a miss is on show; a `leave` hook that passes a turn on when its player goes; cards turned in 3D the way they were pushed; host settings the first time only: 4×4 / 4×6 / 6×6 and animals, food or shapes |
 | Bingo Night | [`bingo-night/`](bingo-night) | v2, managed, ticking | a caller on the host's tick: each phone gets only its own card and the balls called so far, and no ball exists before the host draws it (not even in the heir's copy); a claim judged on the balls its phone had shown, not the daubs, sent with a number so a resend after a lost link or a new host is taken once; daubs kept on the phone and back after a reload; bots that daub and claim at a person's pace; the heir's caller carries on, on the caller's own clock; host settings the first time only: slow / normal / fast calls, any line / four corners / full house |
+| Pixel Logic | [`pixel-logic/`](pixel-logic) | v2, managed | a picture-logic (nonogram) race on Defuse's pattern: one seeded picture, kept only when a line solver settles every cell (so its answer is the only one, and needs no guess), every phone filling its own copy and reporting only cells right; bots that are that line solver, read a slice at a time, at a person's pace; drag along a line to fill or cross a run (the first cell sets which), two taps on small cells, a hold crosses; host settings the first time only: 5×5 / 10×10 / 15×15 (panned and zoomed), mistakes shown in red or +10 s; a daily puzzle |
 
 The arcade's SDK v2 is documented in
 [docs/sdk-v2.md](https://github.com/lokeshmohanty/games/blob/main/docs/sdk-v2.md):
@@ -42,7 +43,7 @@ Two scripts are shared. Ludo and Snakes & Ladders roll the same CSS 3D
 cube, `shared/die.js`, flicked across the board — it tumbles the way it was
 thrown, hops, bounces off the edges and comes to rest on the host's roll, a
 different path every time. Sudoku, Five in a Row, Bubble Rush, Draw & Guess,
-Stack Up, Defuse, Pairs, Tile Trail and Bingo Night make their sounds and buzzes with
+Stack Up, Defuse, Pairs, Tile Trail, Bingo Night and Pixel Logic make their sounds and buzzes with
 `shared/feel.js`, a tiny Web Audio synth (no sound files). Both follow the
 player's sound and vibration settings in the arcade.
 The arcade copies only a game's own folder, so each game carries a
