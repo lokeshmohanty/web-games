@@ -1,6 +1,6 @@
 # web-games
 
-Ten games for [the arcade](https://www.lokeshmohanty.in/games/) — and the
+Thirteen games for [the arcade](https://www.lokeshmohanty.in/games/) — and the
 worked example of a games repository the arcade lists. Nothing here is
 special: it is registered exactly as anyone's repository would be
 (`registry/lokeshmohanty/web-games.json` in
@@ -18,6 +18,9 @@ special: it is registered exactly as anyone's repository would be
 | Snakes & Ladders | [`snakes-and-ladders/`](snakes-and-ladders) | v2, managed | a fresh board dealt from the seed and checked fair each game, the die rolled on the host from state that travels to the heir, moves animated without holding anyone up; host settings: exactly 100 or bounce back, a balanced board or more snakes or more ladders (each tuned to its own length) |
 | Ludo | [`ludo/`](ludo) | v2, managed | a board game with a die: a seeded die whose state rides in the snapshot (an heir rolls on), a host's setup the first time and a 'Next game · CHANGE' at the end (board, teams and house rules: a capture rolls again, out on a 6 or a 1 too, three 6s, four tokens or two), a bot's whole turn as one move with an event log every phone plays through, a `"teams"` result |
 | Pairs | [`pairs/`](pairs) | v2, managed | a memory game on one shared board, turn-based: a pair keeps the turn, a miss passes it; only the faces that are up ever leave the host; bots that remember what they saw, imperfectly (easy / normal / sharp), and wait while a miss is on show; a `leave` hook that passes a turn on when its player goes; cards turned in 3D the way they were pushed; host settings the first time only: 4×4 / 4×6 / 6×6 and animals, food or shapes |
+| Bingo Night | [`bingo-night/`](bingo-night) | v2, managed, ticking | a caller on the host's tick: each phone gets only its own card and the balls called so far, and no ball exists before the host draws it (not even in the heir's copy); a claim judged on the balls its phone had shown, not the daubs, sent with a number so a resend after a lost link or a new host is taken once; daubs kept on the phone and back after a reload; bots that daub and claim at a person's pace; the heir's caller carries on, on the caller's own clock; host settings the first time only: slow / normal / fast calls, any line / four corners / full house |
+| Pixel Logic | [`pixel-logic/`](pixel-logic) | v2, managed | a picture-logic (nonogram) race on Defuse's pattern: one seeded picture, kept only when a line solver settles every cell (so its answer is the only one, and needs no guess), every phone filling its own copy and reporting only cells right; bots that are that line solver, read a slice at a time, at a person's pace; drag along a line to fill or cross a run (the first cell sets which), two taps on small cells, a hold crosses; host settings the first time only: 5×5 / 10×10 / 15×15 (panned and zoomed), mistakes shown in red or +10 s; a daily puzzle |
+| Five Letters | [`five-letters/`](five-letters) | v2, managed | a secret kept on the host: a guess goes to the host, which marks it, so each phone's view holds its own rows, everyone's marks (never their letters) and the word only at the end; a same-word race and a word of the day, words dealt from each device's own deck so none repeats until all have been; bots that keep the words fitting every mark and pick by entropy on a sample (a few ms a guess), easy / normal / sharp, at a person's pace, hurrying once every person is done; a guess timer the game runs itself (no one is "on turn"): a lapsed guess loses its row; host settings the first time only: any word / use your hints, 60 s / 120 s / no timer, the bots' level |
 
 The arcade's SDK v2 is documented in
 [docs/sdk-v2.md](https://github.com/lokeshmohanty/games/blob/main/docs/sdk-v2.md):
@@ -41,7 +44,7 @@ Two scripts are shared. Ludo and Snakes & Ladders roll the same CSS 3D
 cube, `shared/die.js`, flicked across the board — it tumbles the way it was
 thrown, hops, bounces off the edges and comes to rest on the host's roll, a
 different path every time. Sudoku, Five in a Row, Bubble Rush, Draw & Guess,
-Stack Up, Defuse, Pairs and Tile Trail make their sounds and buzzes with
+Stack Up, Defuse, Pairs, Tile Trail, Bingo Night, Pixel Logic and Five Letters make their sounds and buzzes with
 `shared/feel.js`, a tiny Web Audio synth (no sound files). Both follow the
 player's sound and vibration settings in the arcade.
 The arcade copies only a game's own folder, so each game carries a
@@ -83,6 +86,72 @@ And the arcade's own check, with a browser, from a checkout of
 ```sh
 just validate-game ../web-games/ludo  # or every folder at once
 ```
+
+## Five Letters' words
+
+`five-letters/five-letters-words.js` is generated; only it ships. To build
+it again (the downloads go to a folder you name, outside the repository;
+each is checked against its SHA-256 first):
+
+```sh
+node five-letters/tools/build-words.mjs /tmp/five-letters-sources
+```
+
+- **Guesses (8,636):** every five-letter word in **ENABLE** (Enhanced North
+  American Benchmark LEXicon), which is in the public domain.
+  `enable1.txt` from github.com/dolph/dictionary at commit 694bf95.
+- **Answers (2,485):** the common ones among them, chosen by:
+  - **SCOWL** 2020.12.07 (Spell Checker Oriented Word Lists, Kevin
+    Atkinson, wordlist.aspell.net): a word at size level 35 or below, or at
+    40–50 when Wikipedia uses it 200 times or more; nothing SCOWL lists more
+    commonly as a name. Its notice:
+
+    > Copyright 2000-2018 by Kevin Atkinson
+    >
+    > Permission to use, copy, modify, distribute and sell these word
+    > lists, the associated scripts, the output created from the scripts,
+    > and its documentation for any purpose is hereby granted without fee,
+    > provided that the above copyright notice appears in all copies and
+    > that both that copyright notice and this permission notice appear in
+    > supporting documentation. Kevin Atkinson makes no representations
+    > about the suitability of this array for any purpose. It is provided
+    > "as is" without express or implied warranty.
+
+    The levels used (50 and below) are built from public-domain lists
+    (Moby Words II, Brian Kelk's UK word list, Alan Beale's 12Dicts and
+    3esl, the 1990 US census names, the Jargon File), with the likely
+    inflections of their words added from Kevin Atkinson's inflection
+    database, which was made with WordNet 1.6 and so carries Princeton's
+    notice:
+
+    > WordNet 1.6 Copyright 1997 by Princeton University. All rights
+    > reserved.
+    >
+    > THIS SOFTWARE AND DATABASE IS PROVIDED "AS IS" AND PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+    > IMPLIED. BY WAY OF EXAMPLE, BUT NOT LIMITATION, PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES OF MERCHANT-
+    > ABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF THE
+    > LICENSED SOFTWARE, DATABASE OR DOCUMENTATION WILL NOT INFRINGE ANY
+    > THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+
+    The American spellings (`american-words.*`: color, honor, fiber…) come
+    from VarCon (Kevin Atkinson and Benjamin Titze, notices like the one
+    above) over Geoff Kuenning's Ispell lists (a BSD-style notice). The
+    generated `five-letters-words.js` carries SCOWL's whole `Copyright`
+    file — every one of these notices, verbatim — at its top, and the
+    Wikipedia counts' MIT licence beside it, so they ship with the words.
+  - **English Wikipedia word counts** (2023-04-13) from
+    github.com/IlyaSemenov/wikipedia-word-frequency at commit 798ea90, MIT
+    licence (Copyright (c) 2015 Ilya Semenov): a level-35 word is kept when
+    used 20 times or more.
+  - then no plurals in -s (a word whose stem is a word: cards, boxes,
+    flies, elves) or irregular plurals (cacti, media, algae; teeth, geese,
+    women), and none of the words in `SKIP` in the build script:
+    offensive, crude, archaic, name-like or obscure, a judgement written
+    down there.
+
+No commercial game's word list was used or compared against.
 
 ## Shipping a change
 

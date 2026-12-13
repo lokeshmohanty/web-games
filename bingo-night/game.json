@@ -1,0 +1,145 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "tick": 4,
+  "viewRate": 4,
+  "id": "bingo-night",
+  "name": "BINGO NIGHT",
+  "title": "Bingo Night",
+  "blurb": "75-ball bingo: the caller draws, you daub your card, first to shout BINGO wins.",
+  "description": "Classic 75-ball bingo. The host's caller draws a ball every few seconds; daub the called numbers on your own card and hit BINGO when the pattern is complete. A false call locks you out for five seconds. Any line, four corners or full house, at three calling speeds. Against bots, or with friends.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": true,
+  "tags": [
+    "alone",
+    "party",
+    "classic"
+  ],
+  "categories": [
+    "party"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "bingos",
+      "title": "Bingos",
+      "best": "count",
+      "when": {
+        "won": true
+      }
+    },
+    {
+      "id": "fewest",
+      "title": "Fewest calls",
+      "of": "facts.calls",
+      "best": "min",
+      "by": "facts.pattern",
+      "when": {
+        "won": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-bingo",
+      "title": "Eyes Down",
+      "description": "Win a game of Bingo Night.",
+      "glyph": "⭐",
+      "when": {
+        "won": true
+      }
+    },
+    {
+      "id": "quick-line",
+      "title": "Quick Line",
+      "description": "Win any line in 12 calls or fewer.",
+      "glyph": "⚡",
+      "when": {
+        "won": true,
+        "facts.pattern": "line",
+        "facts.calls": {
+          "<=": 12
+        }
+      }
+    },
+    {
+      "id": "corners",
+      "title": "Four Corners",
+      "description": "Win with the four corners.",
+      "glyph": "🔲",
+      "when": {
+        "won": true,
+        "facts.pattern": "corners"
+      }
+    },
+    {
+      "id": "full-house",
+      "title": "Full House",
+      "description": "Win a full house.",
+      "glyph": "🏠",
+      "when": {
+        "won": true,
+        "facts.pattern": "full"
+      }
+    },
+    {
+      "id": "clean-card",
+      "title": "Steady Hand",
+      "description": "Win against someone without a single false call.",
+      "glyph": "🎯",
+      "when": {
+        "won": true,
+        "seats": {
+          ">=": 2
+        },
+        "facts.fouls": 0
+      }
+    },
+    {
+      "id": "full-hall",
+      "title": "Full Hall",
+      "description": "Win against seven others.",
+      "glyph": "🏛️",
+      "when": {
+        "won": true,
+        "seats": {
+          ">=": 8
+        }
+      }
+    },
+    {
+      "id": "hat-trick",
+      "title": "Hat Trick",
+      "description": "Win three games in a row against someone.",
+      "glyph": "🎩",
+      "when": {
+        "won": true,
+        "seats": {
+          ">=": 2
+        }
+      },
+      "streak": 3
+    },
+    {
+      "id": "regular",
+      "title": "Bingo Regular",
+      "description": "Win 25 games.",
+      "glyph": "🎟️",
+      "when": {
+        "won": true
+      },
+      "count": 25
+    }
+  ],
+  "license": "MIT",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
