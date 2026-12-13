@@ -4,8 +4,8 @@
   "id": "stack-up",
   "name": "STACK UP",
   "title": "Stack Up",
-  "blurb": "Swipe to slide stacks of chips; two the same height stack into one. Race on the same chips, or play alone.",
-  "description": "Swipe and every stack of chips slides; two stacks the same height make one a chip taller. A 4×4 or 5×5 table, a 3 or 5 minute race or until stuck, and a target stack that wins at once. Alone, or racing friends and bots on the same chips.",
+  "blurb": "Swipe to slide stacks of chips; two the same height stack into one. Take turns on one board, race on the same chips, or play alone.",
+  "description": "Swipe and every stack of chips slides; two the same height make one a chip taller. Take turns on one board, each swipe's points your own, or race on the same chips. A 4×4 or 5×5 table, 1 to 10 minutes or no limit, and a target stack that wins at once. Alone, with bots, or friends.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",
@@ -14,11 +14,13 @@
     "max": 8
   },
   "bots": true,
+  "sameDevice": "open",
   "kind": "ffa",
   "colors": false,
   "tags": [
     "alone",
     "puzzle",
+    "party",
     "daily",
     "quick"
   ],
@@ -32,18 +34,34 @@
       "title": "Best score",
       "of": "facts.score",
       "best": "max",
-      "by": "facts.board"
+      "by": "facts.board",
+      "when": {
+        "facts.mode": {
+          "in": [
+            "alone",
+            "race"
+          ]
+        }
+      }
     },
     {
       "id": "stack",
       "title": "Tallest stack",
       "of": "facts.stack",
       "best": "max",
-      "by": "facts.board"
+      "by": "facts.board",
+      "when": {
+        "facts.mode": {
+          "in": [
+            "alone",
+            "race"
+          ]
+        }
+      }
     },
     {
       "id": "played",
-      "title": "Races played",
+      "title": "Games played",
       "best": "count"
     },
     {
@@ -129,13 +147,27 @@
         "won": true,
         "bots": {
           ">=": 1
-        }
+        },
+        "facts.mode": "race"
+      }
+    },
+    {
+      "id": "turns-win",
+      "title": "Turn Taker",
+      "description": "Win a game of turns against a bot.",
+      "glyph": "🔄",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 1
+        },
+        "facts.mode": "turns"
       }
     },
     {
       "id": "daily-7",
       "title": "7-Day Streak",
-      "description": "Play today's race 7 days in a row.",
+      "description": "Play today's chips 7 days in a row.",
       "glyph": "📅",
       "when": {
         "facts.daily": true

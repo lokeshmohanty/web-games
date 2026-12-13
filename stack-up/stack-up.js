@@ -1,26 +1,33 @@
-// stack-up/stack-up.js — Stack Up, alone or as a race. An SDK v2 managed game.
+// stack-up/stack-up.js — Stack Up, alone, in turns or as a race. An SDK v2 managed game.
 //
 // Swipe and every stack of chips slides; two stacks of the same height that
 // meet become one stack a chip taller. Alone it is a puzzle with a clock (or
-// none). With friends or bots everybody plays the same seed — the k-th stack
-// lands the same way on every phone — and the highest score when time runs
-// out wins, unless someone builds the target stack first.
+// none). With friends or bots it is TURNS — one shared board, swiped in turn,
+// each swipe's points the swiper's — or a RACE, where everybody plays the same
+// seed on a board of their own (the k-th stack lands the same way on every
+// phone). The highest score wins, unless someone builds the target stack first.
 //
 // The rules are stack-up-rules.js `race()`: the platform runs them on the
 // host, sends every phone its view, polls the bots, reports the result and
-// draws the end card, and hands the race to the heir if the host leaves. This
-// file is the page: the board this phone plays on, which never leaves it —
-// only its score and tallest stack do.
+// draws the end card, and hands the game to the heir if the host leaves. This
+// file is the page: in a race the board this phone plays on, which never
+// leaves it — only its score and tallest stack do; in turns the shared board,
+// as the host sends it, with every swipe animated as it lands.
 
 const SU = stackUpRules;
 
-// The host's phone's last settings ({ size, length, target }), kept in the
-// game's storage on this device: a card's tap goes straight in on them.
+// The host's phone's last settings ({ size, length, target, mode }), kept in
+// the game's storage on this device: a card's tap goes straight in on them.
+// And a game played alone (bots allowed) while it is on: `resume`, the rules'
+// snapshot, offered back as RESUME when Stack Up is opened again (Lokesh,
+// 2026-12-13). The platform starts a reload played alone as a fresh game
+// (the arcade's docs/index.md "A reload mid-game is a fresh bots game"), so
+// the game keeps its own.
 let storage = {};
 arcade.init.then((m) => {
 	if (m?.storage && typeof m.storage === "object") storage = { ...m.storage, ...storage };
 });
-const rules = SU.race({ host: () => arcade.party?.host ?? null, last: () => storage.settings ?? null });
+const rules = SU.race({ host: () => arcade.party?.host ?? null, last: () => storage.settings ?? null, kept: () => storage.resume ?? null });
 arcade.managed(rules);
 
 // ------------------------------------------------------------------ chrome
@@ -41,6 +48,7 @@ style.textContent = `
 		text-shadow: 0 0 8px var(--accent-glow); text-align: center; font-variant-numeric: tabular-nums; }
 	.g-hud .g-muted { color: var(--ink-2); text-shadow: none; }
 	.g-hud .g-warn { color: var(--warn); }
+	.g-hud .g-turn { color: var(--ink); text-shadow: none; }
 	.st { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 560px; display: flex; flex-direction: column;
 		align-items: center; gap: 8px; }
 	.st-race { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; width: 100%; }
@@ -51,6 +59,20 @@ style.textContent = `
 	.st-racer.stuck { opacity: 0.6; }
 	.st-racer .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 7em; }
 	.st-racer b { color: var(--ink); font-weight: 600; }
+	/* Turns: every player's score, the one on turn lit; up to four a row (eight fit two rows). */
+	.st-race.turns { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 6px; max-width: 480px; }
+	.st-race.turns .st-racer { position: relative; flex-direction: column; align-items: stretch; gap: 0; max-width: none; min-width: 0;
+		padding: 3px 8px; border-radius: 10px; text-align: center; font-size: 0.75rem; line-height: 1.25; }
+	.st-race.turns .st-racer b { font-size: 0.9rem; }
+	.st-race.turns .st-racer.on { border: 2px solid var(--accent); padding: 2px 7px; color: var(--ink);
+		background: color-mix(in oklch, var(--accent) 14%, var(--surface)); box-shadow: 0 0 10px var(--accent-glow); }
+	.st-race.turns .st-racer.gone { opacity: 0.5; }
+	.st-racer .nm { min-width: 0; }
+	.st-gain { position: absolute; right: 4px; top: -10px; font-size: 0.85rem; font-weight: 700; color: var(--accent);
+		text-shadow: 0 0 6px var(--accent-glow); pointer-events: none; animation: st-gain 1.4s ease-out forwards; }
+	@keyframes st-gain { 0% { transform: translateY(6px); opacity: 0; } 15% { transform: none; opacity: 1; }
+		70% { opacity: 1; } 100% { transform: translateY(-8px); opacity: 0; } }
+	@media (prefers-reduced-motion: reduce) { .st-gain { animation: none; } }
 	.st-mini { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex: none;
 		background: var(--c); color: var(--ink); font-size: 0.75rem; font-weight: 700;
 		box-shadow: inset 0 0 0 3px var(--c), inset 0 0 0 11px var(--surface); }
@@ -64,7 +86,9 @@ style.textContent = `
 	   open the board steps aside for the choices. */
 	.st.over { padding-bottom: 272px; }
 	.st.over .st-msg { display: none; }
-	.st.choosing .st-wrap, .st.choosing .st-rows, .st.choosing .st-best { display: none; }
+	/* With CHANGE open the title steps aside too (the shell's card says it): five rows of
+	   choices — mode, board, length, target, chips — fit above the tucked card at 354x696. */
+	.st.choosing .st-wrap, .st.choosing .st-rows, .st.choosing .st-best, .st.choosing .st-end h3 { display: none; }
 	.st-board { position: relative; border-radius: 16px; touch-action: none; user-select: none; -webkit-user-select: none;
 		background: radial-gradient(120% 90% at 50% 30%, color-mix(in oklch, var(--accent) 9%, var(--surface)) 0%, var(--surface) 65%, var(--surface-2) 100%);
 		border: 1px solid var(--rule); box-shadow: inset 0 2px 14px color-mix(in oklch, var(--bg) 60%, transparent);
@@ -175,8 +199,11 @@ const fmt = (n) => (n ?? 0).toLocaleString("en-US");
 //
 // `state` is this phone's view of the race; `game` is this phone's own board.
 
-let state = { match: 0, phase: "setup", size: 4, length: "3", target: 9, daily: null, seed: null, players: [], left: {}, progress: {}, winner: null, end: null, ms: 0, elapsed: null };
-let game = null; // stack-up-rules.js newGame(), plus { match }
+let state = { match: 0, phase: "setup", size: 4, length: "3", target: 9, mode: "turns", how: null, daily: null, seed: null, you: null, players: [], bots: [], locals: [], left: {}, progress: {}, winner: null, end: null, ms: 0, elapsed: null, board: null, k: null, n: 0, turn: null, last: null, keep: false, resume: null };
+let game = null; // stack-up-rules.js newGame(), plus { match }: this phone's board, or in turns the shared one as shown
+let shownN = 0; // turns: the swipes the board on screen has had
+let sent = null; // turns: our own swipe, shown at once and sent to the host: { n, dir } until its view comes back
+let nudgeMsg = 0; // turns: until when "nothing moves that way" shows (performance.now())
 let ids = []; // a tile id per spot, for the chips' wobble (0: empty)
 let nextId = 1;
 let raceStart = 0; // performance.now() when this phone's race clock started
@@ -192,12 +219,21 @@ const store = {
 		arcade.send("store.set", { key, value });
 	},
 };
-const me = () => arcade.party?.self ?? null;
+/** The seat this phone shows: its own, or on a phone passed round (sameDevice), the one on turn. */
+const me = () => state.you ?? arcade.party?.self ?? null;
 const isHost = () => arcade.isHost();
-const nameOf = (id) => arcade.party?.members.find((m) => m.id === id)?.name ?? "Player";
+/** One phone passed between people: name the seat on turn, never "you" (as Pairs). */
+const shared = () => (arcade.shared?.length ?? 0) > 1;
+const memberName = (id) => arcade.party?.members.find((m) => m.id === id)?.name ?? "Player";
+const nameOf = (id) => (id === me() && !shared() ? "You" : memberName(id));
 const playing = () => state.players.includes(me()) && !state.left?.[me()];
 const timeLeft = () => (state.ms ? state.ms - (performance.now() - raceStart) : Infinity);
-const canSwipe = () => !!game && state.phase === "play" && playing() && game.match === state.match && !game.stuck && timeLeft() > 0;
+/** Turns: one shared board, swiped in turn (the host's, in the view). */
+const turnsMode = () => state.how === "turns";
+const myTurn = () => turnsMode() && state.phase === "play" && playing() && state.turn === me() && sent == null;
+const canSwipe = () =>
+	!!game && state.phase === "play" && playing() && game.match === state.match && !game.stuck && timeLeft() > 0 && (!turnsMode() || myTurn());
+const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
 
 // --------------------------------------------------------------- the board
 
@@ -224,15 +260,84 @@ function openGame() {
 	report();
 }
 
+/**
+ * Turns: catch the board on screen up with the host's. One swipe on from what
+ * is shown is animated (the slide and the seeded spawn are the same here as
+ * on the host, so the page replays it); our own swipe, shown already, is only
+ * confirmed; anything else — a new game, a rejoin, a missed view — is drawn
+ * as it stands.
+ */
+function syncShared() {
+	if (!state.board || state.seed == null) return;
+	const target = () => ({
+		...SU.newGame(state.seed, state.size),
+		board: state.board.slice(),
+		k: state.k,
+		moves: state.n,
+		best: SU.tallest(state.board),
+		stuck: !SU.canMove(state.board, state.size),
+		match: state.match,
+	});
+	const jump = () => {
+		game = target();
+		shownN = state.n;
+		sent = null;
+		ids = game.board.map((h) => (h ? nextId++ : 0));
+		drawStatic();
+	};
+	if (!game || game.match !== state.match || game.seed !== state.seed || game.size !== state.size) {
+		jump();
+		geo = null; // a new board: drawn afresh once the screen around it is
+		return;
+	}
+	if (sent && state.n === sent.n - 1 && same(state.board, boardBefore(sent))) return; // still on its way
+	if (state.n === shownN) {
+		// Our own swipe came back (or nothing moved): keep what is shown if it agrees.
+		sent = null;
+		if (!same(game.board, state.board) || game.k !== state.k) jump();
+		return;
+	}
+	const last = state.last;
+	if (state.n === shownN + 1 && last?.n === state.n && sent == null) {
+		const out = SU.play(game, last.dir);
+		if (out && same(out.game.board, state.board)) {
+			const beforeIds = ids;
+			landed(out);
+			shownN = state.n;
+			animate(out, beforeIds, 1);
+			afterSwipe(out);
+			if (last.gained) gain(last.by, last.gained);
+			return;
+		}
+	}
+	jump();
+}
+
+/** The board our sent swipe was made on (the host's view until it lands). */
+const boardBefore = (x) => x.board;
+
+/** A swipe that moved something: the board, and the tiles' ids following its steps. */
+function landed(out) {
+	const before = game;
+	const beforeIds = ids;
+	game = { ...out.game, match: before.match };
+	// The tiles' ids follow the steps: a slid stack keeps its id, a merged one gets a new one.
+	const nextIds = Array(game.board.length).fill(0);
+	for (const st of out.slide.steps) if (!st.merged) nextIds[st.to] = beforeIds[st.from];
+	for (const m of out.slide.merges) nextIds[m.at] = nextId++;
+	if (out.spawn) nextIds[out.spawn.at] = nextId++;
+	ids = nextIds;
+}
+
 function save() {
-	if (!game) return;
+	if (!game || turnsMode()) return;
 	const { seed, size, board: b, k, score, moves, best: top, stuck } = game;
 	store.set("current", { seed, race: state.race, size, board: b, k, score, moves, best: top, stuck });
 }
 
 /** Tell the host how I am doing: score, tallest stack, swipes, stuck. */
 function report() {
-	if (!game || !playing() || state.phase !== "play" || game.match !== state.match) return;
+	if (!game || turnsMode() || !playing() || state.phase !== "play" || game.match !== state.match) return;
 	arcade.act({ progress: { match: state.match, score: game.score, best: game.best, moves: game.moves, stuck: game.stuck } });
 }
 
@@ -357,29 +462,45 @@ function layout() {
 
 function swipe(dir, speed = 1) {
 	if (!canSwipe()) return;
-	const before = game;
 	const beforeIds = ids;
-	const out = SU.play(before, dir);
+	const out = SU.play(game, dir);
 	flashEdge(dir);
 	if (!out) {
-		// Nothing moves that way: a small bump, so the swipe was felt.
+		// Nothing moves that way: a small bump, so the swipe was felt. It does not
+		// count: no new stack, and in turns it is still this player's turn.
 		feel.tap();
 		if (!feel.reduced() && board) board.animate([{ transform: "none" }, { transform: nudge(dir, 4) }, { transform: "none" }], { duration: 160, easing: "ease-out" });
+		if (turnsMode()) {
+			nudgeMsg = performance.now() + 1800;
+			renderMsg();
+			setTimeout(renderMsg, 1850);
+		}
 		return;
 	}
-	game = { ...out.game, match: before.match };
-	// The tiles' ids follow the steps: a slid stack keeps its id, a merged one gets a new one.
-	const nextIds = Array(game.board.length).fill(0);
-	for (const st of out.slide.steps) if (!st.merged) nextIds[st.to] = beforeIds[st.from];
-	for (const m of out.slide.merges) nextIds[m.at] = nextId++;
-	if (out.spawn) nextIds[out.spawn.at] = nextId++;
-	ids = nextIds;
-	save();
-	report();
+	landed(out);
+	if (turnsMode()) {
+		// Shown at once, sent to the host, which takes it from the player on turn only.
+		shownN = state.n + 1;
+		sent = { n: shownN, dir, board: state.board.slice() };
+		arcade.act({ swipe: dir, match: state.match });
+		if (out.slide.gained) gain(me(), out.slide.gained);
+	} else {
+		save();
+		report();
+	}
 	animate(out, beforeIds, speed);
 	afterSwipe(out);
 	render();
 }
+
+/** Turns: our swipe was refused (the turn had moved on, the clock ran out): back to the host's board. */
+arcade.on("rejected", () => {
+	if (!turnsMode() || sent == null) return;
+	sent = null;
+	shownN = -2; // drawn again as the host has it
+	syncShared();
+	render();
+});
 
 const nudge = (dir, px) => ({ up: `translateY(${-px}px)`, down: `translateY(${px}px)`, left: `translateX(${-px}px)`, right: `translateX(${px}px)` })[dir];
 
@@ -561,8 +682,21 @@ function optionRow(label, items, current, pick, short = label) {
 	return opt;
 }
 const SIZE_ITEMS = () => SU.SIZES.map((n) => [n, `${n} × ${n}`, best[n]?.score ? `best ${fmt(best[n].score)}` : null]);
-const LENGTH_ITEMS = [["3", "3 MIN"], ["5", "5 MIN"], ["stuck", "UNTIL STUCK"]];
+const LENGTH_ITEMS = SU.LENGTH_IDS.map((id) => [id, id === "none" ? "NO LIMIT" : `${id} MIN`]);
 const TARGET_ITEMS = SU.TARGETS.map((t) => [t, t ? String(t) : "NONE"]);
+const MODE_ITEMS = [["turns", "TURNS"], ["race", "RACE"]];
+/** People sharing this phone (sameDevice): they can only take turns. */
+const sharing = () => (state.locals?.length ?? 0) > 0;
+/** How the next game will be played, from the settings and the table. */
+const howOf = (mode) => (state.players.length < 2 ? "alone" : sharing() ? "turns" : mode);
+const modeHint = (how) =>
+	how === "turns"
+		? "One board for everybody, swiped in turn. The points your swipe makes are yours. Highest score when time is up or the board is full wins, or build the target stack first."
+		: how === "race"
+			? "Everybody gets the same chips in the same order. Highest score when time runs out wins, or build the target stack first."
+			: "Build as high a score as you can before the time runs out, or build the target stack.";
+const settingsLine = (n, how = howOf(n.mode)) =>
+	`${how === "alone" ? "" : `${how === "turns" ? "Turns" : "Race"} · `}${n.size} × ${n.size} · ${SU.lengthLabel(n.length)} · ${SU.targetLabel(n.target)}`;
 
 function renderSetup() {
 	board = null;
@@ -571,63 +705,165 @@ function renderSetup() {
 	wrap.replaceChildren();
 	const box = el("div", "st-setup");
 	box.append(el("h2", null, "Stack Up"));
-	const many = state.players.length > 1;
-	box.append(el("div", "st-hint", "Swipe and every stack slides. Two stacks the same height make one a chip taller."));
+	const how = howOf(state.mode);
 	if (!isHost()) {
-		box.append(el("div", "st-hint", "The host is setting up the race. Everybody gets the same chips; the highest score wins."));
-		box.append(el("div", "st-hint", `${state.size} × ${state.size} · ${SU.lengthLabel(state.length)} · ${SU.targetLabel(state.target)}`));
+		box.append(el("div", "st-hint", "Swipe and every stack slides. Two stacks the same height make one a chip taller."));
+		box.append(el("div", "st-hint", `${memberName(arcade.party?.host)} is setting up the game.`));
+		box.append(el("div", "st-hint", settingsLine(state, how)));
 		wrap.append(box);
 		return;
 	}
-	box.append(el("div", "st-hint", many
-		? "Everybody gets the same chips in the same order. Highest score when time runs out wins, or build the target stack first."
-		: "Build as high a score as you can before the time runs out, or build the target stack."));
+	box.append(el("div", "st-hint", modeHint(how)));
 	const set = (patch) => {
 		arcade.act({ set: patch });
 		store.set("settings", SU.settingsOf({ ...state, ...patch }));
 	};
+	if (state.players.length > 1 && !sharing()) box.append(optionRow("Mode", MODE_ITEMS, state.mode, (mode) => set({ mode })));
+	else if (sharing()) box.append(el("div", "st-hint", "One phone: you take turns, passing it round."));
 	box.append(optionRow("Board", SIZE_ITEMS(), state.size, (size) => set({ size })));
-	box.append(optionRow("Race", LENGTH_ITEMS, state.length, (length) => set({ length })));
+	box.append(optionRow("Game length", LENGTH_ITEMS, state.length, (length) => set({ length }), "Length"));
 	box.append(optionRow("Target stack", TARGET_ITEMS, state.target, (target) => set({ target })));
 	const go = el("div", "st-go");
-	const fresh = el("button", "neon-btn", "NEW RACE");
+	const turns = how === "turns";
+	const fresh = el("button", "neon-btn", turns ? "NEW GAME" : "NEW RACE");
 	fresh.type = "button";
+	fresh.dataset.start = "new";
 	fresh.addEventListener("click", () => arcade.act({ start: "new" }));
-	const daily = el("button", "neon-btn neon-btn--accent", "TODAY'S RACE");
+	const daily = el("button", "neon-btn neon-btn--accent", turns ? "TODAY'S CHIPS" : "TODAY'S RACE");
 	daily.type = "button";
+	daily.dataset.start = "daily";
 	daily.addEventListener("click", () => arcade.act({ start: "daily" }));
 	go.append(fresh, daily);
 	box.append(go);
 	wrap.append(box);
 }
 
+/** A game left unfinished alone: RESUME it, or a NEW GAME instead (Lokesh, 2026-12-13). */
+function renderResume() {
+	board = null;
+	layer = null;
+	wrap.classList.remove("over", "choosing");
+	wrap.replaceChildren();
+	const r = state.resume ?? {};
+	const box = el("div", "st-setup st-resume");
+	box.append(el("h2", null, "Stack Up"));
+	box.append(el("div", "st-hint", "Your last game is where you left it."));
+	const what = [
+		r.how === "turns" ? `Turns with ${r.bots} ${r.bots === 1 ? "bot" : "bots"}` : r.how === "race" ? `Race with ${r.bots} ${r.bots === 1 ? "bot" : "bots"}` : "Alone",
+		`${r.size} × ${r.size}`,
+		r.left == null ? "no limit" : `${SU.clock(r.left)} left`,
+		`${fmt(r.score)} points`,
+	].join(" · ");
+	box.append(el("div", "st-hint st-what", what));
+	const go = el("div", "st-go");
+	const back = el("button", "neon-btn neon-btn--accent", "RESUME");
+	back.type = "button";
+	back.dataset.resume = "yes";
+	back.disabled = !isHost();
+	back.addEventListener("click", () => arcade.act({ resume: true }));
+	const fresh = el("button", "neon-btn", "NEW GAME");
+	fresh.type = "button";
+	fresh.dataset.resume = "no";
+	fresh.disabled = !isHost();
+	fresh.addEventListener("click", () => {
+		store.set("resume", null);
+		arcade.act({ resume: false });
+	});
+	go.append(back, fresh);
+	box.append(go);
+	wrap.append(box);
+}
+
+/**
+ * The players' strip. A race: each racer's score and tallest stack. Turns:
+ * everybody's score, the player on turn lit, and "+N" by the swiper's name
+ * for each swipe that scores. Kept in place between views, so a "+N" lasts
+ * its moment whatever comes next.
+ */
+const stripEls = new Map(); // id → { r, nm, b, sub }
 function renderRace() {
-	raceBox.replaceChildren();
-	const all = state.players.filter((id) => !state.left?.[id]);
+	const turns = turnsMode();
+	raceBox.classList.toggle("turns", turns);
+	const all = turns ? state.players : state.players.filter((id) => !state.left?.[id]);
 	raceBox.hidden = all.length < 2 || state.phase === "over";
 	if (raceBox.hidden) return;
 	const self = me();
-	for (const id of [self, ...all.filter((x) => x !== self)]) {
-		if (!all.includes(id)) continue;
-		const p = state.progress[id] ?? {};
-		const r = el("div", "st-racer" + (id === self ? " me" : "") + (p.stuck ? " stuck" : ""));
-		const mini = el("span", "st-mini", String(p.best || 1));
-		mini.style.setProperty("--c", colourOf(p.best || 1));
-		r.append(mini, el("span", "nm", id === self ? "You" : nameOf(id)), el("b", null, fmt(p.score)));
-		if (p.stuck) r.append(el("span", null, "stuck"));
-		r.setAttribute("aria-label", `${id === self ? "You" : nameOf(id)}: ${p.score ?? 0} points, tallest stack ${p.best ?? 0}${p.stuck ? ", stuck" : ""}`);
-		raceBox.append(r);
+	const order = turns ? all : [self, ...all.filter((x) => x !== self)].filter((id) => all.includes(id));
+	if (turns) raceBox.style.setProperty("--cols", String(Math.min(4, order.length)));
+	const key = `${turns}:${order.join(",")}`;
+	if (raceBox.dataset.key !== key) {
+		raceBox.dataset.key = key;
+		raceBox.replaceChildren();
+		stripEls.clear();
+		for (const id of order) {
+			const r = el("div", "st-racer");
+			r.dataset.id = id;
+			const nm = el("span", "nm");
+			const b = el("b");
+			const mini = turns ? null : el("span", "st-mini");
+			const sub = turns ? null : el("span");
+			r.append(...[mini, nm, b, sub].filter(Boolean));
+			raceBox.append(r);
+			stripEls.set(id, { r, nm, b, mini, sub });
+		}
 	}
+	for (const id of order) {
+		const x = stripEls.get(id);
+		const p = state.progress[id] ?? {};
+		const gone = !!state.left?.[id];
+		const on = turns && state.phase === "play" && id === state.turn;
+		x.r.classList.toggle("me", id === self && !shared());
+		x.r.classList.toggle("on", on);
+		x.r.classList.toggle("gone", turns && gone);
+		x.r.classList.toggle("stuck", !turns && !!p.stuck);
+		const name = nameOf(id);
+		if (x.nm.textContent !== name) x.nm.textContent = name;
+		x.b.textContent = fmt(p.score);
+		if (x.mini) {
+			x.mini.textContent = String(p.best || 1);
+			x.mini.style.setProperty("--c", colourOf(p.best || 1));
+			x.sub.textContent = p.stuck ? "full" : "";
+		}
+		x.r.setAttribute(
+			"aria-label",
+			turns
+				? `${name}: ${p.score ?? 0} points${on ? ", on turn" : ""}${gone ? ", left" : ""}`
+				: `${name}: ${p.score ?? 0} points, tallest stack ${p.best ?? 0}${p.stuck ? ", no space left" : ""}`,
+		);
+	}
+}
+
+/** Turns: "+N" by the swiper's name, for a moment. */
+function gain(id, points) {
+	const x = stripEls.get(id);
+	if (!x || !points) return;
+	x.r.querySelector(".st-gain")?.remove();
+	const g = el("span", "st-gain", `+${fmt(points)}`);
+	g.setAttribute("aria-hidden", "true");
+	x.r.append(g);
+	setTimeout(() => g.remove(), 1500);
 }
 
 function renderMsg() {
 	if (!msg) return;
 	let text = "";
 	let big = false;
-	if (!playing()) text = state.phase === "play" ? "Watching the race." : "";
+	if (turnsMode() && state.phase === "play" && game) {
+		const who = state.turn;
+		if (game.stuck) {
+			text = "No space left for new chips.";
+			big = true;
+		} else if (timeLeft() <= 0) {
+			text = "Time!";
+			big = true;
+		} else if (myTurn() && performance.now() < nudgeMsg) text = "Nothing moves that way. Still your turn.";
+		else if (myTurn() && state.n < 2) text = "Your turn: swipe the board, use the arrow keys, or tap near an edge.";
+		else if (!playing()) text = who ? `Watching: ${memberName(who)}'s turn.` : "Watching.";
+		else if (state.target) text = `Build a stack of ${state.target} to win.`;
+	} else if (!playing()) text = state.phase === "play" ? "Watching the race." : "";
 	else if (state.phase === "play" && game) {
 		if (game.stuck) {
-			text = state.players.length > 1 ? "No moves left. The race goes on — your score stands." : "No moves left.";
+			text = state.players.length > 1 ? "No space left for new chips. The race goes on — your score stands." : "No space left for new chips.";
 			big = true;
 		} else if (timeLeft() <= 0) {
 			text = "Time!";
@@ -655,23 +891,50 @@ function renderEnd() {
 	const ranking = [...SU.standings(all, state.progress, state.winner), ...(gone.length ? [gone] : [])];
 	const solo = state.players.length === 1;
 	const mine = state.progress[self] ?? {};
-	const winnerName = state.winner === self ? "You" : nameOf(state.winner);
-	const why = state.end === "target" ? `${winnerName === "You" ? "You" : winnerName} built a stack of ${state.target}` : state.end === "time" ? "Time's up" : state.end === "called" ? "Race called" : "No moves left";
-	const title = solo ? (state.winner ? `Stack of ${state.target}!` : `${why} · ${fmt(mine.score)} points`) : state.winner ? `${why}!` : ranking[0]?.includes(self) ? `${why} — you win!` : `${why} — ${nameOf(ranking[0]?.[0])} wins`;
+	const winnerName = nameOf(state.winner);
+	const why =
+		state.end === "target"
+			? `${winnerName} built a stack of ${state.target}`
+			: state.end === "time"
+				? "Time's up"
+				: state.end === "called"
+					? "Race called"
+					: state.end === "empty"
+						? "Everyone left"
+						: "No space left for new chips";
+	const top = ranking[0] ?? [];
+	const title = solo
+		? state.winner
+			? `Stack of ${state.target}!`
+			: `${why} · ${fmt(mine.score)} points`
+		: state.winner
+			? `${why}!`
+			: top.length > 1
+				? `${why} — a tie at ${fmt(state.progress[top[0]]?.score)}`
+				: top.includes(self) && !shared()
+					? `${why} — you win!`
+					: `${why} — ${memberName(top[0])} wins`;
 	const nodes = [el("h3", null, title)];
 	if (!solo) {
 		const rows = el("div", state.players.length > 4 ? "st-rows many" : "st-rows");
 		ranking.forEach((slot, place) => {
 			for (const id of slot) {
 				const s = el("span");
-				s.append(document.createTextNode(`${place + 1}. ${id === self ? "You" : nameOf(id)} `), el("b", null, fmt(state.progress[id]?.score)), document.createTextNode(` · stack ${state.progress[id]?.best ?? 0}${state.left?.[id] ? " · left" : ""}`));
+				s.append(document.createTextNode(`${place + 1}. ${nameOf(id)} `), el("b", null, fmt(state.progress[id]?.score)), document.createTextNode(` · stack ${state.progress[id]?.best ?? 0}${state.left?.[id] ? " · left" : ""}`));
 				rows.append(s);
 			}
 		});
 		nodes.push(rows);
 	}
 	const b = best[state.size];
-	nodes.push(el("div", "st-best", `${state.size} × ${state.size}${state.daily ? " · today's race" : ""}${b ? ` · your best ${fmt(b.score)}, a stack of ${b.stack}` : ""}`));
+	const kept = state.how !== "turns"; // turns scores are a share of one board: not a best
+	nodes.push(
+		el(
+			"div",
+			"st-best",
+			`${state.how === "turns" ? `Turns · ${state.n} swipes · ` : ""}${state.size} × ${state.size}${state.daily ? " · today's chips" : ""}${kept && b ? ` · your best ${fmt(b.score)}, a stack of ${b.stack}` : ""}`,
+		),
+	);
 	const next = renderNext();
 	if (next) nodes.push(next);
 	endBox.replaceChildren(...nodes);
@@ -694,7 +957,7 @@ function renderNext() {
 	const box = el("div", "st-next");
 	const line = el("div", "st-next-line");
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${n.size} × ${n.size} · ${SU.lengthLabel(n.length)} · ${SU.targetLabel(n.target)}${n.daily ? " · today's" : ""}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, `${settingsLine(n)}${n.daily ? " · today's" : ""}`));
 	const change = el("button", "neon-btn st-next-change", choosingNext ? "DONE" : "CHANGE");
 	change.type = "button";
 	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's settings");
@@ -710,8 +973,9 @@ function renderNext() {
 			store.set("settings", SU.settingsOf(rules.nextGame()));
 			renderEnd();
 		};
+		if (state.players.length > 1 && !sharing()) box.append(optionRow("Mode", MODE_ITEMS, n.mode, (mode) => pick({ mode })));
 		box.append(optionRow("Board", SIZE_ITEMS(), n.size, (size) => pick({ size })));
-		box.append(optionRow("Race", LENGTH_ITEMS, n.length, (length) => pick({ length })));
+		box.append(optionRow("Game length", LENGTH_ITEMS, n.length, (length) => pick({ length }), "Length"));
 		box.append(optionRow("Target stack", TARGET_ITEMS, n.target, (target) => pick({ target }), "Target"));
 		box.append(optionRow("Chips", [[false, "NEW"], [true, "TODAY'S"]], n.daily, (daily) => pick({ daily })));
 	}
@@ -719,16 +983,22 @@ function renderNext() {
 }
 
 function renderHud() {
-	if (state.phase === "setup") return setHud([{ key: "s", text: isHost() ? "Set up the race" : "Waiting for the host", className: "g-muted" }]);
+	if (state.phase === "setup") return setHud([{ key: "s", text: isHost() ? "Set up the game" : "Waiting for the host", className: "g-muted" }]);
+	if (state.phase === "resume") return setHud([{ key: "s", text: "Your last game", className: "g-muted" }]);
 	const parts = [];
-	if (game && playing()) {
+	if (turnsMode()) {
+		if (state.phase === "play" && state.turn) {
+			const mine = state.turn === me() && playing() && !shared();
+			parts.push({ key: "w", text: mine ? "Your turn" : `${memberName(state.turn)}'s turn`, className: mine ? "" : "g-turn" });
+		}
+	} else if (game && playing()) {
 		parts.push({ key: "p", text: `${fmt(game.score)} points` });
 		parts.push({ key: "b", text: `stack ${game.best}`, className: "g-muted" });
 	}
 	if (state.phase === "play" && state.ms) {
 		const left = timeLeft();
 		parts.push({ key: "t", text: SU.clock(Math.max(0, left)), className: left < 15_000 ? "g-warn" : "g-muted" });
-	} else if (state.phase === "play") parts.push({ key: "t", text: "until stuck", className: "g-muted" });
+	} else if (state.phase === "play") parts.push({ key: "t", text: "no limit", className: "g-muted" });
 	setHud(parts);
 }
 
@@ -736,6 +1006,8 @@ function render() {
 	if (!arcade.party) return;
 	if (state.phase === "setup") {
 		renderSetup();
+	} else if (state.phase === "resume") {
+		renderResume();
 	} else {
 		if (!board) buildPlay();
 		wrap.classList.toggle("over", state.phase === "over");
@@ -755,7 +1027,8 @@ function finish() {
 	clearInterval(timeupTimer);
 	timeupTimer = 0;
 	const p = state.progress[me()];
-	if (playing() && p) {
+	// Turns scores are a share of one board, not comparable with a board of one's own: no best from them.
+	if (playing() && p && state.how !== "turns" && !shared()) {
 		const b = best[state.size] ?? { score: 0, stack: 0 };
 		if (p.score > b.score || p.best > b.stack) {
 			best = { ...best, [state.size]: { score: Math.max(b.score, p.score), stack: Math.max(b.stack, p.best) } };
@@ -763,8 +1036,41 @@ function finish() {
 		}
 	}
 	store.set("current", null);
-	if (state.winner === me()) feel.win();
+	// A finished game is not offered again.
+	if (isHost() && storage.resume) store.set("resume", null);
+	if (state.winner && state.winner === me()) feel.win();
 }
+
+/**
+ * Alone (bots allowed), the host's phone keeps the game while it is on: the
+ * rules' snapshot on every change — at once, or when 300 ms have passed since
+ * the last one (a big table's bots change it several times a second) — every
+ * 5 s while it runs (the clock), and as the page is hidden. A reload gives
+ * the page no time to say anything (the shell is unloading too), so what was
+ * kept before it is what RESUME takes back.
+ */
+const KEEP_EVERY_MS = 300;
+let keepTimer = 0;
+let keptAt = -Infinity;
+function keepGame(now = false) {
+	if (!isHost() || !state.keep || state.phase !== "play") return;
+	const put = () => {
+		clearTimeout(keepTimer);
+		keepTimer = 0;
+		if (!isHost() || !state.keep || state.phase !== "play") return;
+		keptAt = performance.now();
+		try {
+			store.set("resume", { v: 1, at: Date.now(), snap: rules.snapshot() });
+		} catch {}
+	};
+	const wait = now ? 0 : keptAt + KEEP_EVERY_MS - performance.now();
+	if (wait <= 0) return put();
+	if (!keepTimer) keepTimer = setTimeout(put, wait);
+}
+addEventListener("visibilitychange", () => {
+	if (document.visibilityState === "hidden") keepGame(true);
+});
+addEventListener("pagehide", () => keepGame(true));
 
 /** The phone's clock ran out: say so until the host agrees (its clock decides). */
 function timeUp() {
@@ -788,9 +1094,17 @@ function timeUp() {
 
 /** Whatever just changed in `state`, catch the board and the screen up. */
 function onState() {
-	if (state.phase === "setup") {
+	if (state.phase === "setup" || state.phase === "resume") {
 		game = null;
 		board = null;
+		sent = null;
+	} else if (turnsMode()) {
+		// Everyone sees the shared board, players and watchers alike.
+		if (!board) {
+			buildPlay();
+			game = null;
+		}
+		syncShared();
 	} else if (state.seed != null && playing() && game?.match !== state.match) {
 		openGame();
 		geo = null; // a new board: drawn afresh once the screen around it is (below)
@@ -800,14 +1114,17 @@ function onState() {
 		const start = performance.now() - (state.elapsed ?? 0);
 		if (clockMatch !== state.match || Math.abs(start - raceStart) > 1500) raceStart = start;
 		clockMatch = state.match;
-		if (state.ms && isHost()) {
-			const settings = { size: state.size, length: state.length, target: state.target };
+		if (isHost()) {
+			// Alone there is no mode to pick: the one kept stays for the next table with friends or bots.
+			const mode = state.how === "alone" ? SU.settingsOf(store.get("settings")).mode : state.mode;
+			const settings = { size: state.size, length: state.length, target: state.target, mode };
 			if (JSON.stringify(settings) !== JSON.stringify(store.get("settings"))) store.set("settings", settings);
 		}
 	}
 	if (state.phase === "over") finish();
 	render();
 	if (board && !geo) layout();
+	keepGame();
 }
 
 arcade.on("view", ({ state: next }) => {
@@ -830,6 +1147,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("resize", () => layout());
 
+let ticks = 0;
 setInterval(() => {
 	if (state.phase !== "play") return;
 	renderHud();
@@ -837,6 +1155,7 @@ setInterval(() => {
 		timeUp();
 		renderMsg();
 	}
+	if (++ticks % 20 === 0) keepGame();
 }, 250);
 
 arcade.init.then((init) => {
@@ -845,22 +1164,34 @@ arcade.init.then((init) => {
 	render();
 });
 
-/** For the tests: the race as this phone sees it, and its own board. */
+/** For the tests: the game as this phone sees it, and its own board (in turns, the shared one as shown). */
 arcade.debug = () => ({
 	phase: state.phase,
 	match: state.match,
 	size: state.size,
 	length: state.length,
 	target: state.target,
+	mode: state.mode,
+	how: state.how,
 	daily: state.daily,
 	seed: state.seed,
+	you: me(),
+	players: [...state.players],
+	turn: state.turn ?? null,
+	myTurn: myTurn(),
+	n: state.n ?? 0,
+	busy: animUntil > performance.now() || sent != null,
 	progress: JSON.parse(JSON.stringify(state.progress)),
 	winner: state.winner,
 	end: state.end,
+	gone: { ...state.left },
+	keep: !!state.keep,
+	resume: state.resume ? { ...state.resume } : null,
+	kept: !!storage.resume,
 	board: game ? game.board.slice() : null,
-	score: game?.score ?? null,
+	score: turnsMode() ? (state.progress[me()]?.score ?? null) : (game?.score ?? null),
 	best: game?.best ?? null,
-	moves: game?.moves ?? null,
+	moves: turnsMode() ? (state.n ?? null) : (game?.moves ?? null),
 	stuck: game?.stuck ?? null,
 	left: state.ms ? Math.round(timeLeft()) : null,
 	geo: geo ? { ...geo } : null,
