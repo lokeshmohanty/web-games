@@ -86,7 +86,9 @@ style.textContent = `
 	   open the board steps aside for the choices. */
 	.st.over { padding-bottom: 272px; }
 	.st.over .st-msg { display: none; }
-	.st.choosing .st-wrap, .st.choosing .st-rows, .st.choosing .st-best { display: none; }
+	/* With CHANGE open the title steps aside too (the shell's card says it): five rows of
+	   choices — mode, board, length, target, chips — fit above the tucked card at 354x696. */
+	.st.choosing .st-wrap, .st.choosing .st-rows, .st.choosing .st-best, .st.choosing .st-end h3 { display: none; }
 	.st-board { position: relative; border-radius: 16px; touch-action: none; user-select: none; -webkit-user-select: none;
 		background: radial-gradient(120% 90% at 50% 30%, color-mix(in oklch, var(--accent) 9%, var(--surface)) 0%, var(--surface) 65%, var(--surface-2) 100%);
 		border: 1px solid var(--rule); box-shadow: inset 0 2px 14px color-mix(in oklch, var(--bg) 60%, transparent);
@@ -1177,6 +1179,7 @@ arcade.debug = () => ({
 	progress: JSON.parse(JSON.stringify(state.progress)),
 	winner: state.winner,
 	end: state.end,
+	gone: { ...state.left },
 	keep: !!state.keep,
 	resume: state.resume ? { ...state.resume } : null,
 	kept: !!storage.resume,
