@@ -1043,7 +1043,7 @@ function finish() {
 
 /**
  * Alone (bots allowed), the host's phone keeps the game while it is on: the
- * rules' snapshot, at most every 0.4 s on a change, every 5 s while it runs
+ * rules' snapshot, at most once a second on a change, every 5 s while it runs
  * (the clock), and as the page is hidden. RESUME takes it back.
  */
 let keepTimer = 0;
@@ -1060,7 +1060,7 @@ function keepGame(now = false) {
 		clearTimeout(keepTimer);
 		return put();
 	}
-	if (!keepTimer) keepTimer = setTimeout(put, 400);
+	if (!keepTimer) keepTimer = setTimeout(put, 1000);
 }
 addEventListener("visibilitychange", () => {
 	if (document.visibilityState === "hidden") keepGame(true);
