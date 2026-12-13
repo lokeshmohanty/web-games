@@ -1,0 +1,181 @@
+{
+  "sdk": 2,
+  "state": "managed",
+  "id": "five-letters",
+  "name": "FIVE LETTERS",
+  "title": "Five Letters",
+  "blurb": "Find the five-letter word in six guesses. Alone, or a race on the same word.",
+  "description": "Type a word and its blocks turn over: inked in place, ringed in the word, plain if not in it. Six guesses. Race friends and bots on the same word, seeing their marks, never their letters; the fewest guesses win. A word of the day, and no word twice until you have had them all.",
+  "entry": "index.html",
+  "rules": "RULES.md",
+  "shape": "free",
+  "seats": {
+    "min": 1,
+    "max": 8
+  },
+  "bots": true,
+  "kind": "ffa",
+  "colors": false,
+  "tags": [
+    "alone",
+    "word",
+    "puzzle",
+    "daily"
+  ],
+  "categories": [
+    "puzzle"
+  ],
+  "preview": "preview.gif",
+  "records": [
+    {
+      "id": "fewest",
+      "title": "Fewest guesses",
+      "of": "facts.guesses",
+      "best": "min",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "time",
+      "title": "Best time",
+      "of": "facts.ms",
+      "best": "min",
+      "when": {
+        "facts.solved": true
+      },
+      "format": "time"
+    },
+    {
+      "id": "solved",
+      "title": "Words found",
+      "best": "count",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "daily",
+      "title": "Daily streak",
+      "best": "days",
+      "when": {
+        "facts.solved": true,
+        "facts.daily": true
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-word",
+      "title": "First Word",
+      "description": "Find a word.",
+      "glyph": "🔤",
+      "when": {
+        "facts.solved": true
+      }
+    },
+    {
+      "id": "in-three",
+      "title": "Three's Enough",
+      "description": "Find a word in three guesses or fewer.",
+      "glyph": "🎯",
+      "when": {
+        "facts.solved": true,
+        "facts.guesses": {
+          "<=": 3
+        }
+      }
+    },
+    {
+      "id": "in-two",
+      "title": "Sharp Eye",
+      "description": "Find a word in two guesses.",
+      "glyph": "👁️",
+      "when": {
+        "facts.solved": true,
+        "facts.guesses": {
+          "<=": 2
+        }
+      }
+    },
+    {
+      "id": "in-one",
+      "title": "Mind Reader",
+      "description": "Find a word with your first guess.",
+      "glyph": "🔮",
+      "when": {
+        "facts.solved": true,
+        "facts.guesses": 1
+      }
+    },
+    {
+      "id": "last-row",
+      "title": "Close Call",
+      "description": "Find a word with your sixth guess.",
+      "glyph": "😅",
+      "when": {
+        "facts.solved": true,
+        "facts.guesses": 6
+      }
+    },
+    {
+      "id": "hints",
+      "title": "By the Book",
+      "description": "Find a word using every hint you found.",
+      "glyph": "📏",
+      "when": {
+        "facts.solved": true,
+        "facts.strict": true
+      }
+    },
+    {
+      "id": "quick",
+      "title": "Quick Study",
+      "description": "Find a word in under a minute.",
+      "glyph": "⚡",
+      "when": {
+        "facts.solved": true,
+        "facts.ms": {
+          "<": 60000
+        }
+      }
+    },
+    {
+      "id": "daily-7",
+      "title": "7-Day Streak",
+      "description": "Find today's word 7 days in a row.",
+      "glyph": "📅",
+      "when": {
+        "facts.solved": true,
+        "facts.daily": true
+      },
+      "days": 7
+    },
+    {
+      "id": "race-win",
+      "title": "Race Winner",
+      "description": "Win a race against a bot.",
+      "glyph": "🏁",
+      "when": {
+        "won": true,
+        "bots": {
+          ">=": 1
+        }
+      }
+    },
+    {
+      "id": "hundred",
+      "title": "100 Words",
+      "description": "Find 100 words.",
+      "glyph": "💯",
+      "when": {
+        "facts.solved": true
+      },
+      "count": 100
+    }
+  ],
+  "license": "MIT",
+  "licenseNotes": "The code: MIT (the repository's LICENSE). The word lists in five-letters-words.js: every guess is from ENABLE (public domain); the answers were chosen from it with SCOWL's levels (Copyright 2000-2018 Kevin Atkinson, a permissive notice kept in README.md) and English Wikipedia word counts (github.com/IlyaSemenov/wikipedia-word-frequency, MIT). tools/build-words.mjs rebuilds them; README.md has the sources and their notices.",
+  "author": "lokeshmohanty",
+  "repo": "https://github.com/lokeshmohanty/web-games"
+}
