@@ -3,7 +3,7 @@
 // allowed: every five-letter word in ENABLE (public domain), 8636 words.
 // answers: 2485 common ones of them, chosen by SCOWL's levels (Kevin Atkinson's
 // notice, README.md) and English Wikipedia's word counts (IlyaSemenov/wikipedia-word-frequency,
-// MIT), less plurals, names and a written-down skip list. README.md "Five Letters' words".
+// MIT), less plurals, names and a written-down skip list. README.md "Guess the Word's words".
 //
 // ---- English Wikipedia word counts: github.com/IlyaSemenov/wikipedia-word-frequency ----
 // MIT License

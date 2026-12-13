@@ -1,4 +1,4 @@
-// five-letters/five-letters.js — Five Letters, a five-letter word race. An SDK v2 managed game.
+// five-letters/five-letters.js — Guess the Word, a five-letter word race. An SDK v2 managed game.
 //
 // Alone it is a word to find in six guesses. With friends (or bots)
 // everybody hunts the same word at once: who gets it in the fewest guesses
@@ -85,7 +85,8 @@ style.textContent = `
 	.fl-mini { display: grid; grid-template-columns: repeat(5, var(--ms, 6px)); grid-auto-rows: var(--ms, 6px); gap: 2px; }
 	.fl-mini i { border-radius: 1px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--rule); }
 	.fl-mini i.home { background: var(--fl-home); box-shadow: none; }
-	.fl-mini i.near { background: transparent; box-shadow: inset 0 0 0 2px var(--fl-near); border-radius: 50%; }
+	/* The rings are borders, not inset shadows: Firefox drew a small inset ring with a cross in it. */
+	.fl-mini i.near { background: transparent; box-shadow: none; border: 2px solid var(--fl-near); box-sizing: border-box; border-radius: 50%; }
 	.fl-mini i.out { background: var(--ink-3); box-shadow: none; transform: scale(0.45); border-radius: 50%; }
 	.fl-mini i.pop { animation: fl-pop 260ms cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: var(--d, 0ms); }
 	@keyframes fl-pop { from { transform: scale(0.2); opacity: 0; } }
@@ -108,7 +109,7 @@ style.textContent = `
 	/* The marks' shapes, in the corner: a square inked in (in place), a ring (in the word), nothing (not in it). */
 	.fl-t.home::after, .fl-t.near::after { content: ""; position: absolute; top: 9%; right: 9%; width: 18%; height: 18%; }
 	.fl-t.home::after { background: var(--fl-on-home); border-radius: 1px; }
-	.fl-t.near::after { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--fl-near); }
+	.fl-t.near::after { border-radius: 50%; border: 2px solid var(--fl-near); box-sizing: border-box; }
 	.fl-board.hint .fl-t:not(.typed):not(.sent):not(.home):not(.near):not(.out) { border-color: color-mix(in oklch, var(--rule) 60%, var(--ink-3)); }
 	@media (prefers-reduced-motion: reduce) { .fl-t { transform: none; } .fl-mini i.pop { animation: none; } }
 	/* Two lines, always: a message that changes length never moves the tray. */
@@ -124,7 +125,8 @@ style.textContent = `
 	.fl-k { flex: 1 1 0; min-width: 0; height: calc(var(--kh, 50px) + var(--kg, 6px)); padding: calc(var(--kg, 6px) / 2); border: 0; background: none;
 		cursor: pointer; font: inherit; font-family: var(--fl-mono); font-weight: 700; font-size: 1.05rem; text-transform: uppercase; color: var(--ink);
 		-webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-	.fl-k.wide { flex: 1.55 1 0; font-size: 0.75rem; letter-spacing: 0.06em; }
+	/* ENTER keeps to its key at a phone's larger text too (Firefox for Android scales the text alone): no letter-spacing. */
+	.fl-k.wide { flex: 1.55 1 0; font-size: 0.75rem; letter-spacing: 0; }
 	.fl-cap { position: relative; display: grid; place-items: center; height: 100%; border-radius: 7px; pointer-events: none;
 		background: var(--surface-2); box-shadow: 0 3px 0 var(--fl-edge); transition: transform 70ms ease-out, box-shadow 70ms ease-out; }
 	.fl-k.down .fl-cap { transform: translateY(3px) rotate(var(--kr, 0deg)); box-shadow: 0 0 0 var(--fl-edge); }
@@ -134,7 +136,7 @@ style.textContent = `
 	.fl-k.out .fl-cap { background: var(--bg); color: var(--fl-on-out); box-shadow: inset 0 0 0 1px var(--rule); text-decoration: line-through; text-decoration-thickness: 2px; }
 	.fl-k.home .fl-cap::after, .fl-k.near .fl-cap::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; }
 	.fl-k.home .fl-cap::after { background: var(--fl-on-home); border-radius: 1px; }
-	.fl-k.near .fl-cap::after { border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--fl-near); }
+	.fl-k.near .fl-cap::after { border-radius: 50%; border: 1.5px solid var(--fl-near); box-sizing: border-box; }
 	@media (prefers-reduced-motion: reduce) { .fl-cap { transition: none; } }
 	/* A row the guess timer took: sunk, with a stroke across each block. */
 	.fl-t.late::before { content: ""; position: absolute; left: 22%; right: 22%; top: 50%; height: 2px; background: var(--ink-3); transform: rotate(-24deg); }
@@ -148,6 +150,8 @@ style.textContent = `
 	.fl-setup { display: flex; flex-direction: column; gap: 12px; align-items: center; width: 100%; max-width: 380px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
 	.fl-setup[hidden] { display: none; }
 	.fl-setup h2 { margin: 0; font-family: var(--font-display, inherit); font-weight: normal; font-size: 1.7rem; letter-spacing: 0.18em; color: var(--ink); }
+	/* A short phone: the name is in the bar above already, and the start buttons need the room. */
+	@media (max-height: 700px) { .fl-setup h2 { display: none; } }
 	.fl-logo { --ts: 34px; --tg: 4px; grid-auto-rows: 34px; }
 	.fl-hint { font-size: 0.8rem; color: var(--ink-2); text-align: center; line-height: 1.45; }
 	.fl-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
@@ -456,11 +460,22 @@ function onState() {
 		sent = null;
 		typed = state.phase === "play" ? loadDraft() : "";
 		typedFor = myRows().length;
-		if (state.phase === "play") startClock();
+		if (state.phase === "play") {
+			startClock();
+			// The host has just dealt it: PLAY AGAIN is the shell's button, and the shell keeps the
+			// focus, so the keyboard comes back here. Never on another phone: a sheet open there (its
+			// field being typed in) would lose its keys to the frame behind it.
+			if (isHost()) takeKeys();
+		}
 	}
 	if (sent && (sent.match !== state.match || myRows().length > sent.n)) {
+		// The guess's row came back. A row the timer took first (the guess reached the host a
+		// moment too late): the letters stay, for the next row, and the player is told.
+		const lost = sent.match === state.match && myRows()[sent.n]?.late && !myDone() ? sent.word : "";
 		sent = null;
-		typed = "";
+		typed = lost;
+		typedFor = lost ? myRows().length : typedFor;
+		if (lost) say("Time's up: that row is gone. Your word is still here.");
 		saveDraft();
 	}
 	if (!sent && state.phase === "play" && typedFor !== myRows().length) {
@@ -626,7 +641,7 @@ function renderSetup() {
 		t.style.setProperty("--rot", `${(i % 2 ? 1.2 : -1.2) * (i + 1) * 0.4}deg`);
 		logo.append(t);
 	});
-	setupEl.append(logo, el("h2", null, "FIVE LETTERS"));
+	setupEl.append(logo, el("h2", null, "GUESS THE WORD"));
 	const host = isHost();
 	setupEl.append(el("div", "fl-hint", !host
 		? `${nameOf(arcade.party?.host)} is setting up the game. Everybody hunts the same word; the fewest guesses win.`
@@ -709,7 +724,7 @@ function renderHud() {
 	lastHud = key;
 	clockEl.classList.toggle("hurry", hurry);
 	rowEl.replaceChildren(el("span", null, "GUESS"), el("b", null, left || "--"));
-	titleEl.replaceChildren(el("strong", null, "FIVE LETTERS"), document.createTextNode(mid));
+	titleEl.replaceChildren(el("strong", null, "GUESS THE WORD"), document.createTextNode(mid));
 	clockEl.replaceChildren(el("span", null, hurry ? "GUESS IN" : "TIME"), el("b", null, right || "-:--"));
 	clockEl.setAttribute("aria-label", hurry ? `${Math.max(0, Math.ceil(left_ / 1000))} seconds to guess` : "");
 }
@@ -809,7 +824,8 @@ function render() {
 	// choices sit high, above the tucked end card.
 	bay.hidden = setup || (state.phase === "over" && choosingNext);
 	keysEl.hidden = setup || state.phase === "over" || !playing();
-	msg.style.display = state.phase === "over" && choosingNext ? "none" : "";
+	// The setup has no message line: its room goes to the choices and the start buttons (a short phone).
+	msg.style.display = setup || (state.phase === "over" && choosingNext) ? "none" : "";
 	board.classList.toggle("hint", canType());
 	renderSetup();
 	renderRace();
@@ -873,15 +889,31 @@ function act(k) {
 	else if (k === "back") backspace();
 	else if (/^[a-z]$/.test(k)) addLetter(k);
 }
+/**
+ * The frame takes the keyboard back. The shell keeps the focus after its
+ * own buttons (PLAY AGAIN, ?, the chat), and a key's press takes no focus
+ * (below), so without this a click on the keys never gave the keyboard
+ * back: letters typed after one went to the shell, and Enter pressed its
+ * button again (the rules reopened) — the next guess never came.
+ */
+function takeKeys() {
+	try {
+		window.focus();
+	} catch {}
+}
 for (const [k, b] of Object.entries(keyEls)) {
-	// No focus from a tap or a click (the keyboard types into the row, never into a key).
+	// No focus on the key from a tap or a click (the keyboard types into the row, never into a key);
+	// the frame itself takes it.
 	b.addEventListener("mousedown", (e) => e.preventDefault());
 	b.addEventListener("pointerdown", () => {
 		b.style.setProperty("--kr", `${(Math.random() * 2.4 - 1.2).toFixed(2)}deg`);
 		b.classList.add("down");
 	});
 	for (const t of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(t, () => setTimeout(() => b.classList.remove("down"), 40));
-	b.addEventListener("click", () => act(k));
+	b.addEventListener("click", () => {
+		takeKeys();
+		act(k);
+	});
 }
 
 addEventListener("keydown", (e) => {

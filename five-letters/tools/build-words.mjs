@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * five-letters/tools/build-words.mjs — build Five Letters' word lists.
+ * five-letters/tools/build-words.mjs — build Guess the Word's word lists.
  *
  *   node five-letters/tools/build-words.mjs <cache-dir>
  *
@@ -10,7 +10,7 @@
  * ships; the sources stay out of the repository. The sources are only ever
  * read as text (the SCOWL archive is unpacked in memory, never to disk).
  *
- * The lists (README.md "Five Letters' words", RULES.md "The words"):
+ * The lists (README.md "Guess the Word's words", RULES.md "The words"):
  *
  *   allowed  every five-letter word in ENABLE (public domain): any of them
  *            is a guess.
@@ -190,7 +190,7 @@ writeFileSync(
 // allowed: every five-letter word in ENABLE (public domain), ${allowed.length} words.
 // answers: ${answers.length} common ones of them, chosen by SCOWL's levels (Kevin Atkinson's
 // notice, README.md) and English Wikipedia's word counts (IlyaSemenov/wikipedia-word-frequency,
-// MIT), less plurals, names and a written-down skip list. README.md "Five Letters' words".
+// MIT), less plurals, names and a written-down skip list. README.md "Guess the Word's words".
 //
 // ---- English Wikipedia word counts: github.com/IlyaSemenov/wikipedia-word-frequency ----
 // MIT License
