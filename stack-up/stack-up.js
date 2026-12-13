@@ -1043,24 +1043,29 @@ function finish() {
 
 /**
  * Alone (bots allowed), the host's phone keeps the game while it is on: the
- * rules' snapshot, at most once a second on a change, every 5 s while it runs
- * (the clock), and as the page is hidden. RESUME takes it back.
+ * rules' snapshot on every change — at once, or when 300 ms have passed since
+ * the last one (a big table's bots change it several times a second) — every
+ * 5 s while it runs (the clock), and as the page is hidden. A reload gives
+ * the page no time to say anything (the shell is unloading too), so what was
+ * kept before it is what RESUME takes back.
  */
+const KEEP_EVERY_MS = 300;
 let keepTimer = 0;
+let keptAt = -Infinity;
 function keepGame(now = false) {
 	if (!isHost() || !state.keep || state.phase !== "play") return;
 	const put = () => {
+		clearTimeout(keepTimer);
 		keepTimer = 0;
 		if (!isHost() || !state.keep || state.phase !== "play") return;
+		keptAt = performance.now();
 		try {
 			store.set("resume", { v: 1, at: Date.now(), snap: rules.snapshot() });
 		} catch {}
 	};
-	if (now) {
-		clearTimeout(keepTimer);
-		return put();
-	}
-	if (!keepTimer) keepTimer = setTimeout(put, 1000);
+	const wait = now ? 0 : keptAt + KEEP_EVERY_MS - performance.now();
+	if (wait <= 0) return put();
+	if (!keepTimer) keepTimer = setTimeout(put, wait);
 }
 addEventListener("visibilitychange", () => {
 	if (document.visibilityState === "hidden") keepGame(true);
