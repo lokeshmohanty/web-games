@@ -21,7 +21,7 @@
 // colour is the theme's, so it follows light, dark and neon.
 
 const FL = fiveLettersRules;
-const { LEN, ROWS, ANSWERS, isWord, strictMiss, today, clock, deckFrom, deckTo, bookFrom, bookEntry, bookAdd, usualOf } = FL;
+const { LEN, ROWS, ANSWERS, isWord, strictMiss, today, clock, deckFrom, deckTo, bookFrom, bookPack, bookEntry, bookAdd, usualOf } = FL;
 
 // ------------------------------------------------------------------ storage
 //
@@ -614,7 +614,7 @@ function renderNext() {
 	};
 	const what = el("span");
 	const extra = [state.players.length > 1 ? timerWords(n.timer) : null].filter(Boolean);
-	what.append(document.createTextNode("Next game: "), el("b", null, [n.word === "daily" ? "today's word" : n.themed && n.weekTheme ? `a new ${n.weekTheme.toLowerCase()} word` : "a new word", ruleWords(n.strict), ...extra].join(" · ")));
+	what.append(document.createTextNode("Next game: "), el("b", null, [n.word === "daily" ? "today's word" : n.themed && n.weekTheme ? "a new word from the week's theme" : "a new word", ruleWords(n.strict), ...extra].join(" · ")));
 	const line = el("div", "fl-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
@@ -669,7 +669,7 @@ function collect() {
 	const next = bookAdd(book, e);
 	if (JSON.stringify(next) === JSON.stringify(book)) return;
 	book = next;
-	store.set("book", book);
+	store.set("book", bookPack(book));
 }
 function loadMeanings() {
 	if (meanings) return;
@@ -752,7 +752,7 @@ function renderSetup() {
 	if (state.weekTheme) {
 		const t = el("div", "fl-theme");
 		t.dataset.week = "";
-		t.append(el("b", null, `${state.weekTheme} week`), document.createTextNode(" · today's word is one of them"));
+		t.append(el("b", null, `${state.weekTheme} week`), document.createTextNode(" · free play can draw from it"));
 		setupEl.append(t);
 	}
 	const host = isHost();

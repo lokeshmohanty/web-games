@@ -28,7 +28,7 @@
 // The keyboard does all of it.
 
 const PR = pixelLogicRules;
-const { SIZES, SIZE_IDS, PENALTY_MS, puzzleFrom, score, applyStroke, lineDone, lines, today, clock, galleryEntry, galleryAdd, unpackPic, ghostEntry, ghostAdd, ghostFor, ghostAt, ghostsFrom } = PR;
+const { SIZES, SIZE_IDS, PENALTY_MS, puzzleFrom, score, applyStroke, lineDone, lines, today, clock, galleryEntry, galleryAdd, galleryPack, unpackPic, ghostEntry, ghostAdd, ghostFor, ghostAt, ghostsFrom } = PR;
 
 // The host's phone's last choices (size, mistakes) open a first game's setup.
 let storage = {};
@@ -68,6 +68,7 @@ style.textContent = `
 	/* The ghost: this phone's best solve of the daily, how far along it was at this time. Faint, one line. */
 	.pl-ghost { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 520px; min-height: 20px; font-size: 0.75rem; color: var(--ink-2); opacity: 0.85; }
 	.pl-ghost[hidden] { display: none; }
+	.pl-ghost span { white-space: nowrap; }
 	.pl-ghost .pl-bar { flex: 1 1 auto; height: 8px; }
 	.pl-ghost .pl-bar i { background: var(--ink-3); transition: none; }
 	.pl-ghost b { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -355,6 +356,9 @@ const locked = () => !!board && board.lockUntil > now();
 const gone = () => !!state.left?.[me()];
 const canAct = () => !!board && playing() && state.phase === "play" && board.doneMs == null && !gone() && !locked();
 
+/** `list` cut to at most `max` entries, evenly, the last kept. */
+const thin = (list, max) => (list.length <= max ? list : Array.from({ length: max }, (_, i) => list[Math.round((i * (list.length - 1)) / (max - 1))]));
+
 /** Keep this race's sheet on the phone (see boardKey), on every stroke. */
 function save() {
 	if (!board || !playing() || state.phase !== "play") return;
@@ -365,7 +369,7 @@ function save() {
 		elapsed: Math.round(elapsed()),
 		lockLeft: Math.max(0, Math.round(board.lockUntil - now())),
 		doneMs: board.doneMs == null ? null : Math.round(board.doneMs),
-		ev: board.ev,
+		ev: thin(board.ev, 48), // the store is held to 64 KB a game: a thinned curve is enough for a ghost
 		savedAt: Date.now(),
 	});
 }
@@ -639,8 +643,8 @@ function collect() {
 	if (!e) return;
 	const next = galleryAdd(gallery, e);
 	if (JSON.stringify(next) === JSON.stringify(gallery)) return;
-	gallery = next;
-	store.set("gallery", gallery);
+	gallery = galleryAdd(galleryPack(next), null); // what fits the store (64 KB a game) is what is kept
+	store.set("gallery", galleryPack(gallery));
 }
 /** This seat's solve as a ghost (own seat, with the points recorded as it played). */
 function collectGhost() {
@@ -658,16 +662,16 @@ function renderGhost() {
 	ghostEl.hidden = !show;
 	if (!show) return void (lastGhost = "");
 	const at = Math.round(ghostAt(ghost, elapsed()));
-	const key = `${at}|${ghost.ms}`;
+	const key = `${at}|${ghost.ms}|${ghost.same}`;
 	if (key === lastGhost) return;
 	lastGhost = key;
 	const bar = el("div", "pl-bar");
 	bar.setAttribute("role", "img");
-	bar.setAttribute("aria-label", `Your best solve was ${at}% done at this time`);
+	bar.setAttribute("aria-label", `${ghost.same ? "Your best solve of this picture" : "Your best daily of this size"} was ${at}% done at this time`);
 	const i = el("i");
 	i.style.width = `${at}%`;
 	bar.append(i);
-	ghostEl.replaceChildren(el("span", null, "You best:"), bar, el("b", null, clock(ghost.ms)));
+	ghostEl.replaceChildren(el("span", null, ghost.same ? "You best:" : `Your best ${ghost.n}×${ghost.n} daily:`), bar, el("b", null, clock(ghost.ms)));
 }
 
 function drawPic(canvas, e, px) {

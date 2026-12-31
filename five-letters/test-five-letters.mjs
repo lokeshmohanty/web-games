@@ -530,7 +530,7 @@ console.log("\nthe setup only the first time, the deck");
 	check("the next game cannot be picked mid-game", typeof rules.setNext({ strict: false }) === "string");
 	rules.apply({ action: { start: "daily" }, by: "me" });
 	const first = rules.view({ seat: "me" });
-	check("TODAY'S WORD deals today's word", ANSWERS[rules.snapshot().answer] === ANSWERS[R.dailyWord(first.daily).index] && first.daily === today(new Date(0)));
+	check("TODAY'S WORD deals today's word", ANSWERS[rules.snapshot().answer] === ANSWERS[dailyIndex(first.daily)] && first.daily === today(new Date(0)));
 	check("…and it joins this device's deck", deck.size === 1 && deck.seen().has(rules.snapshot().answer));
 	rules.apply({ action: { guess: { match: first.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
@@ -705,7 +705,7 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 
 console.log("\nthe word book");
 {
-	const { bookFrom, bookEntry, bookAdd } = R;
+	const { bookFrom, bookPack, bookEntry, bookAdd } = R;
 	/** A race `me` plays alone against a bot: `wrong` misses, then the word (or nothing, for a fail). Returns me's view at the end. */
 	const play = (wrong, { solve = true, seed = 9, who = "me" } = {}) => {
 		const { rules, clock } = table([who], 1, { seed, random: rngFrom(seed * 31) });
@@ -758,11 +758,38 @@ console.log("\nthe word book");
 	// Persistence: through storage and back, and a damaged book is made safe.
 	const full = bookAdd(bookAdd(twice, { ...le, race: "x" }), { race: "y", word: ANSWERS[5], solved: true, n: 6, at: 42 });
 	const back = bookFrom(JSON.parse(JSON.stringify(full)));
-	check("the book survives storage (JSON round trip) exactly", JSON.stringify(back) === JSON.stringify(full));
+	const day = (at) => Math.floor(at / 86_400_000);
+	const packed = bookPack(full);
+	const round = bookFrom(JSON.parse(JSON.stringify(packed)));
+	check("the book survives storage (packed, JSON round trip): its words, guesses, days, histogram and fails", JSON.stringify(Object.keys(round.words).sort()) === JSON.stringify(Object.keys(full.words).sort()) && Object.entries(full.words).every(([w, x]) => round.words[w].n === x.n && day(round.words[w].at) === day(x.at)) && round.hist.join() === full.hist.join() && round.fails === full.fails && round.last === full.last);
+	check("…and the old plain form (never shipped) is still read", JSON.stringify(Object.keys(back.words).sort()) === JSON.stringify(Object.keys(full.words).sort()));
 	check("histogram counts: one in 2, one in 3, one in 6, one fail", back.hist.join() === "0,1,1,0,0,1" && back.fails === 1, back.hist.join());
 	const bad = bookFrom({ words: { zzzzz: { at: 1, n: 2 }, [won.W]: { at: 5, n: 9 }, [ANSWERS[1]]: { at: 7, n: 4 } }, hist: [1, "x", -3], fails: "no" });
 	check("a damaged book keeps what is sound: unknown words, bad counts and junk are dropped", Object.keys(bad.words).join() === ANSWERS[1] && bad.hist.join() === "1,0,0,0,0,0" && bad.fails === 0);
 	check("no book at all is an empty one", bookFrom(null).hist.length === 6 && Object.keys(bookFrom("junk").words).length === 0);
+
+	// The arcade keeps 64 KB a game, for the whole store (an over-cap write is dropped silently).
+	{
+		const all = { words: {}, hist: [40, 300, 700, 600, 300, 100], fails: 45, last: "abcdefghijklm" };
+		ANSWERS.forEach((w, i) => (all.words[w] = { at: Date.UTC(2026, 0, 1) + (i % 700) * 86_400_000, n: 1 + (i % 6) }));
+		const stored = bookPack(all);
+		const store = {
+			book: stored,
+			seen: R.deckTo(new Set(ANSWERS.map((_, i) => i))),
+			draft: { race: "abcdefghijklm", n: 5, letters: "cran", savedAt: Date.now() },
+			clock: { race: "abcdefghijklm", at: Date.now(), savedAt: Date.now() },
+			best: { fewest: 1, fastest: 12345 },
+			daily: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`2026-12-${String(i).padStart(2, "0")}`, { solved: true, n: 3, ms: 123456 }])),
+			strict: true,
+			themed: true,
+			timer: 120,
+		};
+		const bytes = JSON.stringify(store).length;
+		check(`a book with all ${ANSWERS.length} words, and the deck, draft, daily and the rest of the store, is ${(bytes / 1024).toFixed(1)} KB: under the 60 KB the arcade allows`, bytes < 60_000 && JSON.stringify(stored).length < 24_000, `${bytes} bytes, the book ${JSON.stringify(stored).length}`);
+		const back = bookFrom(JSON.parse(JSON.stringify(stored)));
+		check("…and it reads back whole", Object.keys(back.words).length === ANSWERS.length && back.words[ANSWERS[1234]].n === 1 + (1234 % 6) && back.hist.join() === all.hist.join());
+		check("a book string that is cut short or garbled keeps what is sound", Object.keys(bookFrom({ w: stored.w.slice(0, 7 * 10 + 3), h: [], f: 0 }).words).length === 10 && Object.keys(bookFrom({ w: "zzzzzzz!!!!!!!", h: [] }).words).length === 0);
+	}
 }
 
 console.log("\nthe meanings");
@@ -774,9 +801,35 @@ console.log("\nthe meanings");
 	check("WordNet's notice travels with the file", /WordNet 3\.1 Copyright 2011 by Princeton University/.test(m._notice) && /AS IS/.test(m._notice));
 }
 
+console.log("\nthe daily is unchanged");
+{
+	// The owner's rule: the daily keeps the full pool, one fixed shuffle, no repeats until it is spent. These
+	// words were dealt by the first version of the game; no change may move any of them.
+	const fixed = { "2026-01-01": "cocky", "2026-06-15": "happy", "2026-12-31": "smash", "2027-01-04": "cheek", "2027-12-25": "lodge", "2028-02-29": "shook", "2025-12-31": "knelt", "2030-07-04": "lobby" };
+	check("dailyIndex gives the same word on fixed dates (2026-12-31 smash, 2027-01-04 cheek …)", Object.entries(fixed).every(([d, w]) => ANSWERS[dailyIndex(d)] === w), Object.entries(fixed).filter(([d, w]) => ANSWERS[dailyIndex(d)] !== w).join());
+	// And the themes do not touch it: loaded with and without the themes data, every date's word is the same.
+	const keep = globalThis.fiveLettersRules;
+	const savedThemes = globalThis.fiveLettersThemes;
+	delete globalThis.fiveLettersThemes;
+	new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
+	const bare = globalThis.fiveLettersRules;
+	globalThis.fiveLettersRules = keep;
+	globalThis.fiveLettersThemes = savedThemes;
+	let same = true;
+	for (let k = 0; k < 1500; k++) {
+		const t = new Date(Date.UTC(2026, 0, 1 + k));
+		const d = `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${String(t.getUTCDate()).padStart(2, "0")}`;
+		if (dailyIndex(d) !== bare.dailyIndex(d)) same = false;
+	}
+	check("the daily is the same with the themes data and without it, for 1,500 days", same);
+	const days = new Set();
+	for (let k = 0; k < ANSWERS.length; k++) days.add(dailyIndex(`${new Date(Date.UTC(2026, 0, 1 + k)).toISOString().slice(0, 10)}`));
+	check("…and every answer is a daily once before any comes back (the full pool)", days.size === ANSWERS.length);
+}
+
 console.log("\nthemed weeks");
 {
-	const { THEMES, weekTheme, dailyWord, usualOf } = R;
+	const { THEMES, weekTheme, usualOf } = R;
 	const ids = THEMES.map((t) => t.id);
 	check(`the themes data loaded: ${THEMES.length} themes, each with at least 40 answers (${THEMES.map((t) => `${t.name} ${t.pool.length}`).join(", ")})`, THEMES.length >= 5 && THEMES.every((t) => t.pool.length >= 40 && new Set(t.pool).size === t.pool.length && t.pool.every((i) => i >= 0 && i < ANSWERS.length)));
 	check("no answer is in two themes", new Set(THEMES.flatMap((t) => t.pool)).size === THEMES.reduce((a, t) => a + t.pool.length, 0));
@@ -791,11 +844,9 @@ console.log("\nthemed weeks");
 	globalThis.fiveLettersRules = keep;
 	let same = true;
 	for (let k = 0; k < 800; k++) {
-		const a = dailyWord(dayStr(k));
-		const b = other2.dailyWord(dayStr(k));
-		if (a.index !== b.index || a.theme?.id !== b.theme?.id) same = false;
+		if (weekTheme(dayStr(k)).id !== other2.weekTheme(dayStr(k)).id) same = false;
 	}
-	check("the week's theme and the themed daily are identical on another device, for 800 days", same);
+	check("the week's theme is identical on another device, for 800 days", same);
 	check("a week has one theme, Monday to Sunday, and the next week is another", [0, 1, 2, 3, 4, 5, 6].every((d) => weekTheme(dayStr(d)).id === weekTheme(dayStr(0)).id) && weekTheme(dayStr(7)).id !== weekTheme(dayStr(0)).id);
 	// Rounds of weeks, as the rules count them (absolute week numbers, T to a round): every theme once a round.
 	const byRound = new Map();
@@ -808,15 +859,6 @@ console.log("\nthemed weeks");
 	}
 	const full = [...byRound.values()].filter((m) => m.size === ids.length);
 	check(`every whole round of weeks visits each theme once (${full.length} rounds checked)`, full.length >= 4 && full.every((m) => new Set(m.values()).size === ids.length));
-	check("a day's word is in that week's theme, and a day is a word for everyone", Array.from({ length: 200 }, (_, k) => dayStr(k)).every((d) => weekTheme(d).pool.includes(dailyWord(d).index) && dailyWord(d).index === dailyWord(d).index));
-	// No repeat until the theme's pool is spent: walk one theme's days in order.
-	const T = THEMES[0];
-	const seenDays = [];
-	for (let k = 0; seenDays.length < T.pool.length; k++) if (weekTheme(dayStr(k)).id === T.id) seenDays.push(dailyWord(dayStr(k)).index);
-	check(`the days of one theme (${T.name}) use all ${T.pool.length} of its words once before any comes back`, new Set(seenDays).size === T.pool.length);
-	const after = [];
-	for (let k = 0; after.length < 7; k++) if (weekTheme(dayStr(k + 5000)).id === T.id) after.push(dailyWord(dayStr(k + 5000)).index);
-	check("…and past a spent pool it simply goes on again from the same shuffle", after.every((i) => T.pool.includes(i)));
 	// Free play from the theme, with a deck, through the race rules: no word twice until the pool is spent.
 	const poolDeck = () => {
 		let seen = new Set();
@@ -845,7 +887,7 @@ console.log("\nthemed weeks");
 	const dr = R.race({ host: () => "me", now: () => 0, deck: poolDeck() });
 	dr.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 4, match: 0 });
 	dr.apply({ action: { start: "daily" }, by: "me" });
-	check("TODAY'S WORD is the themed daily, and its view says the theme", dr.snapshot().answer === dailyWord(today(new Date(0))).index && dr.view({ seat: "me" }).theme === t0.name);
+	check("TODAY'S WORD is the plain daily whatever the theme, and says so only when the word is of the week's theme", dr.snapshot().answer === dailyIndex(today(new Date(0))) && dr.view({ seat: "me" }).theme === null && (dr.view({ seat: "me" }).dailyOf === (t0.pool.includes(dr.snapshot().answer) ? t0.name : null)));
 	// Without the themes data the game is as before.
 	const savedThemes = globalThis.fiveLettersThemes;
 	delete globalThis.fiveLettersThemes;
@@ -853,7 +895,7 @@ console.log("\nthemed weeks");
 	const bare = globalThis.fiveLettersRules;
 	globalThis.fiveLettersRules = keep;
 	globalThis.fiveLettersThemes = savedThemes;
-	check("with no themes data there are no themed weeks and the daily is the plain daily", bare.THEMES.length === 0 && bare.weekTheme("2026-06-01") === null && bare.dailyWord("2026-06-01").index === bare.dailyIndex("2026-06-01") && bare.dailyWord("2026-06-01").theme === null);
+	check("with no themes data there are no themed weeks", bare.THEMES.length === 0 && bare.weekTheme("2026-06-01") === null && true);
 	const br = bare.race({ host: () => "me", now: () => 0 });
 	br.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 1, match: 0 });
 	check("…and the themed choice is refused", typeof br.apply({ action: { themed: true }, by: "me" }) === "string" && br.view({ seat: "me" }).weekTheme === null);

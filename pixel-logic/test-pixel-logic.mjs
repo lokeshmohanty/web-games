@@ -750,5 +750,61 @@ console.log("\nthe ghost (your best solve, raced on the daily)");
 	check("a daily solved through the rules makes the human seat's ghost (and not the bot's)", ge?.daily === true && ge.ms === 64_000 && ghostEntry(rv, "bot_1", ev) === null && ge.s[GHOST_SAMPLES - 1] === 100 && ge.s[8] === 50, JSON.stringify(ge));
 }
 
+// ---------------------------------------------------------------------------
+console.log("\nwhat is stored (the arcade keeps 64 KB a game, the whole store, and drops a write over it)");
+
+{
+	const { galleryEntry, galleryAdd, galleryPack, validEntry, GALLERY_BYTES, GALLERY_MAX, ghostAdd, ghostFor, ghostEntry } = R;
+	const wire = deal(5, "store-1");
+	const e = galleryEntry({ puzzle: wire, players: ["me"], left: {}, times: { me: 61234 }, daily: "2026-12-31" }, "me", Date.UTC(2026, 11, 31, 15, 0));
+	const rows = galleryPack([e]);
+	check("a stored picture is a short row: [size, cells, day, ms, daily], no id, no second copy of the picture", Array.isArray(rows[0]) && rows[0].length === 5 && rows[0][0] === 5 && rows[0][1] === e.hex && rows[0][3] === 61234 && JSON.stringify(rows[0]).length < 50, JSON.stringify(rows[0]));
+	const back = galleryAdd(JSON.parse(JSON.stringify(rows)), null);
+	check("it reads back: the id from size and cells, the date to the day, the daily flag", back.length === 1 && back[0].id === e.id && back[0].ms === 61234 && Math.floor(back[0].at / 86_400_000) === Math.floor(e.at / 86_400_000) && !!back[0].daily);
+	const big = Array.from({ length: GALLERY_MAX }, (_, i) => ({ id: "", n: 15, hex: i.toString(16).padStart(57, "a").slice(-57), at: Date.UTC(2026, 0, 1) + i * 86_400_000, ms: 1_234_567, daily: true }));
+	const full = galleryPack(galleryAdd(big, null));
+	check(`400 pictures of 15 x 15, the largest, take ${JSON.stringify(full).length} bytes: under the ${GALLERY_BYTES} the gallery may hold`, full.length === GALLERY_MAX && JSON.stringify(full).length <= GALLERY_BYTES, JSON.stringify(full).length);
+	const heavy = Array.from({ length: GALLERY_MAX }, (_, i) => ({ n: 15, hex: i.toString(16).padStart(57, "b").slice(-57), at: Date.UTC(2026, 0, 1) + i * 86_400_000, ms: 9_999_999, daily: true }));
+	check("…even with the longest times and dates (the byte trim is a guard that never has to drop at 400)", (() => { const p = galleryPack(galleryAdd(heavy, null)); return p.length === GALLERY_MAX && JSON.stringify(p).length <= GALLERY_BYTES && p.at(-1)[1] === heavy.at(-1).hex; })());
+	// Damaged entries never reach the page.
+	const good = { n: 5, hex: "1234567", at: Date.UTC(2026, 5, 1), ms: 5000 };
+	const bad = [
+		{ ...good, n: 7 }, { ...good, n: "5" }, { ...good, hex: "123456" }, { ...good, hex: "12345678" }, { ...good, hex: "123456g" }, { ...good, hex: "ABCDEFA" }, { ...good, hex: 1234567 },
+		{ ...good, at: NaN }, { ...good, at: "x" }, { ...good, ms: Infinity }, { ...good, ms: undefined }, { ...good, ms: -5 },
+		[5, "1234567", NaN, 5000], [5, "zz", 1, 5], [3, "0", 1, 5], [], "junk", 7, null, undefined,
+	];
+	check(`${bad.length} kinds of damaged entry are dropped, the good one stays`, galleryAdd([good, ...bad], null).length === 1 && galleryAdd([good, ...bad], null)[0].hex === "1234567" && bad.every((b) => !validEntry(b)), String(bad.findIndex((b) => validEntry(b))));
+	check("a damaged entry cannot be added either", galleryAdd([], { ...good, hex: "zz" }).length === 0 && galleryAdd([], { ...good, n: 6 }).length === 0 && galleryAdd([], good).length === 1);
+	check("every 15 x 15 / 10 x 10 / 5 x 5 entry is valid at its size", [[5, 7], [10, 25], [15, 57]].every(([n, len]) => validEntry({ n, hex: "f".repeat(len), at: 1, ms: 1 }) && !validEntry({ n, hex: "f".repeat(len + 1), at: 1, ms: 1 })));
+
+	// The whole store, full: gallery, the sheet in progress, bests, dailies, ghosts.
+	const ghosts = {};
+	for (let i = 0; i < R.GHOST_MAX; i++) {
+		const pic = deal([5, 10, 15][i % 3], `ghost-store-${i}`);
+		const ge = ghostEntry({ puzzle: pic, toFill: 50, players: ["me"], left: {}, times: { me: 100_000 + i }, daily: "2026-12-31" }, "me", Array.from({ length: 48 }, (_, k) => [k * 2000, k]), Date.UTC(2026, 11, 1) + i * 86_400_000);
+		Object.assign(ghosts, ghostAdd(ghosts, { ...ge, daily: i % 2 === 0 }));
+	}
+	const store = {
+		gallery: full,
+		current: { key: "abcdefghijklmabcdefghijklm:15:" + "1".repeat(8), marks: "2".repeat(225), slips: 3, elapsed: 600000, lockLeft: 0, doneMs: null, ev: Array.from({ length: 48 }, (_, k) => [k * 12345, k * 4]), savedAt: Date.now() },
+		best: { 5: 12345, 10: 123456, 15: 1234567 },
+		daily: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`2026-12-${String(i).padStart(2, "0")}:15`, 1234567])),
+		ghosts,
+		size: 15,
+		mistakes: "penalty",
+	};
+	const bytes = JSON.stringify(store).length;
+	check(`a full store (400 pictures, the sheet, bests, 60 dailies, ${Object.keys(ghosts).length} ghosts) is ${(bytes / 1024).toFixed(1)} KB: under 60 KB`, bytes < 60_000, `${bytes} bytes: ${Object.entries(store).map(([k, v]) => `${k} ${JSON.stringify(v).length}`).join(", ")}`);
+	// The ghost for the daily: this picture's, else the size's, named as such.
+	const here = deal(5, "ghost-same");
+	const ge = ghostEntry({ puzzle: here, toFill: 12, players: ["me"], left: {}, times: { me: 90_000 }, daily: "2026-12-30" }, "me", [[10_000, 6], [90_000, 12]], 5);
+	const gm = ghostAdd(undefined, ge);
+	const same = ghostFor(gm, here);
+	const elsewhere = ghostFor(gm, deal(5, "ghost-other"));
+	check("the daily's ghost on the same picture is that picture's best, said so", same?.same === true && same.ms === 90_000);
+	check("on another picture of the size it is the size's daily best, and says it is not this picture", elsewhere?.same === false && elsewhere.n === 5 && elsewhere.ms === 90_000);
+	check("a non-daily solve leaves no size ghost to stand in for a picture", ghostFor(ghostAdd(undefined, { ...ge, daily: false }), deal(5, "ghost-other")) === null);
+}
+
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

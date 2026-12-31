@@ -191,12 +191,14 @@ meaning, only where WordNet has the word as itself. A theme with fewer than
 40 answers is left out (Feelings, with 38, is). The seven that remain are
 Animals, Food & drink, Body, Nature, Motion, People and Things we make
 (48 to 237 answers each), in the generated `five-letters/five-letters-themes.js`
-(6.6 KB, loaded with the game), built by the same
+(6.6 KB, loaded with the game, so the host's rules can read it), built by the same
 `tools/build-meanings.mjs` run, and carrying the same notice (below) in its
 header. Every week (Monday to Sunday) has one theme, the same on every
-phone, and its daily word is the next in that theme's own fixed shuffle, so
-none comes back until the theme's pool is spent. With the file missing the
-daily is the plain daily.
+phone. The theme is a label and a pool for free play ("this week's theme");
+it never picks the daily word, which keeps the whole list in its one fixed
+shuffle, so every date has the word it always had. Only when that word
+happens to be of the week's theme does the end card say so. With the file
+missing there are no themed weeks.
 
 WordNet's notice, as it must travel with its data:
 

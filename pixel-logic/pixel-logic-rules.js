@@ -924,12 +924,18 @@
 	// An entry is made for the page's own seat only: a rival's solve, a race
 	// this seat left, or one it never filled, makes none.
 	const GALLERY_MAX = 400;
+	/** The arcade keeps 64 KB a game, for the whole store; the gallery's share, in bytes of its stored form. */
+	const GALLERY_BYTES = 36_000;
+	const DAY_MS = 86_400_000;
 	const packPic = (pic) => {
 		let out = "";
 		for (let i = 0; i < pic.length; i += 4) out += ((pic[i] ? 8 : 0) | (pic[i + 1] ? 4 : 0) | (pic[i + 2] ? 2 : 0) | (pic[i + 3] ? 1 : 0)).toString(16);
 		return out;
 	};
 	const unpackPic = (hex, n) => Uint8Array.from({ length: n * n }, (_, i) => (parseInt(hex[i >> 2], 16) >> (3 - (i & 3))) & 1);
+	/** Whether `e` is an entry the page can draw: a size the game deals, its cells in the right number of hex digits, a date and a time. */
+	const validEntry = (e) =>
+		!!e && (e.n === 5 || e.n === 10 || e.n === 15) && typeof e.hex === "string" && e.hex.length === Math.ceil((e.n * e.n) / 4) && /^[0-9a-f]+$/.test(e.hex) && Number.isFinite(e.at) && Number.isFinite(e.ms) && e.ms > 0;
 	/** { id, n, hex, at, ms, daily? } for `self`'s solved picture in `v` (a race's view), or null. */
 	function galleryEntry(v, self, at = Date.now()) {
 		const ms = v?.times?.[self];
@@ -937,17 +943,32 @@
 		if (self == null || !Number.isFinite(ms) || !v.players?.includes(self) || v.left?.[self]) return null;
 		if (!p || !Number.isInteger(p.n) || p.n < 1 || typeof p.pic !== "string" || p.pic.length !== p.n * p.n || /[^01]/.test(p.pic)) return null;
 		const hex = packPic(Array.from(p.pic, Number));
-		return { id: `${p.n}:${hex}`, n: p.n, hex, at, ms: Math.round(ms), ...(v.daily ? { daily: v.daily } : {}) };
+		const e = { id: `${p.n}:${hex}`, n: p.n, hex, at, ms: Math.round(ms), ...(v.daily ? { daily: v.daily } : {}) };
+		return validEntry(e) ? e : null;
 	}
-	/** The list with `e` in it: a picture already there stays once (its first date, its best time); the oldest go past GALLERY_MAX. */
+	/**
+	 * The gallery as the page stores it: [n, hex, day, ms, daily?] a picture
+	 * (the id is n and hex; the date kept to the day), about 80 bytes of a
+	 * 15 x 15. Past GALLERY_MAX pictures or GALLERY_BYTES the oldest go.
+	 */
+	function galleryPack(list) {
+		let rows = galleryAdd(list, null).map((e) => [e.n, e.hex, Math.floor(e.at / DAY_MS), e.ms, ...(e.daily ? [1] : [])]);
+		while (rows.length > 1 && JSON.stringify(rows).length > GALLERY_BYTES) rows = rows.slice(1);
+		return rows;
+	}
+	/** The list (oldest first, objects) from stored rows, or from the plain objects this branch first used; whatever is not a drawable picture is dropped. */
 	function galleryAdd(list, e) {
-		const old = Array.isArray(list) ? list.filter((x) => x && typeof x.id === "string") : [];
-		if (!e) return old;
-		const i = old.findIndex((x) => x.id === e.id);
-		const out = old.slice();
-		if (i < 0) out.push(e);
-		else if (e.ms < out[i].ms) out[i] = { ...out[i], ms: e.ms };
-		return out.sort((a, b) => a.at - b.at).slice(-GALLERY_MAX);
+		const old = [];
+		for (const x of Array.isArray(list) ? list : []) {
+			const o = Array.isArray(x) ? { n: x[0], hex: x[1], at: x[2] * DAY_MS, ms: x[3], ...(x[4] ? { daily: true } : {}) } : x && typeof x === "object" ? x : null;
+			if (o && validEntry(o)) old.push({ ...o, id: `${o.n}:${o.hex}` });
+		}
+		if (e && validEntry(e)) {
+			const i = old.findIndex((x) => x.id === e.id);
+			if (i < 0) old.push({ ...e, id: `${e.n}:${e.hex}` });
+			else if (e.ms < old[i].ms) old[i] = { ...old[i], ms: e.ms };
+		}
+		return old.sort((a, b) => a.at - b.at).slice(-GALLERY_MAX);
 	}
 
 	// ---- ghosts: this seat's best solves, to race when playing the daily alone ----
@@ -1003,16 +1024,22 @@
 		}
 		return Object.fromEntries(Object.entries(out).sort(([, a], [, b]) => a.at - b.at).slice(-GHOST_MAX));
 	}
-	/** The ghost to show for playing `puzzle` (a wire { n, pic }) as the daily: this picture's best, else this size's daily best; null for none. */
+	/**
+	 * The ghost to race on the daily alone: this picture's best ({ ms, at, s,
+	 * same: true }) when it has been played before; else this size's daily best
+	 * ({ …, same: false, n }), which the page names as such, not as a race on
+	 * this picture; null for none.
+	 */
 	function ghostFor(map, puzzle) {
 		if (!puzzle || !Number.isInteger(puzzle.n) || typeof puzzle.pic !== "string") return null;
 		const m = ghostsFrom(map);
 		const id = `${puzzle.n}:${packPic(Array.from(puzzle.pic, Number))}`;
-		return m[`p:${id}`] ?? m[`d:${puzzle.n}`] ?? null;
+		if (m[`p:${id}`]) return { ...m[`p:${id}`], same: true, n: puzzle.n };
+		return m[`d:${puzzle.n}`] ? { ...m[`d:${puzzle.n}`], same: false, n: puzzle.n } : null;
 	}
 
 	globalThis.pixelLogicRules = {
 		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, BOT_LEVELS, BOT, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
-		EASY, giveaway, linesFit, STYLES, galleryEntry, galleryAdd, unpackPic, GALLERY_MAX, GHOST_SAMPLES, GHOST_MAX, ghostSamples, ghostAt, ghostEntry, ghostAdd, ghostFor, ghostsFrom, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
+		EASY, giveaway, linesFit, STYLES, galleryEntry, galleryAdd, galleryPack, unpackPic, GALLERY_MAX, GALLERY_BYTES, validEntry, GHOST_SAMPLES, GHOST_MAX, ghostSamples, ghostAt, ghostEntry, ghostAdd, ghostFor, ghostsFrom, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
 	};
 })();

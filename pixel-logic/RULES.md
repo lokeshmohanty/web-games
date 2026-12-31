@@ -37,3 +37,7 @@ A row of five with the clue **4**: the run starts in the first or second cell, s
 - **Two fingers** pinch and pan a sheet bigger than the screen, and so does a drag that starts on the numbers. **−** and **+**, or Ctrl and the mouse wheel, zoom it.
 - **Mouse:** right-click (or right-drag) to cross.
 - **Keyboard:** the arrow keys move, **Enter** or **Space** puts down the switch's mark, **F** fills, **X** crosses, **M** switches FILL and CROSS, **+** and **−** zoom, **0** fits the sheet.
+
+## Your gallery and your ghost
+- **GALLERY** on the setup shows every picture you have solved on this phone, alone or in a race, drawn small with the time it took, and "23 pictures". Tap one to see it large with its date. A picture is in it once (its first day, its best time). Only your own solves count, not a rival's. It is kept on this phone, as the picture's cells, and nowhere else.
+- **Your ghost:** playing today's puzzle alone, a faint bar under the top shows how far along your best solve of this picture was at this time ("You best: ▓▓░░ 2:03"). If you have not solved this picture before, it shows your best daily of this size, named so ("Your best 10×10 daily"). Nothing shows until you have a solve, or on any other puzzle.
