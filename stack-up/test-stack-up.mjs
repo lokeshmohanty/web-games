@@ -14,6 +14,7 @@
 import { readFileSync } from "node:fs";
 
 // The rules alone: no document, no platform.
+new Function(readFileSync(new URL("./modes.js", import.meta.url), "utf8"))();
 new Function(readFileSync(new URL("./stack-up-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.stackUpRules;
 const { DIRS, slide, canMove, spawnFor, newGame, play, chooseMove, legalMoves, standings, rngFrom } = R;
@@ -232,7 +233,7 @@ console.log("\nthe race, as the platform runs it");
 	check("the heir restores the race mid-way", hv.phase === "play" && hv.progress.pB.score === 120 && hv.seed === snap.seed && hv.elapsed >= 1000);
 	check("and its bots carry on", same(heir.turn(), ["bot_1"]));
 	// The end: the next game, then PLAY AGAIN straight in.
-	check("the next game starts as this one", same(rules.nextGame(), { daily: false, size: 4, length: "3", target: 9, mode: "race" }));
+	check("the next game starts as this one", same(rules.nextGame(), { daily: false, size: 4, length: "3", target: 9, mode: "race", twist: "normal" }));
 	check("CHANGE picks the next game's settings", rules.setNext({ size: 5, target: 10 }) == null && rules.nextGame().size === 5);
 	check("a bad pick is refused", typeof rules.setNext({ length: "7" }) === "string");
 	const seed1 = v.seed;
@@ -586,7 +587,7 @@ const ways = (v) => {
 	v = rules.view({ seat: null });
 	check("when the clock runs out the game ends (a swipe then does not land)", v.phase === "over" && v.end === "time" && v.n === v2.n);
 	const r = rules.result();
-	check("the result: by score, the leaver last, a race-like ffa with the mode in its facts", r.kind === "ffa" && same(r.ranking.at(-1), ["b"]) && r.facts.mode === "turns" && !("title" in r), JSON.stringify(r.ranking));
+	check("the result: by score, the leaver last, a race-like ffa with the mode in its facts", r.kind === "ffa" && same(r.ranking.at(-1), ["b"]) && r.facts.how === "turns" && !("title" in r), JSON.stringify(r.ranking));
 	check("…the details say turns and how many swipes", r.details.some((d) => d.label === "Mode" && d.value === "Turns") && r.details.some((d) => d.label === "Swipes" && d.value === v.n));
 	// PLAY AGAIN: the next player starts.
 	rules.init({ seats, opts: {}, seed: 6, match: 1 });
@@ -682,10 +683,10 @@ const ways = (v) => {
 	race.apply({ action: { start: "new", mode: "race", target: 0, length: "none" }, by: "a" });
 	race.leave({ seat: "b" });
 	race.apply({ action: { progress: { match: race.view({ seat: null }).match, score: 8, best: 3, moves: 2, stuck: true } }, by: "a" });
-	check("facts.mode: alone, race or turns", alone.result()?.facts.mode === "alone" && race.result()?.facts.mode === "race");
+	check("facts.how: alone, race or turns", alone.result()?.facts.how === "alone" && race.result()?.facts.how === "race");
 	const manifest = JSON.parse(readFileSync(new URL("./game.json", import.meta.url), "utf8"));
 	const rec = (id) => manifest.records.find((r) => r.id === id);
-	check("game.json: Best score and Tallest stack only from alone and race", ["score", "stack"].every((id) => same(rec(id)?.when, { "facts.mode": { in: ["alone", "race"] } })));
+	check("game.json: Best score and Tallest stack only from alone and race, in normal play", ["score", "stack"].every((id) => same(rec(id)?.when, { "facts.how": { in: ["alone", "race"] }, "facts.mode": null })));
 }
 
 // ---------------------------------------------------------------------------
@@ -831,6 +832,106 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	check("hard scores more than medium, medium more than easy", h.score > m.score && m.score > e.score);
 	check("no swipe takes over 30 ms at any level", Math.max(e.slowest, m.slowest, h.slowest) < 30);
 	check("the pace: hard swipes quicker than medium, medium quicker than easy", R.BOT.hard.pace < R.BOT.medium.pace && R.BOT.medium.pace < R.BOT.easy.pace);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nchallenges: zen, sprint (shared/modes.js); a day's chips are always normal");
+
+{
+	let t = 1_000;
+	const solo = [{ id: "me", bot: false }];
+	const table = [{ id: "a", bot: false }, { id: "b", bot: false }];
+	const open = (seats, setup, start = { start: "new" }, last = null) => {
+		const rules = R.race({ host: () => seats[0].id, now: () => t, random: () => 0.5, last: () => last });
+		rules.init({ seats, opts: {}, seed: 3, match: 0 });
+		let why = null;
+		if (rules.view({ seat: null }).phase === "setup") {
+			why = rules.apply({ action: { set: setup }, by: seats[0].id });
+			if (!why) rules.apply({ action: start, by: seats[0].id });
+		}
+		return { rules, why, v: rules.view({ seat: seats[0].id }) };
+	};
+	const report = (rules, by, over) => rules.apply({ action: { progress: { match: rules.view({ seat: null }).match, score: 40, best: 3, moves: 20, stuck: false, ...over } }, by });
+
+	// Zen: no clock, no failing, solved only on completion.
+	{
+		t = 1_000;
+		const { rules, v } = open(solo, { twist: "zen", length: "1", target: 8 });
+		check("zen has no clock, whatever length was picked, and keeps the target", v.run === "zen" && v.ms === 0 && v.length === "none" && v.target === 8);
+		t += 10 * 60_000;
+		rules.apply({ action: { tick: 1 }, by: "me" });
+		check("zen: ten minutes on, still playing", rules.view({ seat: null }).phase === "play");
+		report(rules, "me", { stuck: true, best: 5 });
+		const r = rules.result();
+		check("zen: a full board ends it without a fail: solved is absent, never false", r && !("solved" in r) && r.facts.mode === "zen");
+		const z = open(solo, { twist: "zen", length: "3", target: 8 });
+		report(z.rules, "me", { best: 8, score: 900 });
+		const zr = z.rules.result();
+		check("zen: the target built is solved: true, facts.mode zen", zr?.solved === true && zr.facts.mode === "zen" && zr.facts.how === "alone");
+		const none = open(solo, { twist: "zen", target: 0 });
+		report(none.rules, "me", { stuck: true });
+		check("zen with no target never reaches solved", !("solved" in none.rules.result()));
+		check("zen's own picks survive in the next game (PLAY AGAIN)", same(rules.nextGame(), { daily: false, size: 4, length: "1", target: 8, mode: "turns", twist: "zen" }), JSON.stringify(rules.nextGame()));
+	}
+	{
+		const { why } = open(table, { twist: "zen" });
+		check("zen is solo only: the host cannot pick it at a table", typeof why === "string");
+		const loc = R.race({ host: () => "a", now: () => 0, last: () => ({ size: 4, length: "3", target: 9, twist: "zen" }) });
+		loc.init({ seats: table, opts: {}, seed: 1, match: 0 });
+		loc.apply({ action: { set: {} }, by: "a" });
+		loc.apply({ action: { start: "new" }, by: "a" });
+		check("…and a kept zen setting runs normal at a table", loc.view({ seat: null }).run === "normal" && loc.view({ seat: null }).ms === 180_000);
+	}
+
+	// Sprint: a stack of six in a minute.
+	{
+		t = 1_000;
+		const { rules, v } = open(solo, { twist: "sprint", length: "10", target: 11 });
+		check("sprint: one minute, a stack of 6, whatever was picked", v.run === "sprint" && v.ms === 60_000 && v.length === "1" && v.target === 6);
+		check("sprint's picks are kept for the next game", rules.nextGame().length === "10" && rules.nextGame().target === 11 && rules.nextGame().twist === "sprint");
+		t += 61_000;
+		rules.apply({ action: { timeup: v.match }, by: "me" });
+		const r = rules.result();
+		check("sprint times out: solved is false, facts.mode sprint", r?.solved === false && r.facts.mode === "sprint" && r.facts.how === "alone", JSON.stringify(r));
+		const w = open(solo, { twist: "sprint" });
+		report(w.rules, "me", { best: 6, score: 300 });
+		check("sprint solved in time: solved true, facts.mode sprint", w.rules.result()?.solved === true && w.rules.result().facts.mode === "sprint");
+	}
+	{
+		t = 1_000;
+		const { rules, v } = open(table, { twist: "sprint", mode: "race" });
+		check("sprint is offered at a table: a race to a stack of 6", v.run === "sprint" && v.how === "race" && v.target === 6 && v.ms === 60_000);
+		report(rules, "a", { best: 6 });
+		const r = rules.result();
+		check("…first to the stack wins, the result an ffa with facts.mode sprint", r.kind === "ffa" && same(r.ranking[0], ["a"]) && r.facts.mode === "sprint" && !("solved" in r));
+	}
+
+	// A day's chips are always normal.
+	for (const twist of ["zen", "sprint"]) {
+		t = 1_000;
+		const { rules, v } = open(solo, { twist, length: "5", target: 10 }, { start: "daily" });
+		report(rules, "me", { stuck: true, best: 4 });
+		const r = rules.result();
+		check(`today's chips with ${twist} picked run normal: own length and target, no facts.mode`, v.run === "normal" && v.daily != null && v.length === "5" && v.target === 10 && !("mode" in r.facts) && r.facts.daily === true);
+	}
+	{
+		const { rules } = open(solo, { twist: "zen" }, { start: "daily" });
+		check("…and the pick is still zen for the next (not a day's) game", rules.nextGame().twist === "zen");
+	}
+
+	// Persistence: the pick comes back from the phone's kept settings, and through a snapshot.
+	{
+		t = 1_000;
+		const kept = JSON.parse(JSON.stringify(R.settingsOf({ size: 5, length: "10", target: 11, mode: "race", twist: "sprint" })));
+		check("settings round-trip through storage with the challenge", same(R.settingsOf(kept), kept) && kept.twist === "sprint" && R.validSettings(kept));
+		check("an old kept setting (no challenge) reads as normal", R.settingsOf({ size: 4, length: "3", target: 9 }).twist === "normal");
+		const first = open(solo, {}, { start: "new" }, kept);
+		check("a first game on a phone with a kept sprint opens straight in as a sprint", first.v.run === "sprint" && first.v.size === 5 && first.v.ms === 60_000);
+		const snap = JSON.parse(JSON.stringify(first.rules.snapshot()));
+		const heir = R.race({ host: () => "me", now: () => t, random: () => 0.5 });
+		heir.restore({ snapshot: snap });
+		check("a snapshot (RESUME, an heir) keeps the challenge and the picks", heir.view({ seat: null }).run === "sprint" && heir.nextGame().twist === "sprint" && heir.nextGame().length === "10" && heir.nextGame().target === 11);
+	}
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

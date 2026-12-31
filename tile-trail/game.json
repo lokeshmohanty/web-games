@@ -34,7 +34,8 @@
       "best": "min",
       "by": "facts.layout",
       "when": {
-        "facts.cleared": true
+        "facts.cleared": true,
+        "facts.mode": null
       },
       "format": "time"
     },
@@ -62,7 +63,8 @@
       "best": "min",
       "by": "facts.layout",
       "when": {
-        "facts.cleared": true
+        "facts.cleared": true,
+        "facts.mode": null
       }
     }
   ],
@@ -96,7 +98,8 @@
         "facts.layout": "pond",
         "facts.ms": {
           "<": 90000
-        }
+        },
+        "facts.mode": null
       }
     },
     {

@@ -685,6 +685,13 @@ const SIZE_ITEMS = () => SU.SIZES.map((n) => [n, `${n} × ${n}`, best[n]?.score 
 const LENGTH_ITEMS = SU.LENGTH_IDS.map((id) => [id, id === "none" ? "NO LIMIT" : `${id} MIN`]);
 const TARGET_ITEMS = SU.TARGETS.map((t) => [t, t ? String(t) : "NONE"]);
 const MODE_ITEMS = [["turns", "TURNS"], ["race", "RACE"]];
+/** The challenges (shared/modes.js): zen only for one person alone. */
+const TWIST_ITEMS = () => [["normal", "NORMAL"], ...(state.players.length < 2 && !sharing() ? [["zen", "ZEN"]] : []), ["sprint", "SPRINT"]];
+const TWIST_HINT = {
+	normal: "",
+	zen: "No clock and no losing: play until you build the target stack, or the board is full.",
+	sprint: `A stack of ${SU.SPRINT_TARGET} in one minute.`,
+};
 /** People sharing this phone (sameDevice): they can only take turns. */
 const sharing = () => (state.locals?.length ?? 0) > 0;
 /** How the next game will be played, from the settings and the table. */
@@ -696,7 +703,7 @@ const modeHint = (how) =>
 			? "Everybody gets the same chips in the same order. Highest score when time runs out wins, or build the target stack first."
 			: "Build as high a score as you can before the time runs out, or build the target stack.";
 const settingsLine = (n, how = howOf(n.mode)) =>
-	`${how === "alone" ? "" : `${how === "turns" ? "Turns" : "Race"} · `}${n.size} × ${n.size} · ${SU.lengthLabel(n.length)} · ${SU.targetLabel(n.target)}`;
+	`${how === "alone" ? "" : `${how === "turns" ? "Turns" : "Race"} · `}${n.twist === "zen" ? "Zen · " : n.twist === "sprint" ? "Sprint · " : ""}${n.size} × ${n.size}${n.twist === "zen" ? ` · ${SU.targetLabel(n.target)}` : n.twist === "sprint" ? ` · 1 min · stack of ${SU.SPRINT_TARGET}` : ` · ${SU.lengthLabel(n.length)} · ${SU.targetLabel(n.target)}`}`;
 
 function renderSetup() {
 	board = null;
@@ -720,9 +727,11 @@ function renderSetup() {
 	};
 	if (state.players.length > 1 && !sharing()) box.append(optionRow("Mode", MODE_ITEMS, state.mode, (mode) => set({ mode })));
 	else if (sharing()) box.append(el("div", "st-hint", "One phone: you take turns, passing it round."));
+	box.append(optionRow("Challenge", TWIST_ITEMS(), state.twist, (twist) => set({ twist })));
+	if (TWIST_HINT[state.twist]) box.append(el("div", "st-hint", TWIST_HINT[state.twist]));
 	box.append(optionRow("Board", SIZE_ITEMS(), state.size, (size) => set({ size })));
-	box.append(optionRow("Game length", LENGTH_ITEMS, state.length, (length) => set({ length }), "Length"));
-	box.append(optionRow("Target stack", TARGET_ITEMS, state.target, (target) => set({ target })));
+	if (state.twist === "normal") box.append(optionRow("Game length", LENGTH_ITEMS, state.length, (length) => set({ length }), "Length"));
+	if (state.twist !== "sprint") box.append(optionRow("Target stack", TARGET_ITEMS, state.target, (target) => set({ target })));
 	const go = el("div", "st-go");
 	const turns = how === "turns";
 	const fresh = el("button", "neon-btn", turns ? "NEW GAME" : "NEW RACE");
@@ -732,6 +741,7 @@ function renderSetup() {
 	const daily = el("button", "neon-btn neon-btn--accent", turns ? "TODAY'S CHIPS" : "TODAY'S RACE");
 	daily.type = "button";
 	daily.dataset.start = "daily";
+	if (state.twist !== "normal") daily.textContent += " · NORMAL";
 	daily.addEventListener("click", () => arcade.act({ start: "daily" }));
 	go.append(fresh, daily);
 	box.append(go);
@@ -957,7 +967,7 @@ function renderNext() {
 	const box = el("div", "st-next");
 	const line = el("div", "st-next-line");
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${settingsLine(n)}${n.daily ? " · today's" : ""}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, n.daily ? `${settingsLine({ ...n, twist: "normal" })} · today's chips (normal)` : settingsLine(n)));
 	const change = el("button", "neon-btn st-next-change", choosingNext ? "DONE" : "CHANGE");
 	change.type = "button";
 	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's settings");
@@ -974,10 +984,11 @@ function renderNext() {
 			renderEnd();
 		};
 		if (state.players.length > 1 && !sharing()) box.append(optionRow("Mode", MODE_ITEMS, n.mode, (mode) => pick({ mode })));
+		box.append(optionRow("Challenge", TWIST_ITEMS(), n.twist, (twist) => pick({ twist })));
 		box.append(optionRow("Board", SIZE_ITEMS(), n.size, (size) => pick({ size })));
-		box.append(optionRow("Game length", LENGTH_ITEMS, n.length, (length) => pick({ length }), "Length"));
-		box.append(optionRow("Target stack", TARGET_ITEMS, n.target, (target) => pick({ target }), "Target"));
-		box.append(optionRow("Chips", [[false, "NEW"], [true, "TODAY'S"]], n.daily, (daily) => pick({ daily })));
+		if (n.twist === "normal") box.append(optionRow("Game length", LENGTH_ITEMS, n.length, (length) => pick({ length }), "Length"));
+		if (n.twist !== "sprint") box.append(optionRow("Target stack", TARGET_ITEMS, n.target, (target) => pick({ target }), "Target"));
+		box.append(optionRow("Chips", [[false, "NEW"], [true, n.twist === "normal" ? "TODAY'S" : "TODAY'S (NORMAL)"]], n.daily, (daily) => pick({ daily })));
 	}
 	return box;
 }
@@ -1117,7 +1128,8 @@ function onState() {
 		if (isHost()) {
 			// Alone there is no mode to pick: the one kept stays for the next table with friends or bots.
 			const mode = state.how === "alone" ? SU.settingsOf(store.get("settings")).mode : state.mode;
-			const settings = { size: state.size, length: state.length, target: state.target, mode };
+			// What the host picked, not what a challenge set for itself.
+			const settings = { size: state.size, length: state.picked?.length ?? state.length, target: state.picked?.target ?? state.target, mode, twist: state.twist };
 			if (JSON.stringify(settings) !== JSON.stringify(store.get("settings"))) store.set("settings", settings);
 		}
 	}

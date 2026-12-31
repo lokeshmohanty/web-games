@@ -12,6 +12,15 @@ Fill the grid so every row, column and 3 by 3 box holds 1 to 9 once each. Everyo
 - Bars at the top show how many cells each racer has right.
 - Bots fill in one correct cell every few seconds: faster on Easy, slower on Expert.
 
+## Modes and levels
+- The host also picks a **mode**:
+  - **NORMAL**: as above.
+  - **ZEN** (alone only): no clock and no losing. Mistakes are counted but never end anything. The result says solved only once the grid is right, and keeps no time.
+  - **SPRINT**: the Easy puzzle in 3 minutes, with a countdown. Run out and the game ends unsolved (**TIME'S UP**). At a table the race ends with no winner.
+  - **HARD**: no pencil notes and no highlighting of the row, column or matching digits; only the cell you picked is marked.
+- A result from a mode other than normal records its mode, and is not ranked against normal times. **TODAY'S PUZZLE** is always played in normal mode, so everyone's daily is comparable.
+- **Levels unlock as you solve** (playing alone). Medium opens after 3 Easy solves, Hard after 3 Medium, Expert after 3 Hard; a locked level shows a lock and a bar of your progress. Solves in any mode count. A level you have played before is never locked, and neither are the ones below it. A table (anyone else, or bots) can pick any level. **Unlock all levels** at the bottom of the setup opens them all; it can be turned back off. Progress is kept on this device.
+
 ## Scoring
 - In a race, what counts is how many cells you have right.
 - Alone, what counts is your time. Your best time for each level is kept.

@@ -10,11 +10,12 @@
 // the heir if the host leaves. This file is the page: the grid this phone
 // solves on, which never leaves it — only "this many cells right" does.
 
-const { CELLS, PEERS, LEVELS, LEVEL_IDS, MISTAKES_OUT, toText, fromText, today, clock, standings, clearNotes, empties: emptiesIn } = sudokuRules;
+const { CELLS, PEERS, LEVELS, LEVEL_IDS, MISTAKES_OUT, SPRINT_MS, toText, fromText, today, clock, standings, clearNotes, empties: emptiesIn } = sudokuRules;
 
 // The host's phone's last choices (level, mistakes) open a first race's pick screen.
 let storage = {};
-arcade.managed(sudokuRules.race({ host: () => arcade.party?.host ?? null, last: () => ({ level: storage.level, mistakes: storage.mistakes }) }));
+arcade.managed(sudokuRules.race({ host: () => arcade.party?.host ?? null, last: () => ({ level: storage.level, mistakes: storage.mistakes, mode: storage.mode }) }));
+const AM = arcadeModes;
 
 // ------------------------------------------------------------------ chrome
 
@@ -87,6 +88,9 @@ style.textContent = `
 		display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 	.su-levels button small { font-size: 0.75rem; color: var(--ink-3); }
 	.su-levels button.on { border-color: var(--accent); color: var(--accent); }
+	.su-levels button.locked { border-style: dashed; padding: 6px; }
+	.su-modes > div { display: grid; gap: 6px; }
+	.su-modes button { padding: 0 2px; font-size: 0.78rem; }
 	.su-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.su-go .neon-btn { min-height: 48px; width: 100%; }
 	.su-hint { font-size: 0.76rem; color: var(--ink-2); text-align: center; line-height: 1.45; }
@@ -149,7 +153,7 @@ function setHud(parts) {
 // `state` is this phone's view of the race: which puzzle, and how far each
 // racer has got. The digits a player has typed are theirs alone (`board`).
 
-let state = { match: 0, phase: "pick", level: null, mistakes: "unlimited", out: {}, daily: null, puzzle: null, solution: null, progress: {}, times: {}, winner: null, players: [] };
+let state = { match: 0, phase: "pick", level: null, mistakes: "unlimited", mode: "normal", pick: "normal", limit: null, out: {}, daily: null, puzzle: null, solution: null, progress: {}, times: {}, winner: null, players: [] };
 
 const store = {
 	get: (key) => storage[key],
@@ -159,6 +163,7 @@ const store = {
 	},
 };
 let level = "easy";
+let ladder = AM.readLadder(null); // solves per level on this phone, and what it has used (shared/modes.js)
 let best = {}; // level → ms
 let dailyDone = {}; // "date:level" → ms
 
@@ -174,7 +179,15 @@ const players = () => state.players;
 const playing = () => players().includes(me());
 /** Three mistakes and out: this phone's player is out of the race. */
 const isOut = () => !!state.out?.[me()];
-const strict = () => state.mistakes === "three";
+// Zen never fails, so its mistakes are counted but never end anything.
+const strict = () => state.mistakes === "three" && state.mode !== "zen" && state.mode !== "sprint";
+const hardMode = () => state.mode === "hard";
+const zenMode = () => state.mode === "zen";
+const sprintMode = () => state.mode === "sprint" && state.limit != null;
+const alone = () => players().length === 1;
+const MODE_HINT = { normal: "", zen: "No clock and no losing: mistakes are counted, never punished.", sprint: "An Easy puzzle in 3 minutes.", hard: "No pencil notes and no highlights." };
+const MODE_LABEL = { normal: "NORMAL", zen: "ZEN", sprint: "SPRINT", hard: "HARD" };
+const levelLabel = (id) => LEVELS[id]?.label ?? id;
 const empties = () => emptiesIn(state.puzzle);
 
 // --------------------------------------------------------------- the board
@@ -199,7 +212,13 @@ function openBoard() {
 		solvedMs: null,
 	};
 	selected = board.given.indexOf(false);
-	notesMode = false;
+	notesMode = false; // hard has no notes: nothing carries over into it
+	// A level played anywhere (solo or at a table, host or guest) is never locked afterwards.
+	const used = AM.markUsed(ladder, [state.level]);
+	if (used !== ladder) {
+		ladder = used;
+		store.set("ladder", ladder);
+	}
 	report();
 }
 
@@ -207,8 +226,9 @@ const elapsed = () => (board ? board.solvedMs ?? board.elapsedBefore + (performa
 const rightCount = () => (board ? board.entries.filter((d, i) => !board.given[i] && d === board.solution[i]).length : 0);
 
 function save() {
-	if (!board) return;
+	if (!board || sprintMode()) return;
 	store.set("current", {
+		mode: state.mode,
 		puzzle: state.puzzle,
 		solution: state.solution,
 		level: state.level,
@@ -219,6 +239,17 @@ function save() {
 		notesUsed: board.notesUsed,
 		elapsed: Math.round(elapsed()),
 	});
+}
+
+/** A sprint's clock: out of time, this phone says so once and the host, on its own clock, agrees. */
+function checkClock() {
+	if (!board || !sprintMode() || state.phase !== "play" || board.solvedMs != null) return;
+	if (elapsed() < state.limit) return;
+	const first = !board.timedOut;
+	board.timedOut = true;
+	// Said again each second until the host's clock agrees (it started a moment before this phone's).
+	if (playing()) arcade.act({ timeout: state.match });
+	if (first) render();
 }
 
 /** Tell the host how far I have got; finishing is just "all of them". */
@@ -237,8 +268,8 @@ function report() {
 /** Write `digit` in the selected cell (0 erases). A tap of the digit already there takes it out; a drop (`keep`) leaves it. */
 function place(digit, { keep = false } = {}) {
 	if (!board || state.phase !== "play" || !playing() || selected < 0 || board.given[selected]) return;
-	if (board.solvedMs != null || isOut() || (strict() && board.mistakes >= MISTAKES_OUT)) return;
-	if (notesMode && digit) {
+	if (board.solvedMs != null || board.timedOut || isOut() || (strict() && board.mistakes >= MISTAKES_OUT)) return;
+	if (notesMode && digit && !hardMode()) {
 		if (board.entries[selected]) return;
 		board.notes[selected] ^= 1 << digit;
 		if (board.notes[selected] & (1 << digit)) board.notesUsed++;
@@ -268,7 +299,10 @@ function move(dr, dc) {
 function startPuzzle(how) {
 	if (!isHost()) return;
 	const saved = store.get("current");
-	arcade.act({ start: how, level: state.level ?? level, ...(how === "resume" ? { resume: saved } : {}) });
+	// A solo player's level is the hardest open one at or below the pick; a table may pick any.
+	const want = state.level ?? level;
+	const open = alone() ? AM.clampTier(ladder, LEVEL_IDS, want) : want;
+	arcade.act({ start: how, level: open, ...(how === "resume" ? { resume: saved } : {}) });
 }
 
 /** Whatever just changed in `state`, catch the board and the screen up. */
@@ -292,9 +326,12 @@ function finish() {
 
 	if (finishedMatch !== state.match) {
 		finishedMatch = state.match;
-		// A best time is a solve on this phone, raced or not.
+		// A best time is a solve on this phone, raced or not, in normal play.
 		if (state.winner === self && mine != null) {
-			if (!(best[state.level] <= mine)) {
+			// Any solve, in any mode, counts towards the next level.
+			ladder = AM.recordSolve(ladder, state.level);
+			store.set("ladder", ladder);
+			if (state.mode === "normal" && !(best[state.level] <= mine)) {
 				best = { ...best, [state.level]: mine };
 				store.set("best", best);
 			}
@@ -310,7 +347,7 @@ function finish() {
 	}
 
 	const winnerName = state.winner === self ? "You" : nameOf(state.winner);
-	const title = !state.winner ? "THREE MISTAKES" : solo ? `SOLVED IN ${clock(mine ?? 0)}` : state.winner === self ? "YOU WIN!" : `${winnerName.toUpperCase()} WINS`;
+	const title = !state.winner ? (state.mode === "sprint" ? "TIME'S UP" : "THREE MISTAKES") : zenMode() ? "SOLVED" : solo ? `SOLVED IN ${clock(mine ?? 0)}` : state.winner === self ? "YOU WIN!" : `${winnerName.toUpperCase()} WINS`;
 	overlay.replaceChildren(el("h1", null, title));
 	if (!solo) {
 		for (const slot of standings(players(), state.progress, state.winner, state.out ?? {})) {
@@ -322,8 +359,8 @@ function finish() {
 			}
 		}
 	}
-	const b = best[state.level];
-	overlay.append(el("p", null, `${LEVELS[state.level].label}${state.daily ? " · today's puzzle" : ""}${b ? ` · your best ${clock(b)}` : ""}`));
+	const b = state.mode === "normal" ? best[state.level] : null;
+	overlay.append(el("p", null, `${LEVELS[state.level].label}${state.daily ? " · today's puzzle" : ""}${state.mode !== "normal" ? ` · ${MODE_LABEL[state.mode].toLowerCase()}` : ""}${b ? ` · your best ${clock(b)}` : ""}`));
 	overlay.hidden = false;
 }
 
@@ -336,22 +373,54 @@ function renderPick() {
 	const shown = LEVELS[state.level] ? state.level : level;
 	if (!isHost()) {
 		pick.append(el("div", "su-hint", "The host is picking a puzzle. Everybody gets the same one — first to finish wins."));
-		pick.append(el("div", "su-hint su-chosen", `${LEVELS[shown].label} · ${strict() ? "three mistakes and you're out" : "unlimited mistakes"}`));
+		pick.append(el("div", "su-hint su-chosen", `${state.mode === "sprint" ? `${LEVELS.easy.label} sprint` : LEVELS[shown].label}${state.mode === "normal" || state.mode === "sprint" ? "" : ` · ${MODE_LABEL[state.mode].toLowerCase()}`} · ${strict() ? "three mistakes and you're out" : "unlimited mistakes"}`));
 		wrap.append(pick);
 		return;
 	}
 	pick.append(el("div", "su-hint", players().length > 1
 		? "Everybody gets the same puzzle. First to fill it in correctly wins."
 		: "Fill every row, column and box with 1 to 9."));
+	// The modifiers: zen only alone. Sprint deals its own Easy grid, so it has no level to pick.
+	const mode = state.mode;
+	const modes = el("div", "su-opt su-modes");
+	modes.setAttribute("role", "group");
+	modes.setAttribute("aria-label", "Mode");
+	const modeRow = el("div");
+	const offered = AM.offeredFor(AM.MODES, players().length);
+	modeRow.style.gridTemplateColumns = `repeat(${offered.length}, 1fr)`;
+	for (const id of offered) {
+		const b = el("button", mode === id ? "on" : "", MODE_LABEL[id]);
+		b.type = "button";
+		b.dataset.mode = id;
+		b.setAttribute("aria-pressed", String(mode === id));
+		b.addEventListener("click", () => {
+			store.set("mode", id);
+			arcade.act({ mode: id });
+		});
+		modeRow.append(b);
+	}
+	modes.append(el("span", null, "MODE"), modeRow);
+	if (MODE_HINT[mode] && (mode !== "zen" || alone())) modes.append(el("small", "su-hint", MODE_HINT[mode]));
+	pick.append(modes);
+	// A solo player climbs: a level opens after three solves of the one before. A table may pick any.
+	const locks = alone() ? AM.status(ladder, LEVEL_IDS) : null;
 	const levels = el("div", "su-levels");
-	for (const id of LEVEL_IDS) {
-		const b = el("button", id === shown ? "on" : "");
+	for (const id of mode === "sprint" ? [] : LEVEL_IDS) {
+		const lock = locks?.find((l) => l.tier === id);
+		const closed = lock && !lock.open;
+		const b = el("button", (id === shown ? "on" : "") + (closed ? " locked" : ""));
 		b.type = "button";
 		b.dataset.level = id;
-		b.append(el("span", null, LEVELS[id].label));
-		b.append(el("small", null, best[id] ? `best ${clock(best[id])}` : "—"));
-		b.setAttribute("aria-pressed", String(id === shown));
+		b.append(el("span", null, `${closed ? "🔒 " : ""}${LEVELS[id].label}`));
+		if (closed) {
+			b.append(el("small", "am-lock", AM.lockText(lock, levelLabel)), AM.meter(lock.have, lock.need));
+			b.setAttribute("aria-disabled", "true");
+		} else {
+			b.append(el("small", null, best[id] ? `best ${clock(best[id])}` : "—"));
+		}
+		b.setAttribute("aria-pressed", String(id === shown && !closed));
 		b.addEventListener("click", () => {
+			if (closed) return arcade.toast(AM.lockText(lock, levelLabel));
 			level = id;
 			store.set("level", level);
 			arcade.act({ level: id });
@@ -359,7 +428,7 @@ function renderPick() {
 		});
 		levels.append(b);
 	}
-	pick.append(levels);
+	if (levels.children.length) pick.append(levels);
 	// The host's option (Lokesh, 2026-12-10): unlimited mistakes, or three and you're out.
 	const opt = el("div", "su-opt");
 	opt.setAttribute("role", "group");
@@ -377,10 +446,10 @@ function renderPick() {
 		row.append(b);
 	}
 	opt.append(el("span", null, "MISTAKES"), row);
-	pick.append(opt);
+	if (mode !== "zen" && mode !== "sprint") pick.append(opt);
 	const go = el("div", "su-go");
 	const key = `${today()}:${shown}`;
-	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key] ? `TODAY'S PUZZLE · DONE IN ${clock(dailyDone[key])}` : "TODAY'S PUZZLE");
+	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key] ? `TODAY'S PUZZLE · DONE IN ${clock(dailyDone[key])}` : mode === "normal" ? "TODAY'S PUZZLE" : "TODAY'S PUZZLE · NORMAL");
 	daily.type = "button";
 	daily.addEventListener("click", () => startPuzzle("daily"));
 	const fresh = el("button", "neon-btn", "NEW PUZZLE");
@@ -397,6 +466,18 @@ function renderPick() {
 		go.prepend(more);
 	}
 	pick.append(go);
+	// The escape hatch for the impatient: open every level.
+	if (locks && (ladder.all || locks.some((l) => !l.open))) {
+		const all = el("button", "am-all", ladder.all ? "Lock levels again" : "Unlock all levels");
+		all.type = "button";
+		all.dataset.unlockAll = "1";
+		all.addEventListener("click", () => {
+			ladder = AM.setAll(ladder, !ladder.all);
+			store.set("ladder", ladder);
+			render();
+		});
+		pick.append(all);
+	}
 	wrap.append(pick);
 }
 
@@ -496,6 +577,7 @@ function renderPlay() {
 		if (board.given[i]) cls += " given";
 		if (strict() && d && !board.given[i] && d !== board.solution[i]) cls += " bad";
 		if (i === sel) cls += " sel";
+		else if (hardMode()) { /* hard: the selected cell alone is marked */ }
 		else if (selDigit && d === selDigit) cls += " same";
 		else if (sel >= 0 && PEERS[sel].includes(i)) cls += " near";
 		// A digit still writing itself in, or a carried one over this cell, outlasts a re-render.
@@ -514,23 +596,27 @@ function renderPlay() {
 		c.setAttribute("aria-label", `row ${Math.floor(i / 9) + 1} column ${(i % 9) + 1}${d ? `, ${d}` : ""}`);
 	}
 	const out = isOut() || (strict() && board.mistakes >= MISTAKES_OUT);
-	const canPlay = playing() && state.phase === "play" && board.solvedMs == null && !out;
+	const canPlay = playing() && state.phase === "play" && board.solvedMs == null && !out && !board.timedOut;
+	notesButton.hidden = hardMode();
 	padButtons.forEach((b, k) => (b.disabled = !canPlay || counts[k + 1] >= 9));
 	notesButton.className = "tool wide" + (notesMode ? " on" : "");
 	notesButton.setAttribute("aria-pressed", String(notesMode));
 	const full = board.entries.every(Boolean);
 	msg.textContent = !playing() ? "Watching the race."
+		: board.timedOut ? "Time's up."
 		: out ? (players().length > 1 ? "Three mistakes: you're out. The race goes on." : "Three mistakes: out.")
 		: full && rightCount() !== total ? "Every cell is filled, but something is not right yet."
 		: notesMode ? "Notes: tap digits to pencil them in."
-		: strict() ? `Mistakes ${board.mistakes} of ${MISTAKES_OUT}` : "";
+		: strict() ? `Mistakes ${board.mistakes} of ${MISTAKES_OUT}`
+		: zenMode() ? `Mistakes ${board.mistakes} (zen: just counted)` : "";
 }
 
 function renderHud() {
 	if (state.phase === "pick") setHud([{ key: "s", text: "Pick a puzzle", className: "g-muted" }]);
 	else setHud([
-		{ key: "s", text: `${LEVELS[state.level].label}${state.daily ? " · Daily" : ""}` },
-		{ key: "t", text: clock(elapsed()), className: "g-muted" },
+		{ key: "s", text: `${LEVELS[state.level].label}${state.daily ? " · Daily" : ""}${state.mode !== "normal" ? ` · ${state.mode} mode` : ""}` },
+		// Zen shows no clock; a sprint counts down.
+		...(zenMode() ? [] : [{ key: "t", text: sprintMode() ? `${clock(Math.max(0, state.limit - elapsed()))} left` : clock(elapsed()), className: sprintMode() && state.limit - elapsed() < 30000 ? "" : "g-muted" }]),
 	]);
 }
 
@@ -659,7 +745,7 @@ addEventListener("keydown", (e) => {
 	if (state.phase !== "play") return;
 	if (e.key >= "1" && e.key <= "9") place(Number(e.key));
 	else if (e.key === "Backspace" || e.key === "Delete" || e.key === "0") place(0);
-	else if (e.key === "n" || e.key === "N") {
+	else if ((e.key === "n" || e.key === "N") && !hardMode()) {
 		notesMode = !notesMode;
 		render();
 	} else if (e.key === "ArrowUp") move(-1, 0);
@@ -680,7 +766,10 @@ arcade.on("view", ({ state: next }) => {
 // The host may change (the pick screen is the host's), and names with it.
 arcade.on("roster", () => render());
 setInterval(() => {
-	if (state.phase === "play") renderHud();
+	if (state.phase === "play") {
+		checkClock();
+		renderHud();
+	}
 }, 1000);
 
 arcade.init.then((init) => {
@@ -688,6 +777,11 @@ arcade.init.then((init) => {
 	level = LEVEL_IDS.includes(store.get("level")) ? store.get("level") : "easy";
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
+	// Nothing a player used before levels were locked ever locks: any history with a level keeps it (and every one below it) open.
+	ladder = AM.readLadder(store.get("ladder"));
+	const was = ladder;
+	ladder = AM.markUsed(ladder, [...Object.keys(best), ...Object.keys(dailyDone).map((k) => k.split(":")[1]), store.get("level"), store.get("current")?.level].filter((l) => LEVELS[l]));
+	if (ladder !== was) store.set("ladder", ladder);
 	render();
 });
 
@@ -697,6 +791,8 @@ arcade.debug = () => ({
 	match: state.match,
 	level: state.level,
 	mistakes: state.mistakes,
+	mode: state.mode,
+	ladder,
 	out: { ...(state.out ?? {}) },
 	daily: state.daily,
 	puzzle: state.puzzle,

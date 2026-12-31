@@ -12,6 +12,7 @@ Swipe the table and every stack of chips slides. Two stacks of the same height t
 - With two or more players the host picks the **mode**: **Turns** (the default) or **Race**.
 - The host also picks the **board** (4 × 4 or 5 × 5), the **game length** (1, 3, 5 or 10 minutes, or no limit) and a **target stack** (8, 9, 10, 11, or none). The defaults are 4 × 4, 3 minutes and a stack of 9. With no limit, play goes on until there is no space left for new chips.
 - The host starts a **new game** or **today's chips**, which are the same for everyone that day on that board.
+- The host also picks the **challenge**: **Normal** (the default), **Zen** or **Sprint** (below). Today's chips are always played in normal, whatever is picked.
 - The settings are asked only before the first game. **PLAY AGAIN** starts the next game straight away with the same settings. At the end, the host's **Next game · CHANGE** changes the mode, the board, the length, the target or the chips for the next one.
 
 ## Turns
@@ -30,6 +31,11 @@ Swipe the table and every stack of chips slides. Two stacks of the same height t
 - Bots race too. Each one swipes about once a second. If every person is out of space, the bots hurry: they play out the time they had left (or, with no limit, the rest of their games) in a few seconds. The wait is never more than 10 seconds: then the race is **called**, and the bots are placed by the scores they have.
 - The first player to build the target stack wins at once. Otherwise, when time runs out (or every board is out of space, or the race is called), the highest score wins. Equal scores share a place.
 - Anyone who leaves during a race is placed last.
+
+## Challenges
+- **Zen** is for one person alone (no bots, nobody on the phone beside you). There is no clock, so the game length is not asked, and nothing can be lost: build the target stack and it counts as **solved**; if the board fills up first the game just ends, with no fail. Its scores are not kept as bests. Not offered at a table.
+- **Sprint** is a race to a stack of **6** in **one minute**, on the board you pick, alone or at a table (turns or race). Build it in time and it is solved (alone) or you win (a table); when the minute ends first it is **not solved**. Its scores are not kept as bests, and the length and target you had picked come back for the next normal game.
+- Results of a challenge carry `facts.mode` (`zen` or `sprint`); normal play carries none. Best score and tallest stack are kept from normal play only.
 
 ## Scoring
 - A merge that makes a stack of height *h* scores 2 to the power *h*: 4 points for a stack of 2, 8 for a stack of 3, and so on, doubling each time.

@@ -83,6 +83,20 @@
 	const SHUFFLES = [0, 1, 3, 99];
 	const ANY = 99;
 	const SHUFFLE_MS = 15_000;
+
+	/**
+	 * Modes (shared/modes.js; no "hard": nothing here is a helper to take
+	 * away). Zen has free shuffles when stuck, no clock and no failing (alone
+	 * only); sprint is the smallest layout in two minutes. A daily is always
+	 * normal. `GRACE`: how far a phone's clock may differ from the host's
+	 * before a timeout is refused.
+	 */
+	const MODES = ["normal", "zen", "sprint"];
+	const SPRINT_MS = 120_000;
+	const SPRINT_LAYOUT = "pond";
+	const GRACE = 3000;
+	/** shared/modes.js, loaded ahead of this file by the page (and by the tests). */
+	const arcadeModes = () => globalThis.arcadeModes;
 	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken. */
 	const TAKEOVER_MAX_MS = 10 * 60_000;
 	/** Tries at a lifting order before it gives up (it has never needed a second on these layouts). */
@@ -516,12 +530,17 @@
 			layout: LAYOUTS[o?.layout] ? o.layout : "pond",
 			shuffles: SHUFFLES.includes(o?.shuffles) ? o.shuffles : 3,
 			deal: o?.deal === "daily" ? "daily" : "new",
+			mode: MODES.includes(o?.mode) ? o.mode : "normal",
 		});
 
 		/** Deal the layout: "daily" (today's) or "new" (from the run's seed). */
 		function start(how) {
 			const date = today(new Date(now()));
 			const daily = how === "daily";
+			// This match's mode: a daily is always normal, zen is for one person.
+			s.mode = arcadeModes().modeFor(s.pick, { daily, seats: s.players.length, offered: MODES });
+			// A sprint is the smallest layout; the host's own pick is kept for the next game.
+			s.layout = s.mode === "sprint" ? SPRINT_LAYOUT : s.layoutPick;
 			const d = daily ? dailyDeal(date, s.layout)
 				: s.seed != null ? deal(s.layout, seedKey(s.seed, s.match + 1, s.layout))
 				: deal(s.layout, `tile-trail:random:${(random() * 2 ** 32) >>> 0}:${s.layout}`);
@@ -590,7 +609,7 @@
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { layout: prev.layout, shuffles: prev.shuffles, deal: "new" }) : last();
+					saved = prev ? (prev.next ?? { layout: prev.layoutPick, shuffles: prev.shuffles, deal: "new", mode: prev.pick }) : last();
 				} catch {}
 				const o = optsOf(saved);
 				s = {
@@ -598,7 +617,10 @@
 					race: null, // this race's id (start)
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
-					layout: o.layout,
+					layout: o.layout, // this match's (a sprint's is the smallest)
+					layoutPick: o.layout, // the host's pick
+					pick: o.mode === "zen" && seats.length > 1 ? "normal" : o.mode, // the host's pick of a mode
+					mode: "normal", // the mode this match runs in
 					shuffles: o.shuffles, // allowed each
 					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					next: null, // the next game's choices, picked at the end
@@ -628,11 +650,17 @@
 
 			apply({ action, by }) {
 				const a = action ?? {};
-				if (s.phase === "setup" && !a.start && ("layout" in a || "shuffles" in a)) {
+				if (s.phase === "setup" && !a.start && ("layout" in a || "shuffles" in a || "mode" in a)) {
 					if (by !== host()) return "only the host sets up";
 					if ("layout" in a) {
 						if (!LAYOUTS[a.layout]) return "no such layout";
 						s.layout = a.layout;
+						s.layoutPick = a.layout;
+					}
+					if ("mode" in a) {
+						if (!MODES.includes(a.mode)) return "no such mode";
+						if (a.mode === "zen" && s.players.length > 1) return "zen is for one player";
+						s.pick = a.mode;
 					}
 					if ("shuffles" in a) {
 						if (!SHUFFLES.includes(a.shuffles)) return "no such setting";
@@ -647,6 +675,14 @@
 					start(a.start);
 					return;
 				}
+				if (a.timeout != null) {
+					// A phone's clock ran out: the host's own clock must agree (give or take a moment).
+					if (s.phase !== "play" || a.timeout !== s.match) return;
+					if (s.mode !== "sprint") return "no clock";
+					if (now() - s.startedAt < SPRINT_MS - GRACE) return "not yet";
+					s.phase = "over";
+					return;
+				}
 				if (a.progress) {
 					const { match, cleared, shuffles, stuck, ms } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
@@ -659,13 +695,18 @@
 						s.progress[by] = c;
 					}
 					s.used[by] = Math.max(s.used[by] ?? 0, Math.max(0, shuffles | 0));
+					// A finish past the sprint's limit is a timeout, not a win.
+					if (s.mode === "sprint" && ms != null && ms > SPRINT_MS + GRACE) {
+						s.phase = "over";
+						return;
+					}
 					if (ms != null && s.progress[by] === s.toClear) {
 						s.times[by] = Math.max(0, ms | 0);
 						s.winner = by;
 						s.phase = "over";
 						return;
 					}
-					if (stuck) {
+					if (stuck && s.mode !== "zen") {
 						s.out = { ...s.out, [by]: true };
 						if (allGone()) s.phase = "over";
 					}
@@ -675,6 +716,10 @@
 					if (!s.bots.includes(by)) return "not a bot";
 					if (s.phase !== "play") return;
 					const t = now();
+					if (s.mode === "sprint" && t - s.startedAt >= SPRINT_MS) {
+						s.phase = "over";
+						return;
+					}
 					for (const id of s.bots) {
 						if (gone(id) || !(s.due[id] <= t)) continue;
 						const r = botMove(id, t);
@@ -702,7 +747,10 @@
 				race: s.race,
 				phase: s.phase,
 				layout: s.layout,
-				shuffles: s.shuffles,
+				shuffles: s.mode === "zen" ? ANY : s.shuffles, // zen: as many as it takes, free
+				pick: s.pick,
+				mode: s.phase === "setup" ? s.pick : s.mode,
+				limit: s.mode === "sprint" && s.phase !== "setup" ? SPRINT_MS : null,
 				daily: s.daily,
 				deal: s.deal,
 				toClear: s.toClear,
@@ -735,32 +783,40 @@
 				const ranking = standings(s.players, s.progress, s.at, s.winner, s.left ?? {});
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				// `daily` stays a boolean for the achievements; `dailyDate` is the date, and `board` (a solo daily's own seatFacts: solved, time, errors) what a daily board ranks by.
-				const facts = { layout: s.layout, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), shuffles: s.shuffles };
+				// A modifier adds `facts.mode`; normal play adds nothing. Zen keeps no
+				// time and never fails: `solved` and `cleared` are there only once the board is clear.
+				const zen = s.mode === "zen";
+				const facts = { layout: s.layout, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), shuffles: zen ? ANY : s.shuffles, ...arcadeModes().modeFacts(s.mode) };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => [
 						id,
 						{
-							cleared: id === s.winner,
+							...(zen && id !== s.winner ? {} : { cleared: id === s.winner }),
 							shuffled: s.used[id] ?? 0,
 							...(s.out[id] ? { stuck: true } : {}),
 							...(s.left?.[id] ? { left: true } : {}),
-							...(s.times[id] != null ? { ms: s.times[id] } : {}),
+							...(s.times[id] != null && !zen ? { ms: s.times[id] } : {}),
 						},
 					]),
 				);
 				const pct = (id) => (s.toClear ? Math.round(((s.progress[id] ?? 0) / s.toClear) * 100) : 0);
 				const allowed = s.shuffles === ANY ? "any" : String(s.shuffles);
 				const details = [{ label: "Layout", value: `${LAYOUTS[s.layout].label} · ${s.toClear} tiles` }];
+				if (s.mode !== "normal") details.push({ label: "Mode", value: s.mode === "zen" ? "Zen" : "Sprint · 2 minutes" });
 				if (s.daily) details.push({ label: "Today's layout", value: s.daily });
-				details.push({ label: "Shuffles", value: s.shuffles ? `${allowed} each, +15 s` : "none" });
+				details.push({ label: "Shuffles", value: zen ? "free, any number" : s.shuffles ? `${allowed} each, +15 s` : "none" });
 				if (s.winner && s.times[s.winner] != null) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
 				if ((s.seated ?? s.players.length) === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
 					if (s.daily) facts.board = { ...seatFacts[id] };
-					return { kind: "coop", solved: ms != null, ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };
+					const solved = s.winner === id;
+					const title = zen ? (solved ? "CLEARED" : null) : ms != null ? `CLEARED IN ${clock(ms)}` : s.mode === "sprint" && !s.out[id] ? "TIME'S UP" : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}`;
+					return { kind: "coop", ...(zen && !solved ? {} : { solved: ms != null }), ranking, facts, seatFacts, details, ...(title ? { title } : {}) };
 				}
-				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY CLEARED IT" }) };
+				// A sprint that ran out with no winner: one slot holding everybody, so nobody wins (scores stay informational).
+				const none = s.mode === "sprint" && !s.winner;
+				return { kind: "ffa", ranking: none ? [[...s.players]] : ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY CLEARED IT" }) };
 			},
 
 			// Clocks differ between phones, so the heir gets durations: the race's
@@ -775,6 +831,10 @@
 				delete s.elapsed;
 				delete s.takenAt;
 				s.left ??= {};
+				// A snapshot from before modes has none.
+				s.mode ??= "normal";
+				s.pick ??= "normal";
+				s.layoutPick ??= s.layout;
 				// The bots start their next pair afresh, as a new host's would.
 				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, nextDue(t, 9)])) : {};
 			},
@@ -798,21 +858,23 @@
 			},
 
 			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
-			nextGame: () => optsOf(s.next ?? { layout: s.layout, shuffles: s.shuffles, deal: "new" }),
+			nextGame: () => optsOf(s.next ?? { layout: s.layoutPick, shuffles: s.shuffles, deal: "new", mode: s.pick }),
 			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules); PLAY AGAIN deals with them. */
-			setNext({ layout, shuffles, deal: how } = {}) {
+			setNext({ layout, shuffles, deal: how, mode } = {}) {
 				if (s.phase !== "over") return "only once the game is over";
 				if (layout != null && !LAYOUTS[layout]) return "no such layout";
 				if (shuffles != null && !SHUFFLES.includes(shuffles)) return "no such setting";
 				if (how != null && how !== "daily" && how !== "new") return "today's layout or a new one";
-				const n = optsOf(s.next ?? { layout: s.layout, shuffles: s.shuffles, deal: "new" });
-				s.next = optsOf({ ...n, ...(layout != null ? { layout } : {}), ...(shuffles != null ? { shuffles } : {}), ...(how != null ? { deal: how } : {}) });
+				if (mode != null && !MODES.includes(mode)) return "no such mode";
+				if (mode === "zen" && s.players.length > 1) return "zen is for one player";
+				const n = optsOf(s.next ?? { layout: s.layoutPick, shuffles: s.shuffles, deal: "new", mode: s.pick });
+				s.next = optsOf({ ...n, ...(layout != null ? { layout } : {}), ...(shuffles != null ? { shuffles } : {}), ...(how != null ? { deal: how } : {}), ...(mode != null ? { mode } : {}) });
 			},
 		};
 	}
 
 	globalThis.tileTrailRules = {
-		LAYOUTS, LAYOUT_IDS, SUITS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, ATTEMPTS, faceCode, faceIndex,
+		MODES, SPRINT_MS, SPRINT_LAYOUT, LAYOUTS, LAYOUT_IDS, SUITS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, ATTEMPTS, faceCode, faceIndex,
 		geometry, isFree, freeTiles, matches, canMatch, rngFrom, hashString, streamOf, liftOrder, exactOrder, canClear, solvable, lockedPair, dealInto, deal, reshuffle,
 		seedKey, dailyKey, dailyDeal, shuffleKey, today, clock, standings, BOT_LEVELS, BOT, plan, race,
 	};
