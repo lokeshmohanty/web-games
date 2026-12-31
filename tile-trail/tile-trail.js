@@ -119,7 +119,11 @@ style.textContent = `
 	.tt-next b { color: var(--ink); font-weight: 600; }
 	.tt-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 	.tt-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
-	.tt-next .tt-opt button { min-height: 46px; }
+	/* The end card's choices: label beside its buttons (as Pairs and Stack Up), so the panel stays above the card at 354x696. */
+	.tt-next .tt-opt { flex-direction: row; align-items: center; gap: 6px; }
+	.tt-next .tt-opt > span { flex: none; width: 4.6em; text-align: left; }
+	.tt-next .tt-opt > div { flex: 1 1 auto; gap: 6px; min-width: 0; }
+	.tt-next .tt-opt button { min-height: 44px; font-size: 0.8rem; padding: 2px 3px; line-height: 1.1; }
 	/* Tiles in flight (a pair taken, a tile dragged): never caught by a tap. */
 	.tt-fx { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
 	.tt-fx .tl { pointer-events: none; transition: none; }
