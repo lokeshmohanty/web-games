@@ -147,7 +147,7 @@ style.textContent = `
 	.st-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
 	/* The next game's choices, one line each: the label beside its buttons. */
 	.st-next .st-opt { flex-direction: row; align-items: center; gap: 6px; }
-	.st-next .st-opt > span { flex: none; width: 5.6em; text-align: left; }
+	.st-next .st-opt > span { flex: none; width: 6.6em; text-align: left; }
 	/* Choosing: the line's words wrap beside DONE instead of above it, one row less on a short phone. */
 	.st-next.choosing .st-next-line { flex-wrap: nowrap; }
 	.st-next.choosing .st-next-line > span { min-width: 0; }
