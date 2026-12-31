@@ -147,7 +147,10 @@ style.textContent = `
 	.st-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
 	/* The next game's choices, one line each: the label beside its buttons. */
 	.st-next .st-opt { flex-direction: row; align-items: center; gap: 6px; }
-	.st-next .st-opt > span { flex: none; width: 4.6em; text-align: left; }
+	.st-next .st-opt > span { flex: none; width: 5.6em; text-align: left; }
+	/* Choosing: the line's words wrap beside DONE instead of above it, one row less on a short phone. */
+	.st-next.choosing .st-next-line { flex-wrap: nowrap; }
+	.st-next.choosing .st-next-line > span { min-width: 0; }
 	.st-next .st-opt > div { flex: 1 1 auto; }
 	.st-next .st-opt button { font-size: 0.78rem; line-height: 1.1; padding: 2px 3px; }
 	/* A button's note (a best) is left out here: every row is 44px, so the panel stays above the end card at 354x696. The setup screen has it. */
@@ -966,7 +969,7 @@ function renderNext() {
 	} catch {
 		return null;
 	}
-	const box = el("div", "st-next");
+	const box = el("div", choosingNext ? "st-next choosing" : "st-next");
 	const line = el("div", "st-next-line");
 	const what = el("span");
 	what.append(document.createTextNode("Next game: "), el("b", null, n.daily ? `${settingsLine({ ...n, twist: "normal" })} · today's chips (normal)` : settingsLine(n)));
