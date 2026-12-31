@@ -547,7 +547,13 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	const h = stats("hard");
 	console.log(`  (small field, mean clear time and hits: easy ${clock(e.time)} / ${e.hits}, medium ${clock(m.time)} / ${m.hits}, hard ${clock(h.time)} / ${h.hits})`);
 	check("hard clears faster than medium, medium faster than easy", h.time < m.time && m.time < e.time);
-	check("hard never needs a guess on a fair field; easy hits more than hard", h.hits === 0 && e.hits > h.hits);
+	check("hard never needs a guess on a fair field; easy seldom does (under one hit a race)", h.hits === 0 && e.hits < 1);
+	// "You're out" on a large field: an Easy bot is beatable, not suicidal: it hits a charge in a minority of races.
+	let outEasy = 0;
+	const RACES = 16;
+	for (let k = 0; k < RACES; k++) if (botRace({ size: "large", onHit: "out", bots: 1, seed: 300 + k, botLevel: "easy" }).v.hits.bot_1 > 0) outEasy++;
+	console.log(`  (large, YOU'RE OUT: an easy bot hit a charge in ${outEasy} of ${RACES} races)`);
+	check("an easy bot hits a charge in at most 30% of large 'you're out' races", outEasy <= RACES * 0.3, `${outEasy}`);
 	// The solver stops at the depth it is given: the 1-2-1 needs two numbers together.
 	const pic = draw(["*.*", "...", "..S"]);
 	const shown = Uint8Array.from([0, 0, 0, 1, 1, 1, 1, 1, 1]);

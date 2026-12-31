@@ -487,16 +487,17 @@
 	 * The bot level (the platform's Easy / Medium / Hard, one for the race):
 	 * `depth` is how many of the solver's levels it reads (one number; two
 	 * numbers together; the whole field), `pace` stretches or trims the time
-	 * of its moves, and `slip` is the share of its guesses (when its depth finds
+	 * of its moves, `guess` the chance it guesses (rather than works on) when its depth
+	 * finds nothing, and `slip` is the share of its guesses (when its depth finds
 	 * nothing) that are blind, a panel anywhere, rather than the safest one it can
 	 * see. It never sees a charge: it reads the same numbers a person does.
 	 */
 	const BOT_LEVELS = ["easy", "medium", "hard"];
 	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
 	const BOT = {
-		easy: { depth: 1, pace: 1.5, slip: 0.35 },
-		medium: { depth: 2, pace: 1, slip: 0.1 },
-		hard: { depth: 3, pace: 0.65, slip: 0 },
+		easy: { depth: 1, pace: 1.5, slip: 0.1, guess: 0.08 },
+		medium: { depth: 2, pace: 1, slip: 0.1, guess: 1 },
+		hard: { depth: 3, pace: 0.65, slip: 0, guess: 1 },
 	};
 
 	/**
@@ -587,11 +588,18 @@
 			const f = fieldFrom(s.field);
 			const b = s.boards[id];
 			const L = BOT[botLevelOf(s.botLevel)];
-			let d = deduce(f, b.open, b.known, L.depth);
-			while (!d.safe.length && d.mines.length) {
-				for (const k of d.mines) b.known[k] = 1;
-				d = deduce(f, b.open, b.known, L.depth);
-			}
+			const solve = (depth) => {
+				let r = deduce(f, b.open, b.known, depth);
+				while (!r.safe.length && r.mines.length) {
+					for (const k of r.mines) b.known[k] = 1;
+					r = deduce(f, b.open, b.known, depth);
+				}
+				return r;
+			};
+			let d = solve(L.depth);
+			// Stuck at its depth, a bot that is wary of a guess (`guess` < 1) most times works the
+			// numbers through instead, which takes it longer (level 3 is a slower step), and guesses the rest.
+			if (!d.safe.length && L.guess < 1 && random() >= L.guess) d = solve(3);
 			for (const k of d.mines) b.known[k] = 1;
 			let cell;
 			let level = d.level;

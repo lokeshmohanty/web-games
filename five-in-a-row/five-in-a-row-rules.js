@@ -209,9 +209,9 @@
 	function winsByFours(board, me, opp, cells, depth, left, opts) {
 		for (const [x, y] of cells) {
 			if (left.n-- <= 0) return false;
-			if (board.has(key(x, y)) || worth(board, x, y, me, opts) < 2.5e4) continue;
+			if (!legal(board, x, y) || worth(board, x, y, me, opts) < 2.5e4) continue;
 			board.set(key(x, y), me);
-			const fives = lineCells(board, x, y).filter(([cx, cy]) => worth(board, cx, cy, me, opts) >= 1e7);
+			const fives = lineCells(board, x, y).filter(([cx, cy]) => legal(board, cx, cy) && worth(board, cx, cy, me, opts) >= 1e7);
 			let won = fives.length >= 2;
 			if (fives.length === 1 && depth > 1) {
 				const [fx, fy] = fives[0];
@@ -332,12 +332,12 @@
 		const idxOf = (x, y) => (y - y0) * W + (x - x0);
 		const cellOf = (i) => [(i % W) + x0, Math.floor(i / W) + y0];
 		const nb = [];
-		for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx || dy) nb.push(dy * W + dx);
+		for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) nb.push(dy * W + dx);
 		/** Raw put/take, no bookkeeping of the candidates. */
 		const put = (i, p) => {
 			grid[i] = p;
 		};
-		/** Put with the candidates kept: the empty cells within two of a stone. */
+		/** Put with the candidates kept: the empty cells next to a stone, the only cells the rules allow. */
 		const putN = (i, p) => {
 			grid[i] = p;
 			cand.delete(i);
@@ -367,6 +367,8 @@
 			}
 			return total;
 		};
+		/** The rules' own: an empty cell touching a mark (the 8 neighbours). */
+		const legalI = (i) => !grid[i] && (grid[i - 1] || grid[i + 1] || grid[i - W] || grid[i + W] || grid[i - W - 1] || grid[i - W + 1] || grid[i + W - 1] || grid[i + W + 1]) > 0;
 		const lineCellsI = (i) => {
 			const out = [];
 			for (const st of steps) for (let d = -4; d <= 4; d++) if (d && !grid[i + d * st]) out.push(i + d * st);
@@ -377,10 +379,10 @@
 		// A win by fours for `side`: the first four of it, or -1.
 		const vcf = (side, other, cells, depth, left) => {
 			for (const i of cells) {
-				if (grid[i] || worthI(side, i) < 2.5e4) continue;
+				if (!legalI(i) || worthI(side, i) < 2.5e4) continue;
 				if (left.n-- <= 0) return -1;
 				put(i, side);
-				const fives = lineCellsI(i).filter((c) => worthI(side, c) >= 1e7);
+				const fives = lineCellsI(i).filter((c) => legalI(c) && worthI(side, c) >= 1e7);
 				let won = fives.length >= 2;
 				if (!won && fives.length === 1 && depth > 1 && worthI(other, fives[0]) < 1e7) {
 					put(fives[0], other);
@@ -397,27 +399,28 @@
 		// The first mark of it, or -1. A counter-four of theirs is not looked for.
 		const vct = (side, other, depth, left) => {
 			for (const i of [...cand]) {
-				if (grid[i] || worthI(side, i) < 5e3) continue;
+				if (!legalI(i) || worthI(side, i) < 5e3) continue;
 				if (left.n-- <= 0) return -1;
 				put(i, side);
 				const region = lineCellsI(i);
 				let win = false;
-				const fives = region.filter((c) => worthI(side, c) >= 1e7);
+				const fives = region.filter((c) => legalI(c) && worthI(side, c) >= 1e7);
 				if (fives.length >= 2) win = true;
 				else {
-					const threats = (fives.length ? fives : region.filter((c) => worthI(side, c) >= 2e5));
+					const threats = (fives.length ? fives : region.filter((c) => legalI(c) && worthI(side, c) >= 2e5));
 					const need = fives.length ? 1e7 : 2e5;
 					if (threats.length) {
 						// Every mark of theirs after which the threat is gone.
 						const answers = [];
 						let theyWin = false;
 						for (const d of region) {
+							if (!legalI(d)) continue;
 							if (worthI(other, d) >= 1e7) {
 								theyWin = true;
 								break;
 							}
 							put(d, other);
-							if (!region.some((c) => !grid[c] && worthI(side, c) >= need)) answers.push(d);
+							if (!region.some((c) => legalI(c) && worthI(side, c) >= need)) answers.push(d);
 							put(d, 0);
 						}
 						if (!theyWin) {
@@ -553,7 +556,7 @@
 	const TIRED_FROM = 120;
 	const TIRED_SPAN = 120;
 	const TIRED_MIN = 0.02;
-	function botCell(marks, me, order, salt = 0, opts = OPTS, level = "medium") {
+	function pickCell(marks, me, order, salt, opts, level) {
 		const L = BOT[botLevelOf(level)];
 		const board = boardOf(marks);
 		const cells = legalCells(board);
@@ -611,6 +614,13 @@
 			}
 		}
 		return [best.x, best.y];
+	}
+
+	/** The cell seat `me` plays (see pickCell); a cell the rules would refuse never leaves: the medium pick stands in. */
+	function botCell(marks, me, order, salt = 0, opts = OPTS, level = "medium") {
+		const cell = pickCell(marks, me, order, salt, opts, level);
+		if (!marks.length || legal(boardOf(marks), cell[0], cell[1])) return cell;
+		return pickCell(marks, me, order, salt, opts, "medium");
 	}
 
 	// ----------------------------------------------------------- the rules

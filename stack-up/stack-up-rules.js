@@ -817,6 +817,9 @@
 				const scores = Object.fromEntries(ids.map((id) => [id, s.progress[id]?.score ?? 0]));
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				// `mode`: turns scores are a share of one board, not comparable with a board of one's own.
+				// No `dailyDate` and no board object: Stack Up has no public daily board. `facts.board` is
+				// the size's label here (a string, which game.json's achievements read), not the
+				// per-seat result object the dailies of Sudoku, Defuse and the others carry.
 				const facts = { board: `${s.size}×${s.size} board`, mode: s.how, race: lengthLabel(s.length), target: s.target, daily: !!s.daily, end: s.end };
 				const seatFacts = Object.fromEntries(
 					ids.map((id) => {
