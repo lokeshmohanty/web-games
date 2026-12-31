@@ -141,7 +141,7 @@ style.textContent = `
 	.st-rows { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
 	.st-rows span b { color: var(--ink); font-weight: 600; }
 	.st-rows.many { font-size: 0.78rem; gap: 2px 10px; }
-	.st-next { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 400px; }
+	.st-next { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; max-width: 400px; }
 	.st-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; text-align: center; }
 	.st-next-line b { color: var(--ink); font-weight: 600; }
 	.st-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
@@ -150,6 +150,8 @@ style.textContent = `
 	.st-next .st-opt > span { flex: none; width: 4.6em; text-align: left; }
 	.st-next .st-opt > div { flex: 1 1 auto; }
 	.st-next .st-opt button { font-size: 0.78rem; line-height: 1.1; padding: 2px 3px; }
+	/* A button's note (a best, a count) beside its name, not under it: a row is 44px, so the panel stays above the end card at 354x696. */
+	.st-next .st-opt button small { display: inline; margin-left: 0.3em; }
 `;
 document.head.append(style);
 
