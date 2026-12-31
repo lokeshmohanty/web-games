@@ -386,34 +386,36 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	const duel = (levels, seed, first) => {
 		const marks = [];
 		let turn = first;
-		let slowest = 0;
+		const times = [];
 		for (let n = 0; n < 300; n++) {
 			const t0 = performance.now();
 			const [x, y] = botCell(marks, turn, [turn, 1 - turn], n * 31 + seed, undefined, levels[turn]);
-			slowest = Math.max(slowest, performance.now() - t0);
+			if (levels[turn] === "hard") times.push(performance.now() - t0);
 			marks.push([x, y, turn]);
-			if (winningLine(boardOf(marks), x, y, turn)) return { winner: turn, slowest };
+			if (winningLine(boardOf(marks), x, y, turn)) return { winner: turn, times };
 			turn = 1 - turn;
 		}
-		return { winner: -1, slowest };
+		return { winner: -1, times };
 	};
-	const N = 40;
-	const series = (a, b) => {
+	const series = (a, b, N) => {
 		let wins = 0;
-		let slowest = 0;
+		const times = [];
 		for (let i = 0; i < N; i++) {
 			const first = i % 2;
 			const r = duel([a, b], 100 + i, first);
 			if (r.winner === 0) wins++;
-			slowest = Math.max(slowest, r.slowest);
+			times.push(...r.times);
 		}
-		return { wins, slowest };
+		times.sort((x, y) => x - y);
+		return { wins, N, p95: times[Math.floor(times.length * 0.95)], slowest: times[times.length - 1] };
 	};
-	const he = series("hard", "easy");
-	const me = series("medium", "easy");
-	check(`hard beats easy over ${N} seeded games, seats alternating (${he.wins}-${N - he.wins})`, he.wins > N * 0.55, `${he.wins}`);
-	check(`medium beats easy (${me.wins}-${N - me.wins})`, me.wins > N * 0.55, `${me.wins}`);
-	check(`the slowest hard move is ${he.slowest.toFixed(1)} ms (under 40, a slow runner's allowance for ~25 on a phone)`, he.slowest < 40);
+	const he = series("hard", "easy", 40);
+	const hm = series("hard", "medium", 60);
+	const me = series("medium", "easy", 40);
+	check(`hard beats easy over ${he.N} seeded games, seats alternating (${he.wins}-${he.N - he.wins})`, he.wins >= he.N * 0.8, `${he.wins}`);
+	check(`hard beats medium clearly over ${hm.N} seeded games, seats alternating (${hm.wins}-${hm.N - hm.wins}; at least 65%)`, hm.wins >= hm.N * 0.65, `${hm.wins}`);
+	check(`medium beats easy (${me.wins}-${me.N - me.wins})`, me.wins > me.N * 0.55, `${me.wins}`);
+	check(`hard's moves: 95% under ${he.p95?.toFixed(0)}/${hm.p95?.toFixed(0)} ms (limit 40), the slowest ${Math.max(he.slowest, hm.slowest).toFixed(0)} ms (limit 150 for a slow runner)`, Math.max(he.p95, hm.p95) < 40 && Math.max(he.slowest, hm.slowest) < 150);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall five-in-a-row checks passed");

@@ -249,7 +249,7 @@
 	const BOT = {
 		easy: { attack: 1, jitter: 2, block: 0.5, miss: 0.5, search: 0 },
 		medium: { attack: 1.1, jitter: 0.3, block: 1, miss: 0, search: 0 },
-		hard: { attack: 1.1, jitter: 0.08, block: 1.15, miss: 0, search: 6, vcf: 1 },
+		hard: { attack: 1.1, jitter: 0.08, block: 1.15, miss: 0, search: 6, vcf: 1, deep: 4 },
 	};
 	/** After `me` takes (x, y): the threats it holds, as the cells within reach where it would make five, or an open four. */
 	function threatsAfter(board, x, y, me, opts) {
@@ -269,6 +269,287 @@
 		board.delete(key(x, y));
 		return { fives, opens };
 	}
+	// ------------------------------------------------- the Hard bot's search
+	//
+	// Two players only. The board goes onto a flat grid (integer cells, a
+	// margin all round for what the search adds), and a cell's worth for a
+	// player is the sum of its four lines' worth, each line read from a cache
+	// (the same lineWorth as the 1-ply bot, so both read lines alike).
+	// Steps, in order: take a five; stop a five; a win by fours (VCF) or, when
+	// they have no open four to make, by threes and fours (VCT); then, if the
+	// other side has such a win, only the marks (or fours of its own) that leave
+	// them none; else alpha-beta over the best 6 to 9 marks near the latest
+	// stones, at depth 2 and then 4. A move is worth its own lines plus the
+	// other's it takes away, and the game's value is the sum along the line of
+	// play. Only EVEN depths are used: at an odd depth the last move is the
+	// searcher's, its gain counted and no answer weighed, and the bot played
+	// worse than the 1-ply one (measured: 40% vs 80% at depth 3 and 2 against
+	// Medium). Work is counted in nodes, never in time, so every phone's bot is
+	// the same bot and a test is repeatable; the caps hold a move to about 30 ms
+	// (the slowest of 560, 41 ms) in Node.
+
+	const LW = new Map();
+	/** lineWorth, cached by the line's base-3 code (0 empty, 1 the player's, 2 the other's), per rule. */
+	const lineWorthC = (code, R, n, longer) => {
+		const cache = LW.get(R * 16 + n * 2 + (longer ? 1 : 0)) ?? LW.set(R * 16 + n * 2 + (longer ? 1 : 0), new Map()).get(R * 16 + n * 2 + (longer ? 1 : 0));
+		let v = cache.get(code);
+		if (v === undefined) {
+			let line = "";
+			for (let k = 2 * R, c = code; k >= 0; k--) {
+				line = (c % 3) + line;
+				c = Math.floor(c / 3);
+			}
+			cache.set(code, (v = lineWorth(line, n, longer)));
+		}
+		return v;
+	};
+
+	function searchCell(marks, me, opp, opts, depthMax = 4, nodeCap = 80, vcfCap = 200, vctCap = 150) {
+		const { win, longer } = optsOf(opts);
+		const R = win + 1;
+		const M = 15;
+		let minx = Infinity;
+		let maxx = -Infinity;
+		let miny = Infinity;
+		let maxy = -Infinity;
+		for (const [x, y] of marks) {
+			if (x < minx) minx = x;
+			if (x > maxx) maxx = x;
+			if (y < miny) miny = y;
+			if (y > maxy) maxy = y;
+		}
+		const x0 = minx - M;
+		const y0 = miny - M;
+		const W = maxx - minx + 1 + 2 * M;
+		const H = maxy - miny + 1 + 2 * M;
+		const ME = 1;
+		const OPP = 2;
+		const grid = new Int8Array(W * H);
+		const near = new Uint8Array(W * H);
+		const cand = new Set();
+		const P = { [me]: 1, [opp]: 2 }; // on the grid: 1 is me, 2 the other
+		const steps = [1, W, W + 1, 1 - W];
+		const idxOf = (x, y) => (y - y0) * W + (x - x0);
+		const cellOf = (i) => [(i % W) + x0, Math.floor(i / W) + y0];
+		const nb = [];
+		for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx || dy) nb.push(dy * W + dx);
+		/** Raw put/take, no bookkeeping of the candidates. */
+		const put = (i, p) => {
+			grid[i] = p;
+		};
+		/** Put with the candidates kept: the empty cells within two of a stone. */
+		const putN = (i, p) => {
+			grid[i] = p;
+			cand.delete(i);
+			for (const d of nb) {
+				const j = i + d;
+				if (near[j]++ === 0 && !grid[j]) cand.add(j);
+			}
+		};
+		const takeN = (i) => {
+			grid[i] = 0;
+			for (const d of nb) {
+				const j = i + d;
+				if (--near[j] === 0) cand.delete(j);
+			}
+			if (near[i] > 0) cand.add(i);
+		};
+		const worthI = (p, i) => {
+			let total = 0;
+			for (let k = 0; k < 4; k++) {
+				const st = steps[k];
+				let code = 0;
+				for (let d = -R; d <= R; d++) {
+					const v = d === 0 ? p : grid[i + d * st];
+					code = code * 3 + (v === 0 ? 0 : v === p ? 1 : 2);
+				}
+				total += lineWorthC(code, R, win, longer);
+			}
+			return total;
+		};
+		const lineCellsI = (i) => {
+			const out = [];
+			for (const st of steps) for (let d = -4; d <= 4; d++) if (d && !grid[i + d * st]) out.push(i + d * st);
+			return out;
+		};
+		for (const [x, y, p] of marks) putN(idxOf(x, y), P[p] ?? 1);
+
+		// A win by fours for `side`: the first four of it, or -1.
+		const vcf = (side, other, cells, depth, left) => {
+			for (const i of cells) {
+				if (grid[i] || worthI(side, i) < 2.5e4) continue;
+				if (left.n-- <= 0) return -1;
+				put(i, side);
+				const fives = lineCellsI(i).filter((c) => worthI(side, c) >= 1e7);
+				let won = fives.length >= 2;
+				if (!won && fives.length === 1 && depth > 1 && worthI(other, fives[0]) < 1e7) {
+					put(fives[0], other);
+					won = vcf(side, other, [...cells, ...lineCellsI(i)], depth - 1, left) >= 0;
+					put(fives[0], 0);
+				}
+				put(i, 0);
+				if (won) return i;
+			}
+			return -1;
+		};
+		// A win by threats: a mark that makes a four or an open three, which the other side
+		// can only meet at a few cells, each leaving `side` a win by fours or a threat again.
+		// The first mark of it, or -1. A counter-four of theirs is not looked for.
+		const vct = (side, other, depth, left) => {
+			for (const i of [...cand]) {
+				if (grid[i] || worthI(side, i) < 5e3) continue;
+				if (left.n-- <= 0) return -1;
+				put(i, side);
+				const region = lineCellsI(i);
+				let win = false;
+				const fives = region.filter((c) => worthI(side, c) >= 1e7);
+				if (fives.length >= 2) win = true;
+				else {
+					const threats = (fives.length ? fives : region.filter((c) => worthI(side, c) >= 2e5));
+					const need = fives.length ? 1e7 : 2e5;
+					if (threats.length) {
+						// Every mark of theirs after which the threat is gone.
+						const answers = [];
+						let theyWin = false;
+						for (const d of region) {
+							if (worthI(other, d) >= 1e7) {
+								theyWin = true;
+								break;
+							}
+							put(d, other);
+							if (!region.some((c) => !grid[c] && worthI(side, c) >= need)) answers.push(d);
+							put(d, 0);
+						}
+						if (!theyWin) {
+							if (!answers.length) win = true;
+							else if (depth > 1 && answers.length <= 4) {
+								win = answers.every((d) => {
+									put(d, other);
+									const ok = vcf(side, other, [...cand, ...region], 5, left) >= 0 || vct(side, other, depth - 1, left) >= 0;
+									put(d, 0);
+									return ok;
+								});
+							}
+						}
+					}
+				}
+				put(i, 0);
+				if (win) return i;
+			}
+			return -1;
+		};
+		const vcfFrom = (side, other, cap) => vcf(side, other, [...cand], 5, { n: cap });
+
+		// Take or stop a five.
+		const all = [...cand];
+		let block = -1;
+		let theirBest = 0;
+		for (const i of all) {
+			if (worthI(ME, i) >= 1e7) return cellOf(i);
+			const w = worthI(OPP, i);
+			if (block < 0 && w >= 1e7) block = i;
+			if (w > theirBest) theirBest = w;
+		}
+		if (block >= 0) return cellOf(block);
+		// A win by fours.
+		const mine = vcfFrom(ME, OPP, vcfCap);
+		if (mine >= 0) return cellOf(mine);
+		// Threes only while they have no open four to make: an open three of mine is no threat then.
+		const threat = theirBest < 2e5 ? vct(ME, OPP, 3, { n: vctCap }) : -1;
+		if (threat >= 0) return cellOf(threat);
+
+		// The search.
+		let nodes = 0;
+		const K = { 1: 99, 2: 9, 3: 8, 4: 6 };
+		// Inside the search only the cells near the latest stones are weighed: the game's last
+		// few marks and what the search has added. The root weighs every cell.
+		const focus = marks.slice(-6).map(([x, y]) => idxOf(x, y));
+		const nearFocus = (i) => {
+			const r = Math.floor(i / W);
+			const c = i - r * W;
+			for (const f of focus) {
+				const fr = Math.floor(f / W);
+				if (Math.abs(fr - r) <= 3 && Math.abs(f - fr * W - c) <= 3) return true;
+			}
+			return false;
+		};
+		const ranked = (side, other, depth, whole = false) => {
+			const list = [];
+			let forced = -1;
+			for (const i of cand) {
+				if (!whole && !nearFocus(i)) continue;
+				const a = worthI(side, i);
+				if (a >= 1e7) return { win: i };
+				const b = worthI(other, i);
+				if (b >= 1e7 && forced < 0) forced = i;
+				list.push({ i, g: a * 1.1 + b });
+			}
+			if (forced >= 0) return { list: [list.find((e) => e.i === forced)] };
+			list.sort((u, v) => v.g - u.g);
+			return { list: depth > 1 ? list.slice(0, K[depth] ?? 6) : list };
+		};
+		const nm = (side, other, depth, alpha, beta) => {
+			if (++nodes > nodeCap) throw nodes;
+			const r = ranked(side, other, depth);
+			if (r.win !== undefined) return 1e9 + depth;
+			if (depth === 1) return r.list.length ? r.list[0].g : 0;
+			let best = -Infinity;
+			for (const { i, g } of r.list) {
+				putN(i, side);
+				focus.push(i);
+				const v = g - nm(other, side, depth - 1, g - beta, g - alpha);
+				focus.pop();
+				takeN(i);
+				if (v > best) {
+					best = v;
+					if (v > alpha) alpha = v;
+					if (alpha >= beta) break;
+				}
+			}
+			return best;
+		};
+		const rootList = ranked(ME, OPP, 9, true).list.slice(0, 12);
+		// Their win by fours: only a mark that leaves them none will do.
+		let safe = rootList.map((c) => c.i);
+		const theirs = () => vcfFrom(OPP, ME, 150) >= 0 || vct(OPP, ME, 3, { n: 150 }) >= 0;
+		if (theirs()) {
+			const ok = [];
+			for (const c of rootList) {
+				put(c.i, ME);
+				// A four of mine is always allowed: it must be answered first.
+				if (worthI(ME, c.i) >= 2.5e4 || (vcf(OPP, ME, [...cand, ...lineCellsI(c.i)], 5, { n: 50 }) < 0 && vct(OPP, ME, 3, { n: 60 }) < 0)) ok.push(c.i);
+				put(c.i, 0);
+			}
+			if (ok.length) safe = ok;
+		}
+		let best = rootList.find((c) => safe.includes(c.i)) ?? rootList[0];
+		best = best.i;
+		nodes = 0;
+		for (let depth = 2; depth <= depthMax; depth += 2) {
+			let top = -Infinity;
+			let pick = -1;
+			try {
+				for (const c of rootList) {
+					if (!safe.includes(c.i)) continue;
+					putN(c.i, ME);
+					focus.push(c.i);
+					const v = c.g - nm(OPP, ME, depth - 1, -Infinity, Infinity);
+					focus.pop();
+					takeN(c.i);
+					if (v > top) {
+						top = v;
+						pick = c.i;
+					}
+				}
+			} catch {
+				// Out of nodes: this depth is unfinished; the last finished one stands.
+				break;
+			}
+			if (pick >= 0) best = pick;
+		}
+		return cellOf(best);
+	}
+
 	const TIRED_FROM = 120;
 	const TIRED_SPAN = 120;
 	const TIRED_MIN = 0.02;
@@ -281,6 +562,10 @@
 		const many = order.length > 2;
 		const tired = Math.max(TIRED_MIN, 1 - Math.max(0, marks.length - TIRED_FROM) / TIRED_SPAN);
 		// Easy's overlooked three: this move it guards only against fours and fives.
+		if (L.deep && order.length === 2 && next !== undefined && marks.length) {
+			const found = searchCell(marks, me, next, opts, L.deep);
+			if (found) return found;
+		}
 		const blind = L.miss > 0 && hash01(salt, 7919, me) < L.miss;
 		const scored = [];
 		for (const [x, y] of cells) {
