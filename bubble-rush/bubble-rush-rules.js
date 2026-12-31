@@ -691,6 +691,7 @@
 				if (s.alone && ids.length === 1) {
 					details.push({ label: "Misses", value: total(s.stats.misses) });
 					const mine = scores[ids[0]];
+					// No `solved`: a score game has nothing to solve (it is only played).
 					return { kind: "coop", ranking: [ids], scores: { [ids[0]]: Math.max(0, mine) }, title: `${mine} POINTS`, details, facts, seatFacts };
 				}
 				if (s.mode === "teams") {

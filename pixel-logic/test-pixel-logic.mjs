@@ -315,6 +315,26 @@ const fills = (v) => {
 	const r = rules.result();
 	check("alone, the card says the time, and carries no score", r?.kind === "coop" && !("scores" in r) && r.title === "SOLVED IN 2:05", JSON.stringify(r));
 	check("…with facts for the records", r.facts.size === 10 && r.facts.daily === false && r.seatFacts.me.solved === true && r.seatFacts.me.slips === 0 && r.seatFacts.me.ms === 125_400);
+	check("alone, solved: the coop result says solved true, with no daily date", r.solved === true && !("dailyDate" in r.facts));
+}
+
+{
+	// Alone and gone before the picture is done: failed, with how far it got; and on today's puzzle, the daily date and board.
+	const rules = R.race({ host: () => "me", now: () => 0 });
+	rules.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	const v = rules.view();
+	rules.apply({ action: { progress: { match: v.match, cells: 3, slips: 1 } }, by: "me" });
+	rules.leave({ seat: "me" });
+	const r = rules.result();
+	check("alone and out before the end: coop, solved false, N% SOLVED", r?.kind === "coop" && r.solved === false && /% SOLVED$/.test(r.title), JSON.stringify(r));
+	const d = R.race({ host: () => "me", now: () => 0 });
+	d.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	d.apply({ action: { start: "daily" }, by: "me" });
+	const dv = d.view();
+	d.apply({ action: { progress: { match: dv.match, cells: dv.toFill, slips: 2, ms: 70_000 } }, by: "me" });
+	const dr = d.result();
+	check("a daily result: facts.daily true, facts.dailyDate the date, a board of solved, time and slips", dr.facts.daily === true && dr.facts.dailyDate === R.today(new Date(0)) && dr.solved === true && dr.facts.board.solved === true && dr.facts.board.ms === 70_000 && dr.facts.board.slips === 2, JSON.stringify(dr.facts));
 }
 
 {

@@ -484,7 +484,8 @@
 			/**
 			 * Places at the end of a race: the winner alone first, then everybody
 			 * else by how many cells they had right (the card derives "YOU WIN" /
-			 * "X WINS" on each phone). Alone, it is played, with the time it took,
+			 * "X WINS" on each phone). Alone, `solved` says whether it was (false:
+			 * three mistakes), and it is played, with the time it took,
 			 * and the proof the arcade's server checks before it ranks the time:
 			 * how the puzzle was dealt and the solved grid.
 			 */
@@ -494,15 +495,17 @@
 				// What game.json's achievements and records read (the arcade's
 				// docs/platform.md): the puzzle's level and whether it was the
 				// daily one; each player's own solve, time, mistakes and notes.
-				const facts = { level: s.level, daily: !!s.daily };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, and `board` (a solo daily's own seatFacts: solved, time, errors) what a daily board ranks by.
+				const facts = { level: s.level, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}) };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => [id, { solved: id === s.winner, ...(s.out?.[id] ? { out: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}), ...(s.marks?.[id] ?? {}) }]),
 				);
 				if (s.players.length === 1) {
+					if (s.daily) facts.board = { ...seatFacts[s.players[0]] };
 					const ms = s.times[s.winner];
 					// The end card's heading, as v1's own said it (the derived one is "GAME OVER").
 					const proof = { start: s.start, level: s.level, daily: s.daily, attempt: s.attempt ?? null, grid: s.grid };
-					return { kind: "coop", ranking, facts, seatFacts, ...(ms != null ? { title: `SOLVED IN ${clock(ms)}`, scores: { [s.winner]: Math.round(ms / 1000) }, proof } : s.out?.[s.players[0]] ? { title: "THREE MISTAKES" } : {}) };
+					return { kind: "coop", solved: s.winner != null, ranking, facts, seatFacts, ...(ms != null ? { title: `SOLVED IN ${clock(ms)}`, scores: { [s.winner]: Math.round(ms / 1000) }, proof } : s.out?.[s.players[0]] ? { title: "THREE MISTAKES" } : {}) };
 				}
 				return { kind: "ffa", ranking, scores: { ...s.progress }, facts, seatFacts };
 			},

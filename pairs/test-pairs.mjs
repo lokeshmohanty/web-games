@@ -242,6 +242,7 @@ console.log("\nthe end, and ties");
 	check("4–4 is a tie: one shared place", r?.kind === "ffa" && same(r.ranking, [["ana", "bo"]]) && same(r.scores, { ana: 4, bo: 4 }), r);
 	check("…facts and each seat's own (pairs, misses, turns, longest run)", r.facts.grid === "4×4 board" && r.facts.cleared && same(r.seatFacts.ana, { pairs: 4, misses: 1, turns: 5, run: 4 }) && r.seatFacts.bo.run === 4, r.seatFacts);
 	check("…details for the card, at most 8 short rows", r.details.length <= 8 && r.details.every((d) => d.label.length <= 32 && String(d.value).length <= 40));
+	check("a race carries no solved", !("solved" in r));
 	check("no card turns once it is over", t.rules.apply({ action: { flip: 0 }, by: "ana" }) === "the game is not on");
 	check("standings: most pairs first, equal pairs share", same(standings(["a", "b", "c", "d"], { a: 2, b: 5, c: 2, d: 0 }), [["b"], ["a", "c"], ["d"]]));
 }
@@ -250,6 +251,7 @@ console.log("\nthe end, and ties");
 	const r = playOut(t);
 	check("alone: no scores in the result (the card and portal would call the pairs a best score)", r && !("scores" in r) && typeof r.seatFacts.me.misses === "number");
 	check("alone: played (coop), titled with the pairs and the misses", r?.kind === "coop" && same(r.ranking, [["me"]]) && r.title === `ALL 8 PAIRS · ${r.seatFacts.me.misses} MISSES` && r.title.length <= 40 && r.facts.solo === true, r?.title);
+	check("alone, every pair found: solved is true", r.solved === true);
 }
 
 // ---------------------------------------------------------------------------

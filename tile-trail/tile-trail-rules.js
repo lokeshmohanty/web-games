@@ -710,14 +710,15 @@
 			/**
 			 * Places at the end: the winner, then the rest by tiles cleared (the
 			 * card derives "YOU WIN" / "X WINS" on each phone). Alone, it is the
-			 * time it took, or how far it got before it was stuck — never a score,
-			 * so no time shows as a "best score".
+			 * time it took, or how far it got before it was stuck (`solved` says
+			 * which) — never a score, so no time shows as a "best score".
 			 */
 			result() {
 				if (s.phase !== "over") return null;
 				const ranking = standings(s.players, s.progress, s.at, s.winner, s.left ?? {});
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
-				const facts = { layout: s.layout, daily: !!s.daily, shuffles: s.shuffles };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, and `board` (a solo daily's own seatFacts: solved, time, errors) what a daily board ranks by.
+				const facts = { layout: s.layout, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), shuffles: s.shuffles };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => [
 						id,
@@ -739,7 +740,8 @@
 				if ((s.seated ?? s.players.length) === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
-					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };
+					if (s.daily) facts.board = { ...seatFacts[id] };
+					return { kind: "coop", solved: ms != null, ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };
 				}
 				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY CLEARED IT" }) };
 			},

@@ -247,6 +247,7 @@ function playOut(field) {
 	const r = rules.result();
 	check("alone, the card says the time, and carries no score (the time record reads facts.ms)", r?.kind === "coop" && !("scores" in r) && r.title === "DEFUSED IN 2:05", JSON.stringify(r));
 	check("…with facts for the records", r.facts.size === "medium" && r.facts.daily === false && r.seatFacts.me.cleared === true && r.seatFacts.me.hits === 0 && r.seatFacts.me.ms === 125_400);
+	check("alone, defused: solved true, and no daily date on a new field", r.solved === true && !("dailyDate" in r.facts));
 }
 
 {
@@ -322,6 +323,18 @@ function playOut(field) {
 	rules.apply({ action: { progress: { match: v.match, cleared: 20, hits: 1 } }, by: "me" });
 	const r = rules.result();
 	check("alone, a hit with you're out: BOOM, no time", r?.title === "BOOM" && !r.scores && r.seatFacts.me.out === true, JSON.stringify(r));
+	check("…and solved is false", r.solved === false);
+}
+
+{
+	// Alone on today's field: the result names the date, besides facts.daily.
+	const rules = R.race({ host: () => "me", now: () => 0 });
+	rules.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	rules.apply({ action: { start: "daily" }, by: "me" });
+	const v = rules.view();
+	rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, hits: 0, ms: 61_000 } }, by: "me" });
+	const r = rules.result();
+	check("a daily result: facts.daily true, facts.dailyDate the date, solved, time and hits", r.facts.daily === true && r.facts.dailyDate === R.today(new Date(0)) && r.solved === true && r.seatFacts.me.ms === 61_000 && r.seatFacts.me.hits === 0, JSON.stringify(r.facts));
 }
 
 {

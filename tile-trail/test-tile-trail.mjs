@@ -325,6 +325,18 @@ console.log("\nthe race");
 	const r = rules.result();
 	check("alone, the card says the time and carries no score (no time as a 'best score')", r?.kind === "coop" && !("scores" in r) && r.title === "CLEARED IN 2:14", r);
 	check("…with facts for the records", r.facts.layout === "lantern" && r.facts.daily === false && r.seatFacts.me.cleared === true && r.seatFacts.me.ms === 134_000 && r.seatFacts.me.shuffled === 1);
+	check("alone, cleared: the coop result says solved true, with no daily date", r.solved === true && !("dailyDate" in r.facts));
+}
+
+{
+	// Alone on today's deal: the result names the date and carries what a board ranks by.
+	const rules = R.race({ host: () => "me", now: () => 0 });
+	rules.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	rules.apply({ action: { start: "daily" }, by: "me" });
+	const v = rules.view();
+	rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, shuffles: 1, ms: 80_000 } }, by: "me" });
+	const r = rules.result();
+	check("a daily result: facts.daily true, facts.dailyDate the date, a board of cleared, time and shuffles", r.facts.daily === true && r.facts.dailyDate === R.today(new Date(0)) && r.solved === true && r.facts.board.cleared === true && r.facts.board.ms === 80_000 && r.facts.board.shuffled === 1, JSON.stringify(r.facts));
 }
 
 {
@@ -337,6 +349,7 @@ console.log("\nthe race");
 	rules.apply({ action: { progress: { match: v.match, cleared: 40, shuffles: 0, stuck: true } }, by: "me" });
 	const r = rules.result();
 	check("alone and stuck: STUCK · 40 OF 68, no score, no time", rules.view().phase === "over" && r?.title === "STUCK · 40 OF 68" && !r.scores && r.seatFacts.me.stuck === true && !("ms" in r.seatFacts.me), r);
+	check("…and solved is false", r.solved === false);
 }
 
 {

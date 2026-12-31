@@ -813,7 +813,11 @@
 					const id = ids[0];
 					const p = s.progress[id] ?? {};
 					const title = s.winner ? `STACK OF ${s.target}!` : s.end === "stuck" ? `NO SPACE LEFT · ${p.score ?? 0} POINTS` : `TIME · ${p.score ?? 0} POINTS`;
-					return { kind: "coop", ranking: [[id]], scores, title, facts, seatFacts, details };
+					// `solved`: the target stack, built (true) or the time / space ran out first
+					// (false). With no target the score decides, so there is nothing to solve, and a
+					// player who left ended nothing: neither carries `solved`.
+					const solved = s.winner ? true : s.target && (s.end === "time" || s.end === "stuck" || s.end === "called") ? false : null;
+					return { kind: "coop", ranking: [[id]], scores, title, ...(solved != null ? { solved } : {}), facts, seatFacts, details };
 				}
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},

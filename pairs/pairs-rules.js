@@ -422,7 +422,10 @@
 					const title = s.end === "cleared" ? `ALL ${pairsIn(s.grid)} PAIRS · ${s.misses[id] ?? 0} MISSES` : "GAME OVER";
 					// No `scores`: the card and the portal would show the pairs as a "best score"
 					// (alone every game clears all of them); misses are the measure, in seatFacts.
-					return { kind: "coop", ranking: [[id]], title, facts, seatFacts, details };
+					// `solved`: true once every pair is found. There is no way to lose (no clock,
+					// no mistakes limit), so a game that ends any other way (the player left)
+					// carries none: it is only played, and leaving is the platform's to count.
+					return { kind: "coop", ranking: [[id]], title, ...(s.end === "cleared" ? { solved: true } : {}), facts, seatFacts, details };
 				}
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},

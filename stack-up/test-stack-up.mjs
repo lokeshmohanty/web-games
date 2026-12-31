@@ -337,10 +337,16 @@ console.log("\nthe race, as the platform runs it");
 	const r = back.result();
 	check("alone, the result is played, with a title that says how it ended", r?.kind === "coop" && same(r.ranking, [["me"]]) && r.scores.me === 4321 && r.title === "NO SPACE LEFT · 4321 POINTS", JSON.stringify(r));
 	check("the title fits the end card (40 characters)", r.title.length <= 40);
+	check("alone, stuck short of the target: solved is false", r.solved === false);
 	const goal = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 4, length: "3", target: 8 }) });
 	goal.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
 	goal.apply({ action: { progress: { match: goal.view({ seat: null }).match, score: 800, best: 8, moves: 120 } }, by: "me" });
 	check("alone, building the target ends it: STACK OF 8!", goal.result()?.title === "STACK OF 8!");
+	check("…and solved is true", goal.result().solved === true);
+	const free = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 4, length: "3", target: 0 }) });
+	free.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
+	free.apply({ action: { progress: { match: free.view({ seat: null }).match, score: 900, best: 6, moves: 150, stuck: true } }, by: "me" });
+	check("alone with no target: the score decides, so no solved either way", free.result()?.kind === "coop" && !("solved" in free.result()));
 }
 
 {

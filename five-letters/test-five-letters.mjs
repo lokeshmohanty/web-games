@@ -287,6 +287,8 @@ function runBots(rules, clock, { until = () => false, limit = 20_000 } = {}) {
 	const W2 = word(lost);
 	for (let n = 0; n < ROWS; n++) lost.apply({ action: { guess: { match: 1, n, word: other(W2, n) } }, by: "me" });
 	check("alone, out of guesses: IT WAS <WORD>", lost.result()?.title === `IT WAS ${W2.toUpperCase()}`);
+	check("alone: solved is true on a got word, false on a lost one", r.solved === true && lost.result().solved === false);
+	check("a new word carries no daily date", r.facts.daily === false && !("dailyDate" in r.facts));
 }
 
 {
@@ -530,6 +532,7 @@ console.log("\nthe setup only the first time, the deck");
 	check("…and it joins this device's deck", deck.size === 1 && deck.seen().has(rules.snapshot().answer));
 	rules.apply({ action: { guess: { match: first.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
+	check("the daily's result says so: facts.daily true and facts.dailyDate the date", rules.result()?.facts.daily === true && rules.result().facts.dailyDate === first.daily, JSON.stringify(rules.result()?.facts));
 	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, level: "normal", dailyPlayed: true }), JSON.stringify(rules.nextGame()));
 	check("…so CHANGE does not offer today's word again", typeof rules.setNext({ word: "daily" }) === "string");
 	rules.init({ seats, seed: 31, match: 1 });

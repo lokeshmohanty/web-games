@@ -701,13 +701,15 @@
 			/**
 			 * Places at the end: the winner, then the rest by panels cleared
 			 * (the card derives "YOU WIN" / "X WINS" on each phone). Alone, it is
-			 * the time it took, or BOOM.
+			 * the time it took, or BOOM; `solved` says which (true: defused,
+			 * false: BOOM or out). A race carries none.
 			 */
 			result() {
 				if (s.phase !== "over") return null;
 				const ranking = standings(s.players, s.progress, s.at, s.winner, outOrLeft());
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
-				const facts = { size: s.size, daily: !!s.daily, onHit: s.onHit };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, for a daily board.
+				const facts = { size: s.size, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), onHit: s.onHit };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => [id, { cleared: id === s.winner, hits: s.hits[id] ?? 0, ...(s.out[id] ? { out: true } : {}), ...(s.left?.[id] ? { left: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}) }]),
 				);
@@ -719,7 +721,8 @@
 				if (s.players.length === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
-					return { kind: "coop", ranking, facts, seatFacts, details, ...(ms != null ? { title: `DEFUSED IN ${clock(ms)}` } : { title: "BOOM" }) };
+					if (s.daily) facts.board = { ...seatFacts[id] };
+					return { kind: "coop", solved: ms != null, ranking, facts, seatFacts, details, ...(ms != null ? { title: `DEFUSED IN ${clock(ms)}` } : { title: "BOOM" }) };
 				}
 				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY DEFUSED IT" }) };
 			},

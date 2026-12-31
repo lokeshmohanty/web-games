@@ -685,13 +685,15 @@
 			 * Places at the end (the card says "YOU WIN" / "X WINS" on each
 			 * phone). Never `scores`: guesses and times are not points, so
 			 * nothing shows as a "best score"; they are in the details, and
-			 * in seatFacts for the records. Alone, the title says it.
+			 * in seatFacts for the records. Alone, the title says it, and
+			 * `solved` says whether the word was got (a race carries none).
 			 */
 			result() {
 				if (s.phase !== "over") return null;
 				const ranking = standings(s.players, s.done, s.rows, s.left ?? {});
 				const W = word().toUpperCase();
-				const facts = { daily: !!s.daily, strict: s.strict };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, for a daily board.
+				const facts = { daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), strict: s.strict };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => {
 						const d = s.done[id];
@@ -711,7 +713,8 @@
 				const seated = s.seated ?? s.players.length;
 				if (seated === 1) {
 					const d = s.done[s.players[0]];
-					return { kind: "coop", ranking, facts, seatFacts, details, title: d?.solved ? `GOT IT IN ${d.n} · ${clock(d.ms)}` : `IT WAS ${W}` };
+					if (s.daily) facts.board = { ...seatFacts[s.players[0]] };
+					return { kind: "coop", solved: !!d?.solved, ranking, facts, seatFacts, details, title: d?.solved ? `GOT IT IN ${d.n} · ${clock(d.ms)}` : `IT WAS ${W}` };
 				}
 				// Everyone else left (in the setup, or in the race): no one was beaten.
 				const stayed = s.players.filter((id) => !gone(id));

@@ -98,6 +98,16 @@ for (const level of LEVEL_IDS) {
 
 // ---------------------------------------------------------------------------
 console.log("\nthe daily puzzle");
+{
+	// Alone on today's puzzle: the result names the date and carries what a board ranks by.
+	const rules = R.race({ host: () => "me", now: () => 5_000 });
+	rules.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
+	rules.apply({ action: { start: "daily", level: "easy" }, by: "me" });
+	const v = rules.view({ seat: "me" });
+	rules.apply({ action: { progress: { match: v.match, right: R.empties(v.puzzle), mistakes: 1, notes: 0, ms: 90_000 } }, by: "me" });
+	const r = rules.result();
+	check("a daily result: facts.daily true, facts.dailyDate the date, a board of solved, time and mistakes", r.facts.daily === true && r.facts.dailyDate === R.today(new Date(5_000)) && r.solved === true && r.facts.board.solved === true && r.facts.board.ms === 90_000 && r.facts.board.mistakes === 1, JSON.stringify(r.facts));
+}
 
 {
 	const a = dailyPuzzle("2026-11-13", "medium");
@@ -201,6 +211,7 @@ console.log("\nthe race, as the platform runs it");
 	const r = rules.result();
 	check("alone, the result is played, with the time in seconds", r?.kind === "coop" && JSON.stringify(r.ranking) === '[["me"]]' && r.scores?.me === 125, JSON.stringify(r));
 	check("and the end card says how long it took", r?.title === "SOLVED IN 2:05", r?.title);
+	check("alone, solved: the coop result says solved true, with no daily date", r.solved === true && r.facts.daily === false && !("dailyDate" in r.facts));
 }
 
 {
@@ -335,6 +346,7 @@ console.log("\nmistakes: three and you're out (the host's option)");
 	rules.apply({ action: { progress: { match: v.match, right: 20, mistakes: 3, notes: 0 } }, by: "me" });
 	const r = rules.result();
 	check("alone, out: over, THREE MISTAKES, no time", rules.view({ seat: null }).phase === "over" && r?.title === "THREE MISTAKES" && !r.scores && !r.proof, JSON.stringify(r));
+	check("…and solved is false", r.solved === false);
 }
 
 {
