@@ -692,5 +692,53 @@ console.log("\nfacts for the arcade's achievements: a win by others leaving is n
 	check("every token home: finished is true", h.result()?.seatFacts?.pA?.finished === true && h.result().seatFacts.bot_1.finished === false, JSON.stringify(h.result()?.seatFacts));
 }
 
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (opts) => {
+		const g = game();
+		g.init({ seats: seatsOf("pA", "bot_1"), opts, seed: 1, match: 0 });
+		return g.snapshot().botLevel;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv({ botLevel: "hard" }) === "hard" && lv({ botLevel: "easy" }) === "easy" && lv({}) === "medium" && lv({ botLevel: "nope" }) === "medium");
+	const snap = game();
+	snap.init({ seats: seatsOf("pA", "bot_1"), opts: { botLevel: "hard" }, seed: 1, match: 0 });
+	const heir = game();
+	heir.restore({ snapshot: snap.snapshot() });
+	check("a restored game keeps its level", heir.snapshot().botLevel === "hard");
+	// Two bots, one level each (a test-only `botLevels` map; the platform sends one level for the table).
+	const duel = (levels, seed, first) => {
+		const ids = ["botA", "botB"];
+		const g = game();
+		g.init({ seats: seatsOf(...ids), opts: { botLevels: { botA: levels[0], botB: levels[1] } }, seed, match: 0, first: ids[first] });
+		g.apply({ action: { start: true }, by: ids[0] });
+		let slowest = 0;
+		for (let n = 0; n < 5000 && !g.view({ seat: null }).over; n++) {
+			const [who] = g.turn();
+			const t0 = performance.now();
+			g.apply({ action: g.bot({ seat: who }), by: who });
+			slowest = Math.max(slowest, performance.now() - t0);
+		}
+		return { winner: ids.indexOf(g.result().ranking[0][0]), slowest };
+	};
+	const N = 200;
+	const series = (a, b) => {
+		let wins = 0;
+		let slowest = 0;
+		for (let i = 0; i < N; i++) {
+			const r = duel([a, b], 1000 + i, i % 2);
+			if (r.winner === 0) wins++;
+			slowest = Math.max(slowest, r.slowest);
+		}
+		return { wins, slowest };
+	};
+	const he = series("hard", "easy");
+	const me = series("medium", "easy");
+	const hm = series("hard", "medium");
+	check(`hard beats easy over ${N} seeded games, openers alternating (${he.wins}-${N - he.wins})`, he.wins > N * 0.6, `${he.wins}`);
+	check(`medium beats easy (${me.wins}-${N - me.wins})`, me.wins > N * 0.58, `${me.wins}`);
+	check(`hard does not lose to medium (${hm.wins}-${N - hm.wins}; dice decide most of Ludo)`, hm.wins >= N * 0.47, `${hm.wins}`);
+	check(`the slowest bot turn is ${Math.max(he.slowest, hm.slowest).toFixed(1)} ms (under 30)`, Math.max(he.slowest, hm.slowest) < 30);
+}
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

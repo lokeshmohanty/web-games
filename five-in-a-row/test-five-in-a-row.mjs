@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 new Function(readFileSync(new URL("./five-in-a-row-rules.js", import.meta.url), "utf8"))();
-const { WIN, OPTS, MAX_MARKS, PATTERNS, boardOf, legal, legalCells, botCell, lineWorth, game: rules } = globalThis.fiveInARowRules;
+const { WIN, OPTS, MAX_MARKS, PATTERNS, boardOf, legal, legalCells, botCell, winningLine, lineWorth, game: rules } = globalThis.fiveInARowRules;
 /** The rules, with friends' setup passed (the host's `opts`, then START): most checks are about play; "the host's options" tests the setup. */
 const game = (o, opts = null) => {
 	const g = rules(o);
@@ -359,6 +359,61 @@ console.log("\nfacts for the arcade's achievements");
 	g.init({ seats: [{ id: "pA" }, { id: "pB" }], seed: 1, match: 0, first: "pA" });
 	g.leave({ seat: "pB" });
 	check("won because the other left: no line (facts.line 0), so line-gated achievements stay locked", g.result()?.facts?.line === 0 && g.result().ranking[0][0] === "pA", JSON.stringify(g.result()));
+}
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (opts) => {
+		const g = game();
+		g.init({ seats: seatsOf("pA", "botB"), opts, seed: 1, match: 0 });
+		return g.snapshot().botLevel;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv({ botLevel: "hard" }) === "hard" && lv({ botLevel: "easy" }) === "easy" && lv({}) === "medium" && lv({ botLevel: "nope" }) === "medium");
+	const old = game();
+	old.init({ seats: seatsOf("pA", "botB"), opts: {}, seed: 1, match: 0, first: "pA" });
+	const snap = old.snapshot();
+	delete snap.botLevel;
+	const heir = game();
+	heir.restore({ snapshot: snap });
+	check("an old snapshot with no level still plays (medium)", heir.turn()[0] === "pA" && play(heir, [[0, 0]])[0] === undefined);
+	const hard = game();
+	hard.init({ seats: seatsOf("pA", "botB"), opts: { botLevel: "hard" }, seed: 1, match: 0 });
+	const restored = game();
+	restored.restore({ snapshot: hard.snapshot() });
+	check("a restored game keeps its level", restored.snapshot().botLevel === "hard");
+
+	/** One two-player game, seat 0 and 1 at the given levels; the winner (-1 a draw) and the slowest move. */
+	const duel = (levels, seed, first) => {
+		const marks = [];
+		let turn = first;
+		let slowest = 0;
+		for (let n = 0; n < 300; n++) {
+			const t0 = performance.now();
+			const [x, y] = botCell(marks, turn, [turn, 1 - turn], n * 31 + seed, undefined, levels[turn]);
+			slowest = Math.max(slowest, performance.now() - t0);
+			marks.push([x, y, turn]);
+			if (winningLine(boardOf(marks), x, y, turn)) return { winner: turn, slowest };
+			turn = 1 - turn;
+		}
+		return { winner: -1, slowest };
+	};
+	const N = 40;
+	const series = (a, b) => {
+		let wins = 0;
+		let slowest = 0;
+		for (let i = 0; i < N; i++) {
+			const first = i % 2;
+			const r = duel([a, b], 100 + i, first);
+			if (r.winner === 0) wins++;
+			slowest = Math.max(slowest, r.slowest);
+		}
+		return { wins, slowest };
+	};
+	const he = series("hard", "easy");
+	const me = series("medium", "easy");
+	check(`hard beats easy over ${N} seeded games, seats alternating (${he.wins}-${N - he.wins})`, he.wins > N * 0.55, `${he.wins}`);
+	check(`medium beats easy (${me.wins}-${N - me.wins})`, me.wins > N * 0.55, `${me.wins}`);
+	check(`the slowest hard move is ${he.slowest.toFixed(1)} ms (under 40, a slow runner's allowance for ~25 on a phone)`, he.slowest < 40);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall five-in-a-row checks passed");

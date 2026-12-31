@@ -6,7 +6,7 @@ A five-letter word is hidden. You have six guesses to find it, and every guess t
 - The host picks before the first game. PLAY AGAIN deals the next word at once: a new word (after today's word too), on the same hints, timer and bots. At the end the host sees **Next game: … · CHANGE** to pick the next one; today's word can be picked there only if this run has not played it yet.
 - **Hints:** **ANY WORD** (the default: guess any word you like) or **USE THEM** (every hint you find must be used again: a letter found in its place stays there, a letter found in the word is in every later guess).
 - **Timer** (with others only): **60 S** (the default), **120 S** or **OFF**: the time for each guess, from the deal or your last guess. Run out and that row is lost: it shows struck through, every letter plain. A guess sent in the last moment that reaches the host after the time is up loses the row too, but your word stays typed for the next one. Run out of rows and your game is over. The count shows at the top in your last 15 seconds. Alone there is no timer.
-- **Bots** (with bots only): **EASY**, **NORMAL** (the default) or **SHARP**.
+- **Bots** (with bots only): the arcade's bot level, **EASY**, **MEDIUM** (the default) or **HARD**, picked on the pre-game page.
 - **TODAY'S WORD** is the same for everyone that day (the day by the host's clock). **A NEW WORD** deals a fresh one.
 
 ## How to play
@@ -21,7 +21,7 @@ A five-letter word is hidden. You have six guesses to find it, and every guess t
 
 ## Racing
 - Everyone gets the same word. You see the others' rows as marks only, never their letters, and they see yours the same way.
-- Bots play too. They think like a careful player — keep the words that fit every mark, and pick one that would narrow them down most — but not perfectly. A sharp bot takes about 4 guesses and 12–26 s a guess; a normal one about 4.3, an easy one about 4.8 (a miss counted as 7), each 20–45 s a guess.
+- Bots play too. They think like a careful player — keep the words that fit every mark, and pick one that would narrow them down most — but not perfectly. A hard bot takes about 4 guesses and 12–26 s a guess; a medium one about 4.3, an easy one about 4.8 (a miss counted as 7), each 20–45 s a guess.
 - Once every person is done, the bots still playing finish quickly, so nobody waits on them.
 - The race ends when everyone has found the word, used their six guesses (the timer uses them up too), or left.
 

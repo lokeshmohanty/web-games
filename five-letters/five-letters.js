@@ -48,7 +48,7 @@ const deck = {
 		store.set("seen", deckTo(seen));
 	},
 };
-const rules = FL.race({ host: () => arcade.party?.host ?? null, deck, last: () => ({ strict: storage.strict === true, timer: storage.timer, level: storage.level }) });
+const rules = FL.race({ host: () => arcade.party?.host ?? null, deck, last: () => ({ strict: storage.strict === true, timer: storage.timer }) });
 arcade.managed(rules);
 
 // ------------------------------------------------------------------ chrome
@@ -495,7 +495,6 @@ function onState() {
 		// The choices played, remembered on the host's device for its next first game.
 		if (storage.strict !== state.strict) store.set("strict", state.strict);
 		if (state.players.length > 1 && storage.timer !== state.timer) store.set("timer", state.timer);
-		if (state.bots && storage.level !== state.level) store.set("level", state.level);
 	}
 	if (state.match !== lastMatch) {
 		lastMatch = state.match;
@@ -567,7 +566,6 @@ function pickNext(change) {
 	const n = rules.nextGame();
 	store.set("strict", n.strict);
 	if (state.players.length > 1) store.set("timer", n.timer);
-	if (state.bots) store.set("level", n.level);
 	renderNext();
 }
 function renderNext() {
@@ -587,7 +585,7 @@ function renderNext() {
 		render();
 	};
 	const what = el("span");
-	const extra = [state.players.length > 1 ? timerWords(n.timer) : null, state.bots ? `${n.level} bots` : null].filter(Boolean);
+	const extra = [state.players.length > 1 ? timerWords(n.timer) : null].filter(Boolean);
 	what.append(document.createTextNode("Next game: "), el("b", null, [n.word === "daily" ? "today's word" : "a new word", ruleWords(n.strict), ...extra].join(" · ")));
 	const line = el("div", "fl-next-line");
 	line.append(what, change);
@@ -618,9 +616,8 @@ function optionRows(o, pick, { withWord = false, disabled = false, compact = fal
 		return box;
 	};
 	const rows = [row("HINTS", "strict", [[false, "ANY WORD", "guess freely"], [true, "USE THEM", "keep what you found"]], o.strict)];
-	// The guess timer, with others only; the bots' level, with bots only.
+	// The guess timer, with others only (the bots' level is the platform's picker).
 	if (state.players.length > 1) rows.push(row("TIMER", "timer", [[0, "OFF"], [60, "60 S"], [120, "120 S"]], o.timer));
-	if (state.bots) rows.push(row("BOTS", "level", [["easy", "EASY"], ["normal", "NORMAL"], ["sharp", "SHARP"]], o.level));
 	if (withWord) rows.push(row("WORD", "word", [["new", "A NEW WORD"], ["daily", dailyPlayed ? "TODAY'S · PLAYED" : "TODAY'S"]], o.word));
 	return rows;
 }

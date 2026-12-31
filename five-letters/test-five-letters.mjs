@@ -246,13 +246,14 @@ const other = (w, k = 0) => ALLOWED_LIST.filter((g) => g !== w)[k * 97];
 
 /** A race of people (who never guess unless told) and bots, with a clock the test moves. */
 function table(people, bots, { seed = 9, host = people[0] ?? "host", strict = false, random = rngFrom(11), timer = 0, level = null } = {}) {
+	// `level`: one of LEVELS' own names; the platform's picker sends easy / medium / hard.
+	const botLevel = { easy: "easy", normal: "medium", sharp: "hard" }[level];
 	const clock = { t: 0 };
 	const seats = [...people.map((id) => ({ id, name: id, bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, name: `Bot ${i + 1}`, bot: true }))];
 	const rules = R.race({ host: () => host, now: () => clock.t, random, deck: memDeck() });
-	rules.init({ seats, seed, match: 0 });
+	rules.init({ seats, seed, match: 0, opts: botLevel ? { botLevel } : {} });
 	if (strict) rules.apply({ action: { strict: true }, by: host });
 	rules.apply({ action: { timer }, by: host });
-	if (level) rules.apply({ action: { level }, by: host });
 	return { rules, clock, seats };
 }
 /** Poll the bots as the platform does (0.6–1.1 s apart) until the race ends or `until` says. */
@@ -533,19 +534,19 @@ console.log("\nthe setup only the first time, the deck");
 	rules.apply({ action: { guess: { match: first.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
 	check("the daily's result says so: facts.daily true and facts.dailyDate the date", rules.result()?.facts.daily === true && rules.result().facts.dailyDate === first.daily, JSON.stringify(rules.result()?.facts));
-	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, level: "normal", dailyPlayed: true }), JSON.stringify(rules.nextGame()));
+	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, dailyPlayed: true }), JSON.stringify(rules.nextGame()));
 	check("…so CHANGE does not offer today's word again", typeof rules.setNext({ word: "daily" }) === "string");
 	rules.init({ seats, seed: 31, match: 1 });
 	let v = rules.view({ seat: "me" });
 	check("PLAY AGAIN deals at once, the same rule, a new word and race", v.phase === "play" && v.strict === true && v.daily === null && v.match === first.match + 1 && v.race !== first.race && deck.size === 2);
 	rules.apply({ action: { guess: { match: v.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
-	check("CHANGE refuses what is not a choice", typeof rules.setNext({ strict: "yes" }) === "string" && typeof rules.setNext({ word: "old" }) === "string" && typeof rules.setNext({ timer: 30 }) === "string" && typeof rules.setNext({ level: "hard" }) === "string");
-	rules.setNext({ strict: false, timer: 120, level: "sharp" });
-	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, level: "sharp", dailyPlayed: true }));
+	check("CHANGE refuses what is not a choice", typeof rules.setNext({ strict: "yes" }) === "string" && typeof rules.setNext({ word: "old" }) === "string" && typeof rules.setNext({ timer: 30 }) === "string");
+	rules.setNext({ strict: false, timer: 120 });
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, dailyPlayed: true }));
 	rules.init({ seats, seed: 32, match: 2 });
 	v = rules.view({ seat: "me" });
-	check("…and PLAY AGAIN deals it", v.phase === "play" && v.strict === false && v.daily === null && v.timer === 120 && v.level === "sharp");
+	check("…and PLAY AGAIN deals it", v.phase === "play" && v.strict === false && v.daily === null && v.timer === 120);
 	const other2 = R.race({ host: () => "me", now: () => 0, deck: memDeck() });
 	other2.init({ seats, seed: 34, match: 0 });
 	other2.apply({ action: { start: "new" }, by: "me" });
@@ -686,6 +687,20 @@ console.log("\nevery phone's deck");
 console.log("\nthe clock");
 check("seconds", clock(4_000) === "0:04");
 check("minutes", clock(754_000) === "12:34");
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => table(["me"], 1, botLevel ? { level: { easy: "easy", medium: "normal", hard: "sharp" }[botLevel] } : {}).rules.view({ seat: "me" }).level;
+	check("the platform's level maps onto the game's: easy, medium (normal), hard (sharp); missing or unknown is normal", lv("easy") === "easy" && lv("medium") === "normal" && lv("hard") === "sharp" && lv() === "normal");
+	const odd = R.race({ host: () => "me", now: () => 0, deck: memDeck() });
+	odd.init({ seats: [{ id: "me", name: "me", bot: false }, { id: "bot_1", name: "b", bot: true }], seed: 1, match: 0, opts: { botLevel: "constructor" } });
+	check("an unknown level is normal", odd.view({ seat: "me" }).level === "normal");
+	const { rules } = table(["me"], 1, { level: "sharp" });
+	check("the game has no setup choice of its own for it: a `level` action is refused", typeof rules.apply({ action: { level: "easy" }, by: "me" }) === "string" && rules.view({ seat: "me" }).level === "sharp");
+	const heir = R.race({ host: () => "me", now: () => 0, deck: memDeck() });
+	heir.restore({ snapshot: rules.snapshot() });
+	check("a restored race keeps its level", heir.view({ seat: "me" }).level === "sharp");
+}
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

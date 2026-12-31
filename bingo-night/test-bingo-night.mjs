@@ -26,10 +26,10 @@ const check = (label, ok, detail = "") => {
 };
 
 /** A game as the platform runs it: rules on the host, ticked at the manifest's rate. */
-function table({ people = ["me"], bots = 0, seed = 7, random = R.rngFrom(seed), host = people[0] ?? "host", speed, pattern, last = () => null } = {}) {
+function table({ people = ["me"], bots = 0, seed = 7, random = R.rngFrom(seed), host = people[0] ?? "host", speed, pattern, last = () => null, botLevel } = {}) {
 	const seats = [...people.map((id) => ({ id, name: id.toUpperCase(), bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, name: `BOT${i + 1}`, bot: true }))];
 	const rules = R.bingo({ host: () => host, random, last });
-	rules.init({ seats, seed, match: 0 });
+	rules.init({ seats, seed, match: 0, opts: botLevel ? { botLevel } : {} });
 	if (speed) rules.apply({ action: { speed }, by: host });
 	if (pattern) rules.apply({ action: { pattern }, by: host });
 	return {
@@ -270,8 +270,8 @@ console.log("\nthe end of the balls");
 console.log("\nthe bots");
 
 /** A game of bots (dealt by a host who is not playing) to its end, watching every bot daub. */
-function botGame({ bots = 4, people = [], seed = 3, pattern = "line", speed = "normal" } = {}) {
-	const g = table({ people, bots, seed, host: "host", pattern, speed });
+function botGame({ bots = 4, people = [], seed = 3, pattern = "line", speed = "normal", botLevel } = {}) {
+	const g = table({ people, bots, seed, host: "host", pattern, speed, botLevel });
 	g.start();
 	const { cards } = g.snap();
 	const badDaub = [];
@@ -491,6 +491,34 @@ check("ticking, with views at the tick", Number.isInteger(manifest.tick) && mani
 check("seats 1–8, with bots", manifest.seats.min === 1 && manifest.seats.max === 8 && manifest.bots === true);
 check("no platform options: the setup is the game's own, the first time only", !manifest.options);
 check("keeps the preview's name", manifest.preview === "preview.gif");
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => table({ people: ["me"], bots: 1, botLevel }).snap().botLevel;
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard") === "hard" && lv("easy") === "easy" && lv() === "medium" && lv("x") === "medium");
+	const g = table({ people: ["me"], bots: 1, botLevel: "hard" });
+	const heir = R.bingo({ host: () => "me" });
+	heir.restore({ snapshot: g.snap() });
+	check("a restored game keeps its level; an old snapshot with none is medium", heir.snapshot().botLevel === "hard" && (() => { const o = g.snap(); delete o.botLevel; const h = R.bingo({ host: () => "me" }); h.restore({ snapshot: o }); return h.snapshot().botLevel === undefined; })());
+	// Pace: bots only, four of one level, over the same twenty seeds: the average daub lag and the time of the first claim.
+	const pace = (botLevel) => {
+		const lagAll = [];
+		const firsts = [];
+		for (let k = 0; k < 20; k++) {
+			const { lags, s } = botGame({ bots: 4, seed: 500 + k, botLevel });
+			lagAll.push(...lags);
+			if (s.firstAt != null) firsts.push(s.firstAt);
+		}
+		const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+		return { lag: mean(lagAll), first: mean(firsts) };
+	};
+	const e = pace("easy");
+	const m = pace("medium");
+	const h = pace("hard");
+	const f = (x) => `${Math.round(x.lag)} / ${Math.round(x.first)}`;
+	check(`daub lag and time of the first claim (ms): easy ${f(e)}, medium ${f(m)}, hard ${f(h)}: hard is quicker than medium, medium than easy`, h.lag < m.lag && m.lag < e.lag && h.first < m.first && m.first < e.first);
+	check("easy daubs a person's pace, not a snail's (under 8 s on average); hard is not instant (over 300 ms)", e.lag < 8000 && h.lag > 300);
+}
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

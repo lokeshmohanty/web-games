@@ -208,8 +208,13 @@
 		return empty * 2.7 + mono * 1.0 + smooth * 0.1 + cornered * 1.0;
 	}
 
-	/** The bot's swipe for this board (null only when no swipe moves anything). */
-	function chooseMove(board, size, random = Math.random, noise = 0.6) {
+	/**
+	 * The bot's swipe for this board (null only when no swipe moves anything).
+	 * `noise` shakes each choice (a slip, when the best two are close) and
+	 * `sample` is how many spots a chip might land on it weighs per swipe:
+	 * the bot level's dials (BOT, below).
+	 */
+	function chooseMove(board, size, random = Math.random, noise = 0.6, sample = 6) {
 		let best = null;
 		let bestScore = -Infinity;
 		for (const dir of DIRS) {
@@ -219,7 +224,7 @@
 			const empty = [];
 			for (let i = 0; i < after.length; i++) if (!after[i]) empty.push(i);
 			// Where a chip could land: every spot on a crowded board, a sample on an open one.
-			const spots = empty.length <= 6 ? empty : empty.filter((_, j) => j % Math.ceil(empty.length / 6) === 0);
+			const spots = empty.length <= sample ? empty : empty.filter((_, j) => j % Math.ceil(empty.length / sample) === 0);
 			let total = 0;
 			for (const at of spots) {
 				const b = after.slice();
@@ -245,13 +250,13 @@
 	 * microseconds. Used only once every person is stuck (race() below),
 	 * when thousands of swipes must fit in a poll.
 	 */
-	function quickMove(board, size, random = Math.random) {
+	function quickMove(board, size, random = Math.random, noise = 0.3) {
 		let best = null;
 		let bestScore = -Infinity;
 		for (const dir of DIRS) {
 			const s = slide(board, size, dir);
 			if (!s.moved) continue;
-			const score = evaluate(s.board, size) + s.gained * 0.002 + random() * 0.3;
+			const score = evaluate(s.board, size) + s.gained * 0.002 + random() * noise;
 			if (score > bestScore) {
 				bestScore = score;
 				best = dir;
@@ -298,6 +303,20 @@
 	const DEFAULTS = { size: 4, length: "3", target: 9, mode: "turns" };
 	/** A bot swipes every 0.55–1.25 s, a quick person's pace. */
 	const BOT_MS = [550, 1250];
+	/**
+	 * The bot level (the platform's Easy / Medium / Hard, one for the game):
+	 * `noise` shakes each choice, so Easy now and then swipes a worse way
+	 * (a person's slip, never a blunder into a stuck corner on purpose),
+	 * `sample` is how many landing spots its lookahead weighs, `pace` times its
+	 * swipe, and `quick` is the noise of the hurried one-ply swipe.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { noise: 4, sample: 2, pace: 1.5, quick: 2 },
+		medium: { noise: 0.6, sample: 6, pace: 1, quick: 0.3 },
+		hard: { noise: 0.05, sample: 10, pace: 0.7, quick: 0.05 },
+	};
 	/** Once every person is stuck: the host's time a poll may spend on bot swipes, and the longest the race goes on. */
 	const HURRY_BUDGET_MS = 20;
 	const HURRY_CAP_MS = 10_000;
@@ -362,7 +381,7 @@
 	 */
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null, kept = () => null, wall = () => Date.now() } = {}) {
 		let s = null;
-		const nextDue = (from) => from + BOT_MS[0] + random() * (BOT_MS[1] - BOT_MS[0]);
+		const nextDue = (from) => from + (BOT_MS[0] + random() * (BOT_MS[1] - BOT_MS[0])) * BOT[botLevelOf(s.botLevel)].pace;
 		const people = () => s.players.filter((id) => !s.bots.includes(id));
 		const done = (id) => !!(s.progress[id]?.stuck || s.left[id]);
 		const endAt = () => (s.ms ? s.startedAt + s.ms : Infinity);
@@ -445,7 +464,8 @@
 		/** One bot swipe: its own board, from the same seed. */
 		function botSwipe(id, quick = false) {
 			const g = s.games[id];
-			const dir = (quick ? quickMove : chooseMove)(g.board, g.size, random);
+			const L = BOT[botLevelOf(s.botLevel)];
+			const dir = quick ? quickMove(g.board, g.size, random, L.quick) : chooseMove(g.board, g.size, random, L.noise, L.sample);
 			const out = dir && play(g, dir);
 			if (!out) {
 				s.progress[id] = { ...s.progress[id], stuck: true };
@@ -492,6 +512,7 @@
 			s.how ??= (s.seated ?? s.players.length) === 1 ? "alone" : "race";
 			s.mode ??= DEFAULTS.mode;
 			s.locals ??= [];
+			s.botLevel = botLevelOf(s.botLevel); // kept before bot levels: medium
 		}
 
 		/**
@@ -530,7 +551,7 @@
 		}
 
 		return {
-			init({ seats, seed }) {
+			init({ seats, seed, opts }) {
 				// The setup only the first time (memory setup-only-first-time;
 				// ludo-rules.js the same): PLAY AGAIN goes straight in with the
 				// last settings (or the next game's, from CHANGE at the end), and
@@ -559,6 +580,7 @@
 					match: prev?.match ?? 0, // games dealt in this run
 					phase: "setup", // "setup" | "resume" | "play" | "over"
 					...settingsOf(saved),
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					how: null, // as dealt: "alone" | "race" | "turns"
 					baseSeed: Number.isInteger(seed) ? seed >>> 0 : 0,
 					seed: null,
@@ -774,7 +796,8 @@
 			bot({ seat } = {}) {
 				if (!turns()) return { bot: 1 };
 				if (s.phase !== "play" || seat !== s.turn || !s.bots.includes(seat)) return null;
-				const dir = chooseMove(s.board.board, s.size, random);
+				const L = BOT[botLevelOf(s.botLevel)];
+				const dir = chooseMove(s.board.board, s.size, random, L.noise, L.sample);
 				return dir ? { swipe: dir, match: s.match } : null;
 			},
 
@@ -886,7 +909,7 @@
 	}
 
 	globalThis.stackUpRules = {
-		DIRS, SIZES, LENGTHS, LENGTH_IDS, MODES, TARGETS, DEFAULTS, BOT_MS, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
+		DIRS, SIZES, LENGTHS, LENGTH_IDS, MODES, TARGETS, DEFAULTS, BOT_MS, BOT_LEVELS, BOT, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
 		rngFrom, hashString, lines, slide, canMove, tallest, pointsFor, spawnFor, newGame, play, legalMoves,
 		evaluate, chooseMove, quickMove, today, dailySeed, clock, standings, lengthLabel, targetLabel, modeLabel, lengthId, settingsOf, validSettings, remap, race,
 	};

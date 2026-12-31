@@ -144,8 +144,7 @@ console.log("\nthe race");
 	check("the winner is first, alone", JSON.stringify(s[0]) === '["b"]');
 	check("then by cells right, ties together", JSON.stringify(s.slice(1)) === '[["c","d"],["a"]]', JSON.stringify(s));
 	check("alone, the solver is the ranking", JSON.stringify(standings(["a"], { a: 51 }, "a")) === '[["a"]]');
-	check("bots get slower as it gets harder",
-		LEVEL_IDS.every((l, i) => !i || LEVELS[l].botMs > LEVELS[LEVEL_IDS[i - 1]].botMs));
+	check("the bots' pace is not the puzzle's: no puzzle level carries one", LEVEL_IDS.every((l) => !("botMs" in LEVELS[l])));
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +167,7 @@ console.log("\nthe race, as the platform runs it");
 	check("the view carries no bot clocks", !("due" in v) && !("bots" in v));
 	check("a bot is the one on turn", JSON.stringify(rules.turn()) === '["bot_1"]');
 	check("a bot polled early fills nothing", rules.apply({ action: rules.bot({ seat: "bot_1" }), by: "bot_1" }) == null && !rules.view({ seat: null }).progress.bot_1);
-	t += LEVELS.medium.botMs * 1.01; // 0.6 + 0.5·0.8 = 1.0 of the pace
+	t += R.BOT_MS.medium * 1.01; // 0.6 + 0.5·0.8 = 1.0 of the pace
 	rules.apply({ action: rules.bot({ seat: "bot_1" }), by: "bot_1" });
 	check("a bot polled once due fills one cell", rules.view({ seat: null }).progress.bot_1 === 1);
 	check("progress from an old race is refused", typeof rules.apply({ action: { progress: { match: 0, right: 3 } }, by: "pB" }) === "string");
@@ -280,7 +279,7 @@ console.log("\nthe race, as the platform runs it");
 	const v = rules.view({ seat: null });
 	const perCell = v.times.bot_2 / total;
 	check("a bot finishes a race by itself", v.winner === "bot_2", `${polls} polls`);
-	check("at the difficulty's pace, give or take", perCell > LEVELS.easy.botMs * 0.8 && perCell < LEVELS.easy.botMs * 1.2, `${Math.round(perCell)}ms a cell`);
+	check("at the bot level's pace (medium), whatever the puzzle's difficulty, give or take", perCell > R.BOT_MS.medium * 0.8 && perCell < R.BOT_MS.medium * 1.2, `${Math.round(perCell)}ms a cell`);
 }
 
 // ---------------------------------------------------------------------------
@@ -374,6 +373,34 @@ console.log("\nthe clock");
 check("seconds", clock(4_000) === "0:04");
 check("minutes", clock(754_000) === "12:34");
 check("hours", clock(3_723_000) === "1:02:03");
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const perCell = (botLevel, level = "easy") => {
+		let t = 0;
+		const rules = R.race({ host: () => "me", now: () => t, random: R.rngFrom(5) });
+		rules.init({ seats: [{ id: "me", bot: false }, { id: "bot_2", bot: true }], opts: botLevel ? { botLevel } : {}, seed: 1, match: 0 });
+		rules.apply({ action: { start: "new", level }, by: "me" });
+		const total = R.empties(rules.view({ seat: "me" }).puzzle);
+		for (let polls = 0; rules.view({ seat: null }).phase === "play" && polls < 20000; polls++) {
+			t += 850;
+			rules.apply({ action: { bot: 1 }, by: "bot_2" });
+		}
+		const v = rules.view({ seat: null });
+		return { ms: v.times.bot_2 / total, rules, won: v.winner === "bot_2" };
+	};
+	const e = perCell("easy");
+	const m = perCell("medium");
+	const h = perCell("hard");
+	console.log(`  (ms a cell: easy ${Math.round(e.ms)}, medium ${Math.round(m.ms)}, hard ${Math.round(h.ms)})`);
+	check("hard fills a cell quicker than medium, medium quicker than easy, each at its pace", h.won && m.won && e.won && h.ms < m.ms && m.ms < e.ms && Math.abs(h.ms / R.BOT_MS.hard - 1) < 0.2 && Math.abs(e.ms / R.BOT_MS.easy - 1) < 0.2, `${e.ms} ${m.ms} ${h.ms}`);
+	const x = perCell("medium", "expert");
+	check("…the same on an expert puzzle: the pace does not depend on the puzzle's difficulty", Math.abs(x.ms / m.ms - 1) < 0.25, `${x.ms} vs ${m.ms}`);
+	check("the level comes in init's opts; missing or unknown is medium", e.rules.snapshot().botLevel === "easy" && h.rules.snapshot().botLevel === "hard" && perCell().rules.snapshot().botLevel === "medium" && perCell("x").rules.snapshot().botLevel === "medium");
+	const heir = R.race({ host: () => "me" });
+	heir.restore({ snapshot: h.rules.snapshot() });
+	check("a restored race keeps its level", heir.snapshot().botLevel === "hard");
+}
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

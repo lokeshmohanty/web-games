@@ -415,11 +415,11 @@ function playOut(field) {
 console.log("\nthe bots");
 
 /** Run a race of bots (dealt by a host who is not racing) to its end. */
-function botRace({ size = "small", onHit = "penalty", bots = 3, seed = 7, people = [] } = {}) {
+function botRace({ size = "small", onHit = "penalty", bots = 3, seed = 7, people = [], botLevel } = {}) {
 	let t = 0;
 	const seats = [...people.map((id) => ({ id, bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, bot: true }))];
 	const rules = R.race({ host: () => "host", now: () => t, random: R.rngFrom(seed) });
-	rules.init({ seats, seed, match: 0 });
+	rules.init({ seats, seed, match: 0, opts: botLevel ? { botLevel } : {} });
 	rules.apply({ action: { size, onHit }, by: "host" });
 	rules.apply({ action: { start: "new" }, by: "host" });
 	const v0 = rules.view();
@@ -520,6 +520,56 @@ for (const size of SIZE_IDS) {
 }
 
 // ---------------------------------------------------------------------------
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => {
+		const r = R.race({ host: () => "host" });
+		r.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 1, match: 0, opts: botLevel ? { botLevel } : {} });
+		return r;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard").snapshot().botLevel === "hard" && lv("easy").snapshot().botLevel === "easy" && lv().snapshot().botLevel === "medium" && lv("x").snapshot().botLevel === "medium");
+	const heir = R.race({ host: () => "host" });
+	heir.restore({ snapshot: lv("hard").snapshot() });
+	check("a restored race keeps its level", heir.snapshot().botLevel === "hard");
+	// The same eight fields, one bot of each level: how long it takes, how often it hits, the slowest move.
+	const stats = (botLevel) => {
+		let time = 0;
+		let hits = 0;
+		for (let k = 0; k < 8; k++) {
+			const { v } = botRace({ size: "small", bots: 1, seed: 40 + k, botLevel });
+			time += v.times.bot_1 ?? 600_000;
+			hits += v.hits.bot_1 ?? 0;
+		}
+		return { time: time / 8, hits: hits / 8 };
+	};
+	const e = stats("easy");
+	const m = stats("medium");
+	const h = stats("hard");
+	console.log(`  (small field, mean clear time and hits: easy ${clock(e.time)} / ${e.hits}, medium ${clock(m.time)} / ${m.hits}, hard ${clock(h.time)} / ${h.hits})`);
+	check("hard clears faster than medium, medium faster than easy", h.time < m.time && m.time < e.time);
+	check("hard never needs a guess on a fair field; easy hits more than hard", h.hits === 0 && e.hits > h.hits);
+	// The solver stops at the depth it is given: the 1-2-1 needs two numbers together.
+	const pic = draw(["*.*", "...", "..S"]);
+	const shown = Uint8Array.from([0, 0, 0, 1, 1, 1, 1, 1, 1]);
+	check("deduce with max 1 finds nothing in a 1-2-1, with max 2 finds both charges", deduce(pic, shown, new Uint8Array(pic.N), 1).mines.length === 0 && deduce(pic, shown, new Uint8Array(pic.N), 2).mines.length === 2);
+	// The slowest bot move, on the largest field, the hard bot (the one that reads the most).
+	const big = botRace({ size: "large", bots: 1, seed: 5, botLevel: "hard" });
+	check("the hard bot clears a large field", big.v.phase === "over" && big.v.winner === "bot_1");
+	let slowest = 0;
+	let nowT = 0;
+	const clockedRules = R.race({ host: () => "host", now: () => nowT, random: R.rngFrom(3) });
+	clockedRules.init({ seats: [{ id: "bot_1", bot: true }], seed: 3, match: 0, opts: { botLevel: "hard" } });
+	clockedRules.apply({ action: { size: "large" }, by: "host" });
+	clockedRules.apply({ action: { start: "new" }, by: "host" });
+	for (let n = 0; n < 4000 && clockedRules.view().phase === "play"; n++) {
+		nowT += 5000;
+		const t0 = performance.now();
+		clockedRules.apply({ action: { bot: 1 }, by: "bot_1" });
+		slowest = Math.max(slowest, performance.now() - t0);
+	}
+	check(`the slowest move of the hard bot on a large field is ${slowest.toFixed(1)} ms (under 30)`, slowest < 30);
+}
+
 console.log("\nthe setup only the first time");
 
 {

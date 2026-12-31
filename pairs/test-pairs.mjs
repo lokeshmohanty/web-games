@@ -32,8 +32,11 @@ function table(seats, { settings = null, seed = 1, first, opts = {} } = {}) {
 	const random = rngFrom(seed);
 	const list = seats.map(([id, bot, local]) => ({ id, name: id, bot: !!bot, ...(local ? { local: true } : {}) }));
 	const host = list.find((p) => !p.bot || p.local)?.id ?? list[0].id;
-	const rules = game({ host: () => host, now: () => clock.t, random, last: () => settings, wall: () => clock.wall, ...opts });
-	rules.init({ seats: list, seed, match: 0, first });
+	// The bots' level is the platform's picker, not a setting: `settings.level` (the game's own names) goes in as init's botLevel.
+	const { level, ...saved } = settings ?? {};
+	const botLevel = { easy: "easy", normal: "medium", sharp: "hard" }[level];
+	const rules = game({ host: () => host, now: () => clock.t, random, last: () => (settings ? saved : null), wall: () => clock.wall, ...opts });
+	rules.init({ seats: list, seed, match: 0, first, opts: botLevel ? { botLevel } : {} });
 	return { rules, clock, host, random, list };
 }
 const view = (t, seat = null) => t.rules.view({ seat });
@@ -130,8 +133,8 @@ console.log("\nsetup only the first time");
 	const t = table([["me"], ["b1", true]]);
 	check("a first game ever opens on the setup, at the defaults", view(t).phase === "setup" && same(settingsOf(view(t)), R.DEFAULTS));
 	check("a guest cannot set up", t.rules.apply({ action: { set: { grid: "6x6" } }, by: "b1" }) === "only the host sets up");
-	check("the host sets the grid, the cards and the bots", t.rules.apply({ action: { set: { grid: "4x6", deck: "food", level: "easy" } }, by: "me" }) === undefined && same(settingsOf(view(t)), { grid: "4x6", deck: "food", level: "easy" }));
-	check("…and nothing that is not offered", t.rules.apply({ action: { set: { grid: "8x8" } }, by: "me" }) === "no such grid" && t.rules.apply({ action: { set: { level: "genius" } }, by: "me" }) === "no such level");
+	check("the host sets the grid and the cards", t.rules.apply({ action: { set: { grid: "4x6", deck: "food" } }, by: "me" }) === undefined && same(settingsOf(view(t)), { grid: "4x6", deck: "food" }));
+	check("…and nothing that is not offered (the bots' level is the platform's, not a setting here)", t.rules.apply({ action: { set: { grid: "8x8" } }, by: "me" }) === "no such grid" && same(settingsOf(view(t)), { grid: "4x6", deck: "food" }) && view(t).level === "normal");
 	check("only the host starts", t.rules.apply({ action: { start: 1 }, by: "b1" }) === "only the host starts");
 	t.rules.apply({ action: { start: 1 }, by: "me" });
 	check("START deals a 4×6 board of food", view(t).phase === "play" && view(t).cards.length === 24 && view(t).deck === "food");
@@ -479,6 +482,22 @@ console.log("\npeople beside you (sameDevice)");
 	t.rules.apply({ action: { start: 1 }, by: "me" });
 	check("…and it plays its own turn", same(t.rules.turn(), ["bot-1"]) && t.rules.apply({ action: { flip: 0 }, by: "bot-1" }) === undefined);
 	check("…a one-person table rule counts it: the setup shows (two people here)", table([["me"], ["bot-1", true, true]], { settings: R.DEFAULTS }).rules.view({}).phase === "setup");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => {
+		const t = table([["me"], ["b1", true]]);
+		t.rules.init({ seats: t.list, seed: 1, match: 0, opts: botLevel ? { botLevel } : {} });
+		return view(t).level;
+	};
+	check("easy is easy, medium is normal, hard is sharp; missing or unknown is normal", lv("easy") === "easy" && lv("medium") === "normal" && lv("hard") === "sharp" && lv() === "normal" && lv("constructor") === "normal");
+	const t = table([["me"], ["b1", true]], { settings: { grid: "4x4", deck: "food", level: "sharp" } });
+	const heir = game({ host: () => "me", now: () => t.clock.t, random: rngFrom(2), wall: () => t.clock.wall });
+	heir.restore({ snapshot: t.rules.snapshot() });
+	check("a restored game keeps its level; an old snapshot with none is normal", heir.view({ seat: null }).level === "sharp" && (() => { const o = t.rules.snapshot(); delete o.level; const h = game({ host: () => "me", now: () => t.clock.t, random: rngFrom(2), wall: () => t.clock.wall }); h.restore({ snapshot: o }); return h.view({ seat: null }).level === "normal"; })());
+	check("the win facts still say the level in the game's names (the 'Sharper Still' achievement reads \"sharp\")", (() => { const g = table([["b1", true]], { settings: { grid: "4x4", deck: "food", level: "sharp" } }); g.rules.apply({ action: { start: 1 }, by: "b1" }); return playOut(g)?.facts.level === "sharp"; })());
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

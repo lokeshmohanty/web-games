@@ -194,6 +194,19 @@
 		return null;
 	}
 	/** Places played for in free-for-all: one with two players, two with three, three from four. */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	/** A number in [0, 1) from integers: the bot's dice, the same on every phone for the same turn. */
+	function hash01(...ns) {
+		let h = 2166136261;
+		for (const n of ns) {
+			h ^= n | 0;
+			h = Math.imul(h, 16777619);
+			h ^= h >>> 13;
+		}
+		return ((h >>> 0) % 100003) / 100003;
+	}
+	const HUNT = 150;
 	const placesOf = (count) => (count <= 2 ? 1 : count === 3 ? 2 : 3);
 
 	// ------------------------------------------------------------- the rules
@@ -372,7 +385,7 @@
 		}
 
 		return {
-			init({ seats, seed, match, first }) {
+			init({ seats, seed, match, first, opts }) {
 				const ids = seats.map((p) => p.id);
 				// Who rolls first (docs/sdk-v2.md "Who starts"): the platform's
 				// `first`; from an older shell, the seat after the last match's
@@ -426,6 +439,8 @@
 					last: null, // the newest roll or move: { n, seat, roll, move?, choose?, picked?, pass?, lost? }
 					log: [], // the newest events, oldest first
 					bots: seats.map((p) => !!p.bot),
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot at the table
+					botLevels: opts?.botLevels ?? null, // seat id → level: for a test that sets levels against each other; the platform sends none
 					n: 0,
 					rolls: 0,
 					captures: ids.map(() => 0),
@@ -670,31 +685,65 @@
 
 		// --------------------------------------------------------------- the bot
 
-		/** How many tokens of another side could land on track square g with one roll. */
-		function threats(owner, g) {
+		/** The tokens of other sides that could land on track square g with one roll, and the die faces that would do it. */
+		function reach(owner, g) {
+			const out = { tokens: 0, faces: 0 };
 			const geo = G();
-			if (g == null || geo.safe.has(g)) return 0;
-			let n = 0;
+			if (g == null || geo.safe.has(g)) return out;
+			const faces = new Set();
 			for (let j = 0; j < count(); j++) {
 				if (mates(owner, j) || s.out[j]) continue;
 				for (const p of s.tokens[j]) {
 					const at = geo.globalOf(s.arms[j], p);
 					if (at == null) continue;
 					const dist = (g - at + geo.T) % geo.T;
-					if (dist >= 1 && dist <= 6 && p + dist <= geo.T - 2) n++;
+					if (dist >= 1 && dist <= 6 && p + dist <= geo.T - 2) {
+						out.tokens++;
+						faces.add(dist);
+					}
 				}
 			}
-			return n;
+			out.faces = faces.size;
+			return out;
+		}
+		/** The unprotected tokens of other sides 1 to 6 squares ahead of track square g (one roll from a capture), weighted by how far they have gone. */
+		function prey(owner, g) {
+			const geo = G();
+			let w = 0;
+			for (let j = 0; j < count(); j++) {
+				if (mates(owner, j) || s.out[j]) continue;
+				for (const p of s.tokens[j]) {
+					const at = geo.globalOf(s.arms[j], p);
+					if (at == null || geo.safe.has(at)) continue;
+					const dist = (at - g + geo.T) % geo.T;
+					if (dist >= 1 && dist <= 6) w += (p + 10) / 60;
+				}
+			}
+			return w;
 		}
 		/**
 		 * The bot's move: capture first, then home, out of the yard, into the
 		 * home column, onto a safe square, out of reach; never into reach if
-		 * it can help it; else the token furthest on.
+		 * it can help it; else the token furthest on. By level (the platform's
+		 * Easy / Medium / Hard, one for the whole table):
+		 *   easy   cares little for danger (a seventh of the weight), and three
+		 *          rolls in ten take any move, as a person not looking does;
+		 *   medium the classic heuristic: any token in reach is -200;
+		 *   hard   weighs risk: the share of the opponents' six die faces that
+		 *          would capture the token (one roll ahead), times what the
+		 *          token has travelled, for where it lands and where it leaves.
 		 */
 		function pick(i, roll) {
 			const geo = G();
+			const level = botLevelOf(s.botLevels?.[s.seats[i]] ?? s.botLevel);
+			const moves = movesOf(i, roll);
+			if (level === "easy" && moves.length > 1 && hash01(s.dice, i, 1) < 0.3) {
+				const m = moves[Math.floor(hash01(s.dice, i, 2) * moves.length)];
+				return { ...m, score: 0 };
+			}
+			const care = level === "easy" ? 0.15 : 1;
 			let best = null;
-			for (const m of movesOf(i, roll)) {
+			for (const m of moves) {
 				const arm = s.arms[m.owner];
 				const gTo = geo.globalOf(arm, m.to);
 				const gFrom = geo.globalOf(arm, m.from);
@@ -705,8 +754,14 @@
 				if (m.from < 0) score += 300;
 				if (m.from <= geo.T - 2 && m.to > geo.T - 2) score += 200;
 				if (gTo != null && geo.safe.has(gTo)) score += 100;
-				if (gFrom != null && threats(m.owner, gFrom)) score += 150;
-				if (gTo != null && !caps.length) score -= 200 * Math.min(1, threats(m.owner, gTo));
+				if (level === "hard") {
+					// A token is worth what it has travelled; the risk is the chance, over one roll, it is hit.
+					if (gFrom != null) score += (reach(m.owner, gFrom).faces / 6) * (250 + 8 * m.from);
+					if (gTo != null && !caps.length) score -= (reach(m.owner, gTo).faces / 6) * (250 + 8 * m.to) * 3.5;
+				} else {
+					if (gFrom != null && reach(m.owner, gFrom).tokens) score += 150 * care;
+					if (gTo != null && !caps.length) score -= 200 * care * Math.min(1, reach(m.owner, gTo).tokens);
+				}
 				if (!best || score > best.score) best = { ...m, score };
 			}
 			return best;

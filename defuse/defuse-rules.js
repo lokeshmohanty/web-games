@@ -188,7 +188,8 @@
 	// ------------------------------------------------------------ the solver
 	//
 	// What a careful player can work out from the numbers showing, and nothing
-	// more. `known` holds the charges already worked out. Three levels, each
+	// more. `known` holds the charges already worked out. `max` stops it at a
+	// level (a bot of a lower level reads fewer numbers at once). Three levels, each
 	// tried only when the one before finds nothing:
 	//   1. one number: all its charges already known (the rest are safe), or
 	//      as many shut panels as charges left (all charges);
@@ -201,7 +202,7 @@
 	const ENUM_MAX = 22;
 	const ENUM_NODES = 200_000;
 
-	function deduce(f, open, known) {
+	function deduce(f, open, known, max = 3) {
 		const { N, nb, counts } = f;
 		const safe = new Set();
 		const mines = new Set();
@@ -225,6 +226,7 @@
 			else if (c.need === c.cells.length) for (const k of c.cells) mines.add(k);
 		}
 		if (safe.size || mines.size) return done(1);
+		if (max < 2) return done(0);
 
 		// 2. Two numbers sharing panels. With A's own panels (not B's) all
 		// charges, A still needs A.need − |A only| in the shared ones; if that
@@ -256,6 +258,7 @@
 			}
 		}
 		if (safe.size || mines.size) return done(2);
+		if (max < 3) return done(0);
 
 		// 3. The whole field: the charges left, and each group's arrangements.
 		const unknown = [];
@@ -480,10 +483,71 @@
 	// moves a bot when `turn()` names it, so `turn()` names the bot due next
 	// and `apply` moves every bot whose time has come.
 
+	/**
+	 * The bot level (the platform's Easy / Medium / Hard, one for the race):
+	 * `depth` is how many of the solver's levels it reads (one number; two
+	 * numbers together; the whole field), `pace` stretches or trims the time
+	 * of its moves, and `slip` is the share of its guesses (when its depth finds
+	 * nothing) that are blind, a panel anywhere, rather than the safest one it can
+	 * see. It never sees a charge: it reads the same numbers a person does.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { depth: 1, pace: 1.5, slip: 0.35 },
+		medium: { depth: 2, pace: 1, slip: 0.1 },
+		hard: { depth: 3, pace: 0.65, slip: 0 },
+	};
+
+	/**
+	 * The shut panel least likely to be a charge, from the numbers showing:
+	 * each number says how likely its shut neighbours are (its charges
+	 * left over the panels left), a panel under several takes the worst, and a
+	 * panel no number touches the field's overall rate. Ties go nearest `last`.
+	 */
+	function safestGuess(f, open, known, last) {
+		const risk = new Map();
+		let knownCount = 0;
+		let shutCount = 0;
+		for (let i = 0; i < f.N; i++) {
+			if (open[i]) continue;
+			if (known[i]) knownCount++;
+			else shutCount++;
+		}
+		for (let i = 0; i < f.N; i++) {
+			if (!open[i] || f.counts[i] === 0) continue;
+			let need = f.counts[i];
+			const cells = [];
+			for (const k of f.nb[i]) {
+				if (open[k]) continue;
+				if (known[k]) need--;
+				else cells.push(k);
+			}
+			for (const k of cells) risk.set(k, Math.max(risk.get(k) ?? 0, need / cells.length));
+		}
+		const rate = shutCount ? (f.total - knownCount) / shutCount : 0;
+		const lr = Math.floor(last / f.cols);
+		const lc = last % f.cols;
+		let best = -1;
+		let bestRisk = Infinity;
+		let bestDist = Infinity;
+		for (let i = 0; i < f.N; i++) {
+			if (open[i] || known[i]) continue;
+			const r = risk.get(i) ?? rate;
+			const d = Math.hypot(Math.floor(i / f.cols) - lr, (i % f.cols) - lc);
+			if (r < bestRisk - 1e-9 || (Math.abs(r - bestRisk) <= 1e-9 && d < bestDist)) {
+				best = i;
+				bestRisk = r;
+				bestDist = d;
+			}
+		}
+		return best;
+	}
+
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
 		let s = null;
 		const spec = () => SIZES[s.size] ?? SIZES.small;
-		const nextDue = (from, level) => from + spec().botMs * (0.6 + random() * 0.8) * (level >= 2 ? 1.8 : 1) * (level >= 3 ? 1.5 : 1);
+		const nextDue = (from, level) => from + spec().botMs * BOT[botLevelOf(s.botLevel)].pace * (0.6 + random() * 0.8) * (level >= 2 ? 1.8 : 1) * (level >= 3 ? 1.5 : 1);
 		const optsOf = (o) => ({
 			size: SIZES[o?.size] ? o.size : "small",
 			onHit: ON_HIT.includes(o?.onHit) ? o.onHit : "penalty",
@@ -522,10 +586,11 @@
 		function botMove(id, t) {
 			const f = fieldFrom(s.field);
 			const b = s.boards[id];
-			let d = deduce(f, b.open, b.known);
+			const L = BOT[botLevelOf(s.botLevel)];
+			let d = deduce(f, b.open, b.known, L.depth);
 			while (!d.safe.length && d.mines.length) {
 				for (const k of d.mines) b.known[k] = 1;
-				d = deduce(f, b.open, b.known);
+				d = deduce(f, b.open, b.known, L.depth);
 			}
 			for (const k of d.mines) b.known[k] = 1;
 			let cell;
@@ -536,11 +601,11 @@
 				const dist = (k) => Math.hypot(Math.floor(k / f.cols) - lr, (k % f.cols) - lc);
 				cell = d.safe.reduce((a, k) => (dist(k) < dist(a) ? k : a));
 			} else {
-				// Stuck (only on a field dealt unfair): a guess among the shut panels.
+				// Stuck (at this level's depth): a guess, the safest panel it can see, or now and then a blind one.
 				const shut = [];
 				for (let i = 0; i < f.N; i++) if (!b.open[i] && !b.known[i]) shut.push(i);
 				if (!shut.length) return { level: 1, hit: false };
-				cell = shut[Math.floor(random() * shut.length)];
+				cell = random() < L.slip ? shut[Math.floor(random() * shut.length)] : safestGuess(f, b.open, b.known, b.last);
 				level = 3;
 			}
 			b.last = cell;
@@ -562,7 +627,7 @@
 		const outOrLeft = () => ({ ...s.out, ...(s.left ?? {}) });
 
 		return {
-			init({ seats, seed, match }) {
+			init({ seats, seed, match, opts }) {
 				// The host's choices: the last race's (or the next game's, picked at
 				// the end), else the host's phone's last (`last()`).
 				const prev = s;
@@ -577,6 +642,7 @@
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					size: o.size,
 					onHit: o.onHit,
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					next: null, // the next game's choices, picked at the end
 					start: null,
 					daily: null,

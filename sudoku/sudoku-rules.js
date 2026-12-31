@@ -192,12 +192,22 @@
 	 * many clues as the grid allows.
 	 */
 	const LEVELS = {
-		easy: { label: "Easy", clues: 38, singles: true, botMs: 7000 },
-		medium: { label: "Medium", clues: 31, singles: true, botMs: 10000 },
-		hard: { label: "Hard", clues: 27, singles: false, botMs: 14000 },
-		expert: { label: "Expert", clues: 17, singles: false, botMs: 19000 },
+		easy: { label: "Easy", clues: 38, singles: true },
+		medium: { label: "Medium", clues: 31, singles: true },
+		hard: { label: "Hard", clues: 27, singles: false },
+		expert: { label: "Expert", clues: 17, singles: false },
 	};
 	const LEVEL_IDS = Object.keys(LEVELS);
+
+	/**
+	 * The bots' level (the platform's Easy / Medium / Hard, one for the race) is
+	 * not the puzzle's: the puzzle's difficulty above is the host's pick, and
+	 * the bot's pace is its own: ms a cell, on average, whatever the puzzle.
+	 * A bot never errs, at any level; the level is how fast it works.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT_MS = { easy: 15000, medium: 10000, hard: 6000 };
 
 	const ATTEMPTS = 12;
 
@@ -318,11 +328,11 @@
 	 */
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
 		let s = null;
-		const pace = () => LEVELS[s.level]?.botMs ?? LEVELS.easy.botMs;
+		const pace = () => BOT_MS[botLevelOf(s.botLevel)];
 		const nextDue = (from) => from + pace() * (0.6 + random() * 0.8);
 
 		return {
-			init({ seats, seed }) {
+			init({ seats, seed, opts }) {
 				// The host's choices: the last race's, else the host's phone's last (`last()`).
 				let saved = null;
 				try {
@@ -336,6 +346,7 @@
 					start: null, // how the puzzle was dealt: "daily" | "new" | "resume"
 					level: LEVELS[saved?.level] ? saved.level : "easy", // the host's pick, shown to everyone while picking
 					mistakes: MISTAKES.includes(saved?.mistakes) ? saved.mistakes : "unlimited",
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					out: {}, // id → true: three mistakes, out of this race
 					daily: null, // the date, when it is the daily puzzle
 					puzzle: null, // 81 characters, 0 for empty
@@ -523,7 +534,7 @@
 	}
 
 	globalThis.sudokuRules = {
-		CELLS, PEERS, UNITS, MISTAKES, MISTAKES_OUT, LEVELS, LEVEL_IDS, ATTEMPTS, candidates, countSolutions, solve, solvesWithSingles, generate, streamOf, fullGrid,
+		CELLS, PEERS, UNITS, MISTAKES, MISTAKES_OUT, LEVELS, LEVEL_IDS, BOT_LEVELS, BOT_MS, ATTEMPTS, candidates, countSolutions, solve, solvesWithSingles, generate, streamOf, fullGrid,
 		seedKey, dailyKey, solutionFor,
 		dailyPuzzle, puzzleFor, rngFrom, hashString, toText, fromText, today, clock, standings, clearNotes, empties, race,
 	};

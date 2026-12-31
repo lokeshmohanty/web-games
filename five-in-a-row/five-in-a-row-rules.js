@@ -194,37 +194,136 @@
 		return ((h >>> 0) % 100003) / 100003;
 	}
 
+	/** The empty cells along the four lines through (x, y), up to 4 away. */
+	function lineCells(board, x, y) {
+		const out = [];
+		for (const [dx, dy] of DIRS) for (let d = -4; d <= 4; d++) if (d && !board.has(key(x + dx * d, y + dy * d))) out.push([x + dx * d, y + dy * d]);
+		return out;
+	}
+	/**
+	 * Whether `me` wins by fours alone: a mark that makes a four leaves one
+	 * reply (the cell that would make five), so the search is narrow. `cells`
+	 * are the empty cells that might make a four; `left` caps the work (a
+	 * phone's few milliseconds), and a search that runs out finds nothing.
+	 */
+	function winsByFours(board, me, opp, cells, depth, left, opts) {
+		for (const [x, y] of cells) {
+			if (left.n-- <= 0) return false;
+			if (board.has(key(x, y)) || worth(board, x, y, me, opts) < 2.5e4) continue;
+			board.set(key(x, y), me);
+			const fives = lineCells(board, x, y).filter(([cx, cy]) => worth(board, cx, cy, me, opts) >= 1e7);
+			let won = fives.length >= 2;
+			if (fives.length === 1 && depth > 1) {
+				const [fx, fy] = fives[0];
+				if (worth(board, fx, fy, opp, opts) < 1e7) {
+					board.set(key(fx, fy), opp);
+					won = winsByFours(board, me, opp, [...cells, ...lineCells(board, x, y)], depth - 1, left, opts);
+					board.delete(key(fx, fy));
+				}
+			}
+			board.delete(key(x, y));
+			if (won) return [x, y];
+		}
+		return false;
+	}
+
 	/**
 	 * The cell seat `me` plays: [x, y]. `order` is the seats still playing,
 	 * in turn order from `me`: the next of them is the one it guards against.
 	 * `salt` varies the quiet moves (a cell's worth is shaken by up to
-	 * JITTER), so bots do not all play alike and a game does not replay
+	 * the level's jitter), so bots do not all play alike and a game does not replay
 	 * itself; a forced move (a five, a four, an open three to answer) is
 	 * worth so much more that the shake never hides it.
 	 */
-	const JITTER = 0.3;
 	const NEXT_MANY = 0.05;
+	/**
+	 * The bot level (the platform's picker, 2026-12-31): Easy shakes its
+	 * choices hard, guards a little less and now and then overlooks a three
+	 * (`miss`: the chance, per move, that it only sees fours and fives to
+	 * block); Medium is the classic bot; Hard barely shakes, guards a touch
+	 * more and searches two plies: it prefers the mark after which it has two
+	 * ways to five or an open four to go to, where one block cannot stop it.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { attack: 1, jitter: 2, block: 0.5, miss: 0.5, search: 0 },
+		medium: { attack: 1.1, jitter: 0.3, block: 1, miss: 0, search: 0 },
+		hard: { attack: 1.1, jitter: 0.08, block: 1.15, miss: 0, search: 6, vcf: 1 },
+	};
+	/** After `me` takes (x, y): the threats it holds, as the cells within reach where it would make five, or an open four. */
+	function threatsAfter(board, x, y, me, opts) {
+		board.set(key(x, y), me);
+		let fives = 0;
+		let opens = 0;
+		for (let dx = -4; dx <= 4; dx++) {
+			for (let dy = -4; dy <= 4; dy++) {
+				const cx = x + dx;
+				const cy = y + dy;
+				if (board.has(key(cx, cy))) continue;
+				const w = worth(board, cx, cy, me, opts);
+				if (w >= 1e7) fives++;
+				else if (w >= 2e5) opens++;
+			}
+		}
+		board.delete(key(x, y));
+		return { fives, opens };
+	}
 	const TIRED_FROM = 120;
 	const TIRED_SPAN = 120;
 	const TIRED_MIN = 0.02;
-	function botCell(marks, me, order, salt = 0, opts = OPTS) {
+	function botCell(marks, me, order, salt = 0, opts = OPTS, level = "medium") {
+		const L = BOT[botLevelOf(level)];
 		const board = boardOf(marks);
 		const cells = legalCells(board);
 		if (cells.length === 1) return cells[0];
 		const next = order.find((p) => p !== me);
 		const many = order.length > 2;
 		const tired = Math.max(TIRED_MIN, 1 - Math.max(0, marks.length - TIRED_FROM) / TIRED_SPAN);
-		let best = null;
+		// Easy's overlooked three: this move it guards only against fours and fives.
+		const blind = L.miss > 0 && hash01(salt, 7919, me) < L.miss;
+		const scored = [];
 		for (const [x, y] of cells) {
-			let value = worth(board, x, y, me, opts) * 1.1;
+			let value = worth(board, x, y, me, opts) * L.attack;
 			if (next !== undefined) {
 				const w = worth(board, x, y, next, opts);
-				value += w >= 1e7 ? 5e6 : w * tired * (w >= 2e5 || !many ? 1 : NEXT_MANY);
+				if (w >= 1e7) value += 5e6;
+				else if (!(blind && w < 2.5e4)) value += w * L.block * tired * (w >= 2e5 || !many ? 1 : NEXT_MANY);
 			}
-			value *= 1 + JITTER * hash01(x, y, salt);
+			value *= 1 + L.jitter * hash01(x, y, salt);
 			// Nearer the centre of play by a hair: ties go inwards.
 			value -= (Math.abs(x) + Math.abs(y)) * 0.01;
-			if (!best || value > best.value) best = { x, y, value };
+			scored.push({ x, y, value });
+		}
+		scored.sort((a, b) => b.value - a.value);
+		let best = scored[0];
+		if (L.vcf && next !== undefined && scored[0].value < 5e6) {
+			// A win by fours alone, if it has one: the first four of it.
+			{
+				const [a, b] = [me, next];
+				const near = new Map();
+				for (const [k, p] of board) {
+					if (p !== a) continue;
+					const [x, y] = k.split(",").map(Number);
+					for (const c of lineCells(board, x, y)) near.set(key(c[0], c[1]), c);
+				}
+				const win = winsByFours(board, a, b, [...near.values()], 4, { n: 80 }, opts);
+				if (win) return win;
+			}
+		}
+		if (L.search && next !== undefined && scored[0].value < 2e4) {
+			// Two plies, in a quiet position (no four to make or to stop): of the best few marks, the one that builds a fork.
+			let top = -Infinity;
+			for (const c of scored.slice(0, L.search)) {
+				const t = threatsAfter(board, c.x, c.y, me, opts);
+				// A fork (two ways to five, or a four with an open three) cannot be blocked by one mark.
+				const bonus = t.fives >= 2 || (t.fives === 1 && t.opens >= 1) ? 3e6 : t.opens >= 1 ? 1500 : 0;
+				const score = c.value + bonus;
+				if (score > top) {
+					top = score;
+					best = c;
+				}
+			}
 		}
 		return [best.x, best.y];
 	}
@@ -257,7 +356,7 @@
 		const seatOf = (id) => s.seats.indexOf(id);
 
 		return {
-			init({ seats, seed, match, first }) {
+			init({ seats, seed, match, first, opts }) {
 				const ids = seats.map((p) => p.id);
 				// Who opens (docs/sdk-v2.md "Who starts"): the platform's `first`;
 				// from an older shell, the seat after the last match's opener,
@@ -280,7 +379,7 @@
 				} catch {}
 				const people = seats.filter((p) => !p.bot).length;
 				const straight = prev ? (match ?? 0) > 0 : people <= 1;
-				s = { phase: straight ? "play" : "setup", opts: optsOf(saved), match: (match ?? 0) + 1, seed: Math.floor(Number(seed) || 0) % 1e9, seats: ids, out: ids.map(() => false), turn: opener, opener: ids[opener] ?? null, marks: [], last: null, winner: null, line: null, moves: 0 };
+				s = { phase: straight ? "play" : "setup", opts: optsOf(saved), botLevel: botLevelOf(opts?.botLevel), match: (match ?? 0) + 1, seed: Math.floor(Number(seed) || 0) % 1e9, seats: ids, out: ids.map(() => false), turn: opener, opener: ids[opener] ?? null, marks: [], last: null, winner: null, line: null, moves: 0 };
 			},
 
 			apply({ action, by }) {
@@ -342,7 +441,7 @@
 			bot: ({ seat }) => {
 				const me = seatOf(seat);
 				if (s.phase === "setup" || me < 0 || me !== s.turn || s.winner !== null) return null;
-				const [x, y] = botCell(s.marks, me, orderFrom(me), s.moves * 31 + s.seed, s.opts);
+				const [x, y] = botCell(s.marks, me, orderFrom(me), s.moves * 31 + s.seed, s.opts, s.botLevel);
 				return { x, y };
 			},
 
@@ -402,5 +501,5 @@
 		};
 	}
 
-	globalThis.fiveInARowRules = { WIN, WINS, OPTS, optsOf, MAX_MARKS, key, boardOf, legal, legalCells, lineThrough, winningLine, lineWorth, PATTERNS, worth, botCell, game };
+	globalThis.fiveInARowRules = { WIN, WINS, OPTS, optsOf, MAX_MARKS, key, boardOf, legal, legalCells, lineThrough, winningLine, lineWorth, PATTERNS, worth, botCell, BOT_LEVELS, BOT, game };
 })();

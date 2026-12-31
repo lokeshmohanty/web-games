@@ -792,5 +792,46 @@ console.log("\nresume: a game left alone, kept on the phone");
 	check("race with a bot: resumed, the bot's score and swipes as they were, and it swipes on", v.how === "race" && v.progress.bot_7.moves === was.moves && v.progress.bot_7.score === was.score && same(two.turn(), ["bot_7"]));
 }
 
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => {
+		const r = R.race({ host: () => "me" });
+		r.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 1, match: 0, opts: botLevel ? { botLevel } : {} });
+		return r;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard").snapshot().botLevel === "hard" && lv("easy").snapshot().botLevel === "easy" && lv().snapshot().botLevel === "medium" && lv("x").snapshot().botLevel === "medium");
+	const heir = R.race({ host: () => "me" });
+	heir.restore({ snapshot: lv("hard").snapshot() });
+	check("a restored game keeps its level", heir.snapshot().botLevel === "hard");
+	// The same seeded boards, a bot of each level playing 4x4 to the end (or 400 swipes): the score it reaches and the slowest swipe.
+	const rng = R.rngFrom(77);
+	const stats = (level) => {
+		let score = 0;
+		let best = 0;
+		let slowest = 0;
+		const N = 12;
+		for (let seed = 1; seed <= N; seed++) {
+			let g = newGame(seed, 4);
+			const L = R.BOT[level];
+			for (let n = 0; n < 3000 && !g.stuck; n++) {
+				const t0 = performance.now();
+				const dir = chooseMove(g.board, 4, rng, L.noise, L.sample);
+				slowest = Math.max(slowest, performance.now() - t0);
+				g = play(g, dir).game;
+			}
+			score += g.score;
+			best += g.best;
+		}
+		return { score: score / N, best: best / N, slowest };
+	};
+	const e = stats("easy");
+	const m = stats("medium");
+	const h = stats("hard");
+	console.log(`  (12 boards, up to 3000 swipes: score easy ${e.score.toFixed(0)}, medium ${m.score.toFixed(0)}, hard ${h.score.toFixed(0)}; tallest ${e.best.toFixed(1)} / ${m.best.toFixed(1)} / ${h.best.toFixed(1)}; slowest swipe ${Math.max(e.slowest, m.slowest, h.slowest).toFixed(1)} ms)`);
+	check("hard scores more than medium, medium more than easy", h.score > m.score && m.score > e.score);
+	check("no swipe takes over 30 ms at any level", Math.max(e.slowest, m.slowest, h.slowest) < 30);
+	check("the pace: hard swipes quicker than medium, medium quicker than easy", R.BOT.hard.pace < R.BOT.medium.pace && R.BOT.medium.pace < R.BOT.easy.pace);
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

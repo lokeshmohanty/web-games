@@ -938,9 +938,9 @@ console.log("\nbots");
  * are tuned against (Lokesh, 2026-11-15: a competent player should win
  * about half the time against one).
  */
-function competentRound(seed) {
+function competentRound(seed, botLevel) {
 	const g = game({ isHost: (id) => id === "host" });
-	g.init({ seats: [person("host"), robot("bot_1")], opts: {}, seed: seed * 7919, match: 0 });
+	g.init({ seats: [person("host"), robot("bot_1")], opts: botLevel ? { botLevel } : {}, seed: seed * 7919, match: 0 });
 	g.apply({ action: { start: true }, by: "host" });
 	const rng = rngFrom(seed);
 	const inputs = {};
@@ -971,6 +971,40 @@ function competentRound(seed) {
 		if ((sc.host ?? 0) > (sc.bot_1 ?? 0)) wins++;
 	}
 	check(`a competent player beats one bot about half the time (${wins} of ${N})`, wins >= 0.35 * N && wins <= 0.65 * N);
+}
+
+{
+	// The levels, against the same scripted player and the same seeds: the
+	// player's wins fall from Easy to Medium to Hard, and the bots' pace and scores follow.
+	const N = 120;
+	const run = (level) => {
+		let wins = 0;
+		let bot = 0;
+		for (let seed = 1; seed <= N; seed++) {
+			const sc = competentRound(seed, level);
+			if ((sc.host ?? 0) > (sc.bot_1 ?? 0)) wins++;
+			bot += sc.bot_1 ?? 0;
+		}
+		return { wins, bot: Math.round(bot / N) };
+	};
+	const e = run("easy");
+	const m = run("medium");
+	const h = run("hard");
+	console.log(`  (the scripted player wins: easy ${e.wins}, medium ${m.wins}, hard ${h.wins} of ${N}; the bot averages ${e.bot} / ${m.bot} / ${h.bot} points)`);
+	check("easy loses to the competent player almost always (80% or more)", e.wins >= 0.8 * N);
+	check("hard beats the competent player most of the time (the player wins 20% or less)", h.wins <= 0.2 * N);
+	check("hard scores more than medium, medium more than easy", h.bot > m.bot && m.bot > e.bot);
+	const lv = (botLevel) => {
+		const g = game();
+		g.init({ seats: [person("host"), robot("bot_1")], opts: botLevel ? { botLevel } : {}, seed: 1, match: 0 });
+		return g.snapshot().botLevel;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard") === "hard" && lv("easy") === "easy" && lv() === "medium" && lv("x") === "medium");
+	const g = game();
+	g.init({ seats: [person("host"), robot("bot_1")], opts: { botLevel: "hard" }, seed: 1, match: 0 });
+	const heir = game();
+	heir.restore({ snapshot: g.snapshot() });
+	check("a restored round keeps its level", heir.snapshot().botLevel === "hard");
 }
 
 {
