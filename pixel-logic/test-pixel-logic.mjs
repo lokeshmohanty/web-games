@@ -315,6 +315,26 @@ const fills = (v) => {
 	const r = rules.result();
 	check("alone, the card says the time, and carries no score", r?.kind === "coop" && !("scores" in r) && r.title === "SOLVED IN 2:05", JSON.stringify(r));
 	check("…with facts for the records", r.facts.size === 10 && r.facts.daily === false && r.seatFacts.me.solved === true && r.seatFacts.me.slips === 0 && r.seatFacts.me.ms === 125_400);
+	check("alone, solved: the coop result says solved true, with no daily date", r.solved === true && !("dailyDate" in r.facts));
+}
+
+{
+	// Alone and gone before the picture is done: failed, with how far it got; and on today's puzzle, the daily date and board.
+	const rules = R.race({ host: () => "me", now: () => 0 });
+	rules.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	const v = rules.view();
+	rules.apply({ action: { progress: { match: v.match, cells: 3, slips: 1 } }, by: "me" });
+	rules.leave({ seat: "me" });
+	const r = rules.result();
+	check("alone and out before the end: coop, solved false, N% SOLVED", r?.kind === "coop" && r.solved === false && /% SOLVED$/.test(r.title), JSON.stringify(r));
+	const d = R.race({ host: () => "me", now: () => 0 });
+	d.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	d.apply({ action: { start: "daily" }, by: "me" });
+	const dv = d.view();
+	d.apply({ action: { progress: { match: dv.match, cells: dv.toFill, slips: 2, ms: 70_000 } }, by: "me" });
+	const dr = d.result();
+	check("a daily result: facts.daily true, facts.dailyDate the date, a board of solved, time and slips", dr.facts.daily === true && dr.facts.dailyDate === R.today(new Date(0)) && dr.solved === true && dr.facts.board.solved === true && dr.facts.board.ms === 70_000 && dr.facts.board.slips === 2, JSON.stringify(dr.facts));
 }
 
 {
@@ -443,11 +463,11 @@ const fills = (v) => {
 console.log("\nthe bots");
 
 /** Run a race of bots (dealt by a host who is not racing) to its end. */
-function botRace({ size = 5, bots = 3, seed = 7, people = [] } = {}) {
+function botRace({ size = 5, bots = 3, seed = 7, people = [], botLevel } = {}) {
 	let t = 0;
 	const seats = [...people.map((id) => ({ id, bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, bot: true }))];
 	const rules = R.race({ host: () => "host", now: () => t, random: R.rngFrom(seed) });
-	rules.init({ seats, seed, match: 0 });
+	rules.init({ seats, seed, match: 0, opts: botLevel ? { botLevel } : {} });
 	rules.apply({ action: { size }, by: "host" });
 	rules.apply({ action: { start: "new" }, by: "host" });
 	const v0 = rules.view();
@@ -605,6 +625,37 @@ console.log("\nthe clock");
 check("seconds", clock(4_000) === "0:04");
 check("minutes", clock(754_000) === "12:34");
 check("lines: rows first, then columns", JSON.stringify(lines(3)[1]) === "[3,4,5]" && JSON.stringify(lines(3)[4]) === "[1,4,7]");
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => {
+		const r = R.race({ host: () => "host" });
+		r.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 1, match: 0, opts: botLevel ? { botLevel } : {} });
+		return r;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard").snapshot().botLevel === "hard" && lv("easy").snapshot().botLevel === "easy" && lv().snapshot().botLevel === "medium" && lv("x").snapshot().botLevel === "medium");
+	const heir = R.race({ host: () => "host" });
+	heir.restore({ snapshot: lv("hard").snapshot() });
+	check("a restored race keeps its level", heir.snapshot().botLevel === "hard");
+	// The same six puzzles, one bot of each level.
+	const stats = (botLevel) => {
+		let time = 0;
+		let slowest = 0;
+		for (let k = 0; k < 6; k++) {
+			const r = botRace({ size: 10, bots: 1, seed: 60 + k, botLevel });
+			time += r.v.times.bot_1;
+			slowest = Math.max(slowest, r.slowest);
+			if (r.badCell || r.refused) time = Infinity;
+		}
+		return { time: time / 6, slowest };
+	};
+	const e = stats("easy");
+	const m = stats("medium");
+	const h = stats("hard");
+	console.log(`  (10 x 10, mean solve time: easy ${clock(e.time)}, medium ${clock(m.time)}, hard ${clock(h.time)})`);
+	check("hard solves faster than medium, medium faster than easy, none by a wrong cell", h.time < m.time && m.time < e.time && Number.isFinite(e.time));
+	check(`no bot poll takes over 20 ms at any level (the slowest ${Math.max(e.slowest, m.slowest, h.slowest).toFixed(2)} ms)`, Math.max(e.slowest, m.slowest, h.slowest) < 20);
+}
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

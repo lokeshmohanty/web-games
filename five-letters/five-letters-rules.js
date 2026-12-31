@@ -225,7 +225,7 @@
 	// few milliseconds; sometimes the second or third best; some of the time
 	// a hunch, any candidate at all; and some of the time a slip, as if it
 	// forgot its near marks. How often, and how long it thinks, is its level
-	// (the host's setting): a sharp bot is good, a normal one about a casual
+	// (the platform's Easy / Medium / Hard picker: easy, normal, sharp): a sharp bot is good, a normal one about a casual
 	// player, an easy one slower and looser still. Its first guess is one of
 	// the answers with the most common letters, a different one each race.
 	// test-five-letters.mjs holds each level's numbers.
@@ -430,8 +430,9 @@
 			strict: o?.strict === true,
 			word: o?.word === "daily" ? "daily" : "new",
 			timer: TIMERS.includes(o?.timer) ? o.timer : 60,
-			level: LEVEL_IDS.includes(o?.level) ? o.level : "normal",
 		});
+		/** The bots' level: the platform's picker (Easy / Medium / Hard) on LEVELS' own names, one for the race. */
+		const levelOf = (l) => (l === "easy" ? "easy" : l === "hard" ? "sharp" : "normal");
 		const word = () => ANSWERS[s.answer];
 		const gone = (id) => !!s.left?.[id];
 		const people = () => s.players.filter((id) => !s.bots.includes(id));
@@ -538,11 +539,11 @@
 		}
 
 		return {
-			init({ seats, seed, match }) {
+			init({ seats, seed, match, opts }) {
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer, level: prev.level }) : last();
+					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer }) : last();
 				} catch {}
 				const o = optsOf(saved);
 				s = {
@@ -552,7 +553,7 @@
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					strict: o.strict,
 					timer: o.timer, // seconds a guess (TIMERS); in force only with others
-					level: o.level, // the bots' (LEVELS)
+					level: levelOf(opts?.botLevel), // the bots' (LEVELS), from the platform's picker
 					next: null, // the next game's choices, picked at the end
 					daily: null,
 					playedDaily: prev?.playedDaily ?? null, // today's word was played in this run: not offered again today
@@ -583,14 +584,12 @@
 					s.decks[by] = { id: d.id, bits: d.bits };
 					return;
 				}
-				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a || "level" in a)) {
+				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a)) {
 					if (by !== host()) return "only the host sets up";
 					if ("strict" in a && typeof a.strict !== "boolean") return "no such setting";
 					if ("timer" in a && !TIMERS.includes(a.timer)) return "no such timer";
-					if ("level" in a && !LEVEL_IDS.includes(a.level)) return "no such level";
 					if ("strict" in a) s.strict = a.strict;
 					if ("timer" in a) s.timer = a.timer;
-					if ("level" in a) s.level = a.level;
 					return;
 				}
 				if (a.start) {
@@ -685,13 +684,15 @@
 			 * Places at the end (the card says "YOU WIN" / "X WINS" on each
 			 * phone). Never `scores`: guesses and times are not points, so
 			 * nothing shows as a "best score"; they are in the details, and
-			 * in seatFacts for the records. Alone, the title says it.
+			 * in seatFacts for the records. Alone, the title says it, and
+			 * `solved` says whether the word was got (a race carries none).
 			 */
 			result() {
 				if (s.phase !== "over") return null;
 				const ranking = standings(s.players, s.done, s.rows, s.left ?? {});
 				const W = word().toUpperCase();
-				const facts = { daily: !!s.daily, strict: s.strict };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, for a daily board.
+				const facts = { daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), strict: s.strict };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => {
 						const d = s.done[id];
@@ -711,7 +712,8 @@
 				const seated = s.seated ?? s.players.length;
 				if (seated === 1) {
 					const d = s.done[s.players[0]];
-					return { kind: "coop", ranking, facts, seatFacts, details, title: d?.solved ? `GOT IT IN ${d.n} · ${clock(d.ms)}` : `IT WAS ${W}` };
+					if (s.daily) facts.board = { ...seatFacts[s.players[0]] };
+					return { kind: "coop", solved: !!d?.solved, ranking, facts, seatFacts, details, title: d?.solved ? `GOT IT IN ${d.n} · ${clock(d.ms)}` : `IT WAS ${W}` };
 				}
 				// Everyone else left (in the setup, or in the race): no one was beaten.
 				const stayed = s.players.filter((id) => !gone(id));
@@ -757,17 +759,16 @@
 			 * at the end ("Next game: … · CHANGE"); `dailyPlayed`: today's word
 			 * was dealt in this run already, so it is not offered again today.
 			 */
-			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, level: s.level }), dailyPlayed: s.playedDaily === today_() }),
+			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer }), dailyPlayed: s.playedDaily === today_() }),
 			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules). */
-			setNext({ strict, word: w, timer, level } = {}) {
+			setNext({ strict, word: w, timer } = {}) {
 				if (s.phase !== "over") return "only once the game is over";
 				if (strict != null && typeof strict !== "boolean") return "no such setting";
 				if (w != null && !WORDS.includes(w)) return "today's word or a new one";
 				if (w === "daily" && s.playedDaily === today_()) return "today's word was played already";
 				if (timer != null && !TIMERS.includes(timer)) return "no such timer";
-				if (level != null && !LEVEL_IDS.includes(level)) return "no such level";
-				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, level: s.level });
-				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}), ...(level != null ? { level } : {}) });
+				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer });
+				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}) });
 			},
 		};
 	}

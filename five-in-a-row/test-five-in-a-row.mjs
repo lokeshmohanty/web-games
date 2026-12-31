@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 new Function(readFileSync(new URL("./five-in-a-row-rules.js", import.meta.url), "utf8"))();
-const { WIN, OPTS, MAX_MARKS, PATTERNS, boardOf, legal, legalCells, botCell, lineWorth, game: rules } = globalThis.fiveInARowRules;
+const { WIN, OPTS, MAX_MARKS, PATTERNS, boardOf, legal, legalCells, botCell, winningLine, lineWorth, game: rules } = globalThis.fiveInARowRules;
 /** The rules, with friends' setup passed (the host's `opts`, then START): most checks are about play; "the host's options" tests the setup. */
 const game = (o, opts = null) => {
 	const g = rules(o);
@@ -359,6 +359,96 @@ console.log("\nfacts for the arcade's achievements");
 	g.init({ seats: [{ id: "pA" }, { id: "pB" }], seed: 1, match: 0, first: "pA" });
 	g.leave({ seat: "pB" });
 	check("won because the other left: no line (facts.line 0), so line-gated achievements stay locked", g.result()?.facts?.line === 0 && g.result().ranking[0][0] === "pA", JSON.stringify(g.result()));
+}
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (opts) => {
+		const g = game();
+		g.init({ seats: seatsOf("pA", "botB"), opts, seed: 1, match: 0 });
+		return g.snapshot().botLevel;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv({ botLevel: "hard" }) === "hard" && lv({ botLevel: "easy" }) === "easy" && lv({}) === "medium" && lv({ botLevel: "nope" }) === "medium");
+	const old = game();
+	old.init({ seats: seatsOf("pA", "botB"), opts: {}, seed: 1, match: 0, first: "pA" });
+	const snap = old.snapshot();
+	delete snap.botLevel;
+	const heir = game();
+	heir.restore({ snapshot: snap });
+	check("an old snapshot with no level still plays (medium)", heir.turn()[0] === "pA" && play(heir, [[0, 0]])[0] === undefined);
+	const hard = game();
+	hard.init({ seats: seatsOf("pA", "botB"), opts: { botLevel: "hard" }, seed: 1, match: 0 });
+	const restored = game();
+	restored.restore({ snapshot: hard.snapshot() });
+	{
+		// The reply to an opening, off the centre or not: only a cell next to a mark.
+		let bad = 0;
+		for (let seed = 0; seed < 60; seed++) for (const level of ["easy", "medium", "hard"]) for (const open of [[0, 0], [3, -2]]) {
+			const [x, y] = botCell([[open[0], open[1], 0]], 1, [1, 0], seed, undefined, level);
+			if (!legal(boardOf([[open[0], open[1], 0]]), x, y)) bad++;
+		}
+		check("the reply to a lone opening mark is next to it, at every level (120 seeds x 2 openings)", bad === 0, `${bad}`);
+		// Three and four players, hard bots, through the rules.
+		let refused = 0;
+		let played = 0;
+		for (const ids of [["botA", "botB", "botC"], ["botA", "botB", "botC", "botD"]]) {
+			const g = game();
+			g.init({ seats: seatsOf(...ids), opts: { botLevel: "hard" }, seed: 4, match: 0 });
+			for (let i = 0; i < 80 && g.turn().length; i++) {
+				const seat = g.turn()[0];
+				const a = g.bot({ seat });
+				if (!legal(boardOf(v(g).marks), a.x, a.y)) refused++;
+				if (g.apply({ action: a, by: seat }) !== undefined) refused++;
+				played++;
+			}
+		}
+		check(`hard bots at 3 and 4 seats play only legal cells (${played} moves, ${refused} refused)`, refused === 0 && played >= 100);
+	}
+	check("a restored game keeps its level", restored.snapshot().botLevel === "hard");
+
+	/**
+	 * One two-player game through the real rules, seat 0 and 1 at the given
+	 * levels: the winner (-1 a draw), the hard bot's move times, and every move
+	 * the rules refused or `legal()` would (there must be none).
+	 */
+	let illegal = 0;
+	const duel = (levels, seed, first) => {
+		const g = game();
+		g.init({ seats: seatsOf("pA", "pB"), opts: {}, seed, match: 0, first: first ? "pB" : "pA" });
+		const times = [];
+		for (let n = 0; n < 300 && g.turn().length; n++) {
+			const seat = g.turn()[0];
+			const i = seat === "pA" ? 0 : 1;
+			const marks = v(g).marks;
+			const t0 = performance.now();
+			const [x, y] = botCell(marks, i, [i, 1 - i], n * 31 + seed, undefined, levels[i]);
+			if (levels[i] === "hard") times.push(performance.now() - t0);
+			if (!legal(boardOf(marks), x, y)) illegal++;
+			if (g.apply({ action: { x, y }, by: seat }) !== undefined) illegal++;
+		}
+		const w = v(g).winner;
+		return { winner: w === null || w < 0 ? -1 : w, times };
+	};
+	const series = (a, b, N) => {
+		let wins = 0;
+		const times = [];
+		for (let i = 0; i < N; i++) {
+			const first = i % 2;
+			const r = duel([a, b], 100 + i, first);
+			if (r.winner === 0) wins++;
+			times.push(...r.times);
+		}
+		times.sort((x, y) => x - y);
+		return { wins, N, p95: times[Math.floor(times.length * 0.95)], slowest: times[times.length - 1] };
+	};
+	const he = series("hard", "easy", 40);
+	const hm = series("hard", "medium", 60);
+	const me = series("medium", "easy", 40);
+	check(`hard beats easy over ${he.N} seeded games, seats alternating (${he.wins}-${he.N - he.wins})`, he.wins >= he.N * 0.8, `${he.wins}`);
+	check(`hard beats medium clearly over ${hm.N} seeded games, seats alternating (${hm.wins}-${hm.N - hm.wins}; at least 65%)`, hm.wins >= hm.N * 0.65, `${hm.wins}`);
+	check(`no bot, at any level, played a cell the rules refuse or legal() rejects (${illegal} of them)`, illegal === 0);
+	check(`medium beats easy (${me.wins}-${me.N - me.wins})`, me.wins > me.N * 0.55, `${me.wins}`);
+	check(`hard's moves: 95% under ${he.p95?.toFixed(0)}/${hm.p95?.toFixed(0)} ms (limit 40), the slowest ${Math.max(he.slowest, hm.slowest).toFixed(0)} ms (limit 150 for a slow runner)`, Math.max(he.p95, hm.p95) < 40 && Math.max(he.slowest, hm.slowest) < 150);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall five-in-a-row checks passed");

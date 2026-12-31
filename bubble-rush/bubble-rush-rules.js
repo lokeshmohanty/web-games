@@ -134,6 +134,21 @@
 	const BOT_HESITATE = 0.07;
 	const BOT_HESITATE_MS = [STREAK_MS + 100, STREAK_MS + 1100];
 
+	/**
+	 * The bot level (the platform's Easy / Medium / Hard, one for the round):
+	 * the constants above are Medium; Easy taps slower, misses and slips on
+	 * bombs more, and lapses more; Hard is quicker and cleaner and takes more
+	 * of the other side's bubbles in TEAMS. The competent-player check in
+	 * test-bubble-rush.mjs measures each.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { every: [620, 1000], react: 600, miss: 0.06, bomb: 0.03, deny: 0.15, hesitate: 0.1 },
+		medium: { every: BOT_EVERY_MS, react: BOT_REACT_MS, miss: BOT_MISS, bomb: BOT_BOMB, deny: BOT_DENY, hesitate: BOT_HESITATE },
+		hard: { every: [380, 600], react: 340, miss: 0.01, bomb: 0.004, deny: 0.4, hesitate: 0.04 },
+	};
+
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const frac = (t, len = ROUND_MS) => clamp(t / len, 0, 1);
 	const round4 = (v) => Math.round(v * 1e4) / 1e4;
@@ -326,16 +341,17 @@
 	 * TEAMS sometimes takes one of the other side's instead. It leaves bombs
 	 * alone, but now and then slips — a person does too.
 	 */
-	function botPick(bubbles, t, team, mode, rng) {
-		const seen = bubbles.filter((b) => t - b.born >= BOT_REACT_MS && alive(b, t) && surfaced(b, t) && progress(b, t) < 0.97);
+	function botPick(bubbles, t, team, mode, rng, level = "medium") {
+		const L = BOT[botLevelOf(level)];
+		const seen = bubbles.filter((b) => t - b.born >= L.react && alive(b, t) && surfaced(b, t) && progress(b, t) < 0.97);
 		if (!seen.length) return null;
-		if (rng() < BOT_MISS) return { miss: true };
+		if (rng() < L.miss) return { miss: true };
 		const bombs = seen.filter((b) => b.k === "x");
-		if (bombs.length && rng() < BOT_BOMB) return { id: bombs[Math.floor(rng() * bombs.length)].id };
+		if (bombs.length && rng() < L.bomb) return { id: bombs[Math.floor(rng() * bombs.length)].id };
 		const golden = seen.filter((b) => b.k === "g");
 		if (golden.length) return { id: golden[0].id };
 		const theirs = mode === "teams" ? seen.filter((b) => b.k === "n" && b.team && b.team !== team) : [];
-		if (theirs.length && rng() < BOT_DENY) return { id: theirs[Math.floor(rng() * theirs.length)].id };
+		if (theirs.length && rng() < L.deny) return { id: theirs[Math.floor(rng() * theirs.length)].id };
 		const mine = seen.filter((b) => b.k === "n" && !theirs.includes(b));
 		if (!mine.length) return theirs.length ? { id: theirs[0].id } : null;
 		mine.sort((a, b) => b.pts - a.pts || progress(b, t) - progress(a, t));
@@ -387,7 +403,10 @@
 		const rnd = () => nextRandom(s);
 		const between = ([lo, hi]) => lo + rnd() * (hi - lo);
 		/** A bot's next tap: its usual beat, or now and then a lapse long enough to break its streak. */
-		const nextBot = () => (rnd() < BOT_HESITATE ? between(BOT_HESITATE_MS) : between(BOT_EVERY_MS));
+		const nextBot = () => {
+			const L = BOT[botLevelOf(s.botLevel)];
+			return rnd() < L.hesitate ? between(BOT_HESITATE_MS) : between(L.every);
+		};
 
 		/**
 		 * The mode the round would be played in: TEAMS needs both sides, so
@@ -518,7 +537,7 @@
 		}
 
 		return {
-			init({ seats, seed, match }) {
+			init({ seats, seed, match, opts }) {
 				// The settings: the last round's, else this phone's last (`last()`), else the defaults.
 				let saved = null;
 				try {
@@ -526,6 +545,7 @@
 				} catch {}
 				s = {
 					match,
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					phase: "setup", // "setup" | "count" | "play" | "over"
 					mode: "ffa",
 					want: null, // the host's pick this round: asked anew every round
@@ -648,7 +668,7 @@
 			bot({ seat }) {
 				if (s.phase !== "play" || !seated(seat) || s.t >= LEN()) return null;
 				if (s.t < (s.botDue[seat] ?? Infinity) || (s.stun[seat] ?? -Infinity) > s.t) return null;
-				const pick = botPick(s.bubbles, s.t, teamOf(seat), s.mode, rnd);
+				const pick = botPick(s.bubbles, s.t, teamOf(seat), s.mode, rnd, s.botLevel);
 				if (!pick) return null;
 				const n = (s.botN[seat] ?? 0) + 1;
 				return pick.miss ? { n, miss: true } : { n, b: pick.id };
@@ -691,6 +711,7 @@
 				if (s.alone && ids.length === 1) {
 					details.push({ label: "Misses", value: total(s.stats.misses) });
 					const mine = scores[ids[0]];
+					// No `solved`: a score game has nothing to solve (it is only played).
 					return { kind: "coop", ranking: [ids], scores: { [ids[0]]: Math.max(0, mine) }, title: `${mine} POINTS`, details, facts, seatFacts };
 				}
 				if (s.mode === "teams") {
@@ -754,7 +775,7 @@
 
 	globalThis.bubbleRushRules = {
 		ROUND_MS, LENGTHS, COUNT_MS, FRENZY_MS, HZ, FIELD_ASPECT, SIZES, GOLDEN, BOMB, STREAK_MS, STUN_MS, MAX_MULT, SLACK, KEEP_MS, GRACE_MS, LEAD_MS,
-		BOT_EVERY_MS, BOT_REACT_MS, BOT_HESITATE, BOT_HESITATE_MS,
+		BOT_EVERY_MS, BOT_REACT_MS, BOT_HESITATE, BOT_HESITATE_MS, BOT_LEVELS, BOT,
 		rngFrom, riseMs, bombChance, spawnInterval, makeBubble, pack, unpack, progress, position, alive, surfaced, multiplier, popPoints,
 		hitTest, judgeTap, tapTime, teamScores, averages, ranking, teamRanking, botPick, game,
 	};

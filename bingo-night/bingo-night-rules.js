@@ -146,12 +146,21 @@
 	const READY_MS = 2000;
 	/** After the 75th ball, the longest the caller waits for a claim before the game ends with nobody. */
 	const LAST_CALL_MS = 10_000;
-	/** A bot daubs a called number of its own after this long (ms), now and then slower. */
-	const BOT_DAUB = [700, 2400];
-	const BOT_DAUB_SLOW = [2400, 4200];
-	/** A bot claims this long after its card is made, now and then slower. */
-	const BOT_CLAIM = [500, 1700];
-	const BOT_CLAIM_SLOW = [1800, 4000];
+	/**
+	 * A bot's reactions by level (the platform's Easy / Medium / Hard, one for
+	 * the table): `daub` and `claim` are how long (ms) it takes to daub a
+	 * called number and to claim once its card is made; `slow` is the chance
+	 * of the slower range (`daubSlow`, `claimSlow`) instead, a moment's
+	 * distraction; `miss` (Easy) the chance a number goes unnoticed for a long
+	 * while (`missFor`). Medium is the classic bot.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { daub: [1200, 3600], daubSlow: [3600, 6500], slow: 0.3, miss: 0.06, missFor: [9000, 15000], claim: [1000, 2800], claimSlow: [3000, 6000], claimSlowP: 0.4 },
+		medium: { daub: [700, 2400], daubSlow: [2400, 4200], slow: 0.12, miss: 0, missFor: [0, 0], claim: [500, 1700], claimSlow: [1800, 4000], claimSlowP: 0.2 },
+		hard: { daub: [350, 1100], daubSlow: [1100, 1900], slow: 0.04, miss: 0, missFor: [0, 0], claim: [200, 800], claimSlow: [800, 1500], claimSlowP: 0.05 },
+	};
 	/** A takeover: the next ball at most this long after the heir's first tick. */
 	const TAKEOVER_NEXT_MS = 1000;
 
@@ -214,8 +223,11 @@
 				if (!live(id)) continue;
 				const i = s.cards[id].indexOf(n);
 				if (i < 0) continue;
-				const slow = random() < 0.12;
-				s.due[id].push({ i, at: s.t + Math.round(between(slow ? BOT_DAUB_SLOW : BOT_DAUB)) });
+				const L = BOT[botLevelOf(s.botLevel)];
+				// One draw: the first `miss` of it is a number unnoticed, then `slow` of what is left a slow daub.
+				const r = random();
+				const range = r < L.miss ? L.missFor : (r - L.miss) / (1 - L.miss) < L.slow ? L.daubSlow : L.daub;
+				s.due[id].push({ i, at: s.t + Math.round(between(range)) });
 			}
 			if (s.called.length === 75) s.endAt = s.t + Math.max(LAST_CALL_MS, 2 * interval());
 		}
@@ -247,7 +259,8 @@
 				for (const d of due) if (d.at <= s.t) s.daubs[id][d.i] = 1;
 				s.due[id] = due.filter((d) => d.at > s.t);
 				if (s.claimAt[id] == null && !s.claims[id] && patternCells(s.pattern, (i) => !!s.daubs[id][i])) {
-					s.claimAt[id] = s.t + Math.round(between(random() < 0.2 ? BOT_CLAIM_SLOW : BOT_CLAIM));
+					const L = BOT[botLevelOf(s.botLevel)];
+					s.claimAt[id] = s.t + Math.round(between(random() < L.claimSlowP ? L.claimSlow : L.claim));
 				}
 			}
 			if (s.claimAt[id] != null && s.claimAt[id] <= s.t) {
@@ -263,7 +276,7 @@
 		}
 
 		return {
-			init({ seats, seed, match }) {
+			init({ seats, seed, match, opts }) {
 				// The host's choices: the last game's (or the next game's, picked
 				// at the end), else the host's phone's last (`last()`).
 				const prev = s;
@@ -278,6 +291,7 @@
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					speed: o.speed,
 					pattern: o.pattern,
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					next: null, // the next game's choices, picked at the end
 					players: seats.map((p) => p.id),
 					names: Object.fromEntries(seats.map((p) => [p.id, String(p.name ?? "").slice(0, 16)])),

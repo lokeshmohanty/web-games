@@ -403,7 +403,7 @@
 		return false;
 	}
 
-	function score(g, present, faces, depth) {
+	function score(g, present, faces, depth, width = LOOK_WIDTH) {
 		let left = 0;
 		for (let i = 0; i < g.N; i++) left += present[i];
 		if (!left) return 10_000;
@@ -416,10 +416,10 @@
 			return ms.length * 4 + freeTiles(g, present).length - height * 0.5 + (g.N - left) * 0.2;
 		}
 		let best = -Infinity;
-		for (const [a, b] of ms.slice(0, LOOK_WIDTH)) {
+		for (const [a, b] of ms.slice(0, width)) {
 			present[a] = 0;
 			present[b] = 0;
-			best = Math.max(best, score(g, present, faces, depth - 1));
+			best = Math.max(best, score(g, present, faces, depth - 1, width));
 			present[a] = 1;
 			present[b] = 1;
 			if (best >= 10_000) break;
@@ -453,8 +453,23 @@
 		return go(p.reduce((x, y) => x + y, 0));
 	}
 
+	/**
+	 * The bot level (the platform's Easy / Medium / Hard, one for the race):
+	 * how many moves it looks ahead (`depth`), whether it reads the last
+	 * ENDGAME tiles through to the end, how much it shakes its choice, and
+	 * `pace` on the layout's botMs. Easy looks one move ahead and plays the
+	 * end by eye, so it now and then strands a pair; Hard looks three.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { depth: 1, endgame: false, noise: 2, pace: 1.5, width: LOOK_WIDTH },
+		medium: { depth: 2, endgame: true, noise: 0.5, pace: 1, width: LOOK_WIDTH },
+		hard: { depth: 3, endgame: true, noise: 0.2, pace: 0.65, width: 8 },
+	};
+
 	/** The pair a bot takes on this board (looking `depth` moves ahead), or null when none can be taken. */
-	function plan(g, present, faces, random = Math.random, depth = 2) {
+	function plan(g, present, faces, random = Math.random, depth = 2, endgame = true, noise = 0.5, width = LOOK_WIDTH) {
 		const ms = matches(g, present, faces);
 		if (!ms.length) return null;
 		const p = Uint8Array.from(present);
@@ -467,8 +482,8 @@
 			// Near the end it reads the board through: never a pair that leaves it
 			// unclearable (worst, the last two stacked one on the other, which no
 			// shuffle saves), when another pair does not.
-			const dead = left > 0 && left <= ENDGAME && solvable(g, p, faces) === false;
-			const v = score(g, p, faces, depth - 1) + random() * 0.5 - (dead ? 50_000 : 0);
+			const dead = endgame && left > 0 && left <= ENDGAME && solvable(g, p, faces) === false;
+			const v = score(g, p, faces, depth - 1, width) + random() * noise - (dead ? 50_000 : 0);
 			p[a] = 1;
 			p[b] = 1;
 			if (v > bestV) {
@@ -496,7 +511,7 @@
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
 		let s = null;
 		const spec = () => LAYOUTS[s.layout] ?? LAYOUTS.pond;
-		const nextDue = (from, open) => from + spec().botMs * (0.6 + random() * 0.8) * (open <= 1 ? 1.5 : open <= 3 ? 1.15 : 1);
+		const nextDue = (from, open) => from + spec().botMs * BOT[botLevelOf(s.botLevel)].pace * (0.6 + random() * 0.8) * (open <= 1 ? 1.5 : open <= 3 ? 1.15 : 1);
 		const optsOf = (o) => ({
 			layout: LAYOUTS[o?.layout] ? o.layout : "pond",
 			shuffles: SHUFFLES.includes(o?.shuffles) ? o.shuffles : 3,
@@ -541,8 +556,9 @@
 			const g = geometry(s.deal.layout);
 			const b = s.boards[id];
 			const present = Uint8Array.from(b.present, Number);
+			const L = BOT[botLevelOf(s.botLevel)];
 			const next = b.plan?.find(([a, c]) => present[a] && present[c]);
-			const pair = next && canMatch(g, present, b.faces, next[0], next[1]) ? next : plan(g, present, b.faces, random);
+			const pair = next && canMatch(g, present, b.faces, next[0], next[1]) ? next : plan(g, present, b.faces, random, L.depth, L.endgame, L.noise, L.width);
 			if (!pair) {
 				const used = s.used[id] ?? 0;
 				// A shuffle only when one can save the board: what is left stacked so
@@ -568,7 +584,7 @@
 		}
 
 		return {
-			init({ seats, seed, match }) {
+			init({ seats, seed, match, opts }) {
 				// The host's choices: the last race's (or the next game's, picked at
 				// the end), else the host's phone's last (`last()`).
 				const prev = s;
@@ -584,6 +600,7 @@
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					layout: o.layout,
 					shuffles: o.shuffles, // allowed each
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					next: null, // the next game's choices, picked at the end
 					daily: null,
 					deal: null,
@@ -710,14 +727,15 @@
 			/**
 			 * Places at the end: the winner, then the rest by tiles cleared (the
 			 * card derives "YOU WIN" / "X WINS" on each phone). Alone, it is the
-			 * time it took, or how far it got before it was stuck — never a score,
-			 * so no time shows as a "best score".
+			 * time it took, or how far it got before it was stuck (`solved` says
+			 * which) — never a score, so no time shows as a "best score".
 			 */
 			result() {
 				if (s.phase !== "over") return null;
 				const ranking = standings(s.players, s.progress, s.at, s.winner, s.left ?? {});
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
-				const facts = { layout: s.layout, daily: !!s.daily, shuffles: s.shuffles };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, and `board` (a solo daily's own seatFacts: solved, time, errors) what a daily board ranks by.
+				const facts = { layout: s.layout, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), shuffles: s.shuffles };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => [
 						id,
@@ -739,7 +757,8 @@
 				if ((s.seated ?? s.players.length) === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
-					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };
+					if (s.daily) facts.board = { ...seatFacts[id] };
+					return { kind: "coop", solved: ms != null, ranking, facts, seatFacts, details, title: ms != null ? `CLEARED IN ${clock(ms)}` : `STUCK · ${s.progress[id] ?? 0} OF ${s.toClear}` };
 				}
 				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY CLEARED IT" }) };
 			},
@@ -795,6 +814,6 @@
 	globalThis.tileTrailRules = {
 		LAYOUTS, LAYOUT_IDS, SUITS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, ATTEMPTS, faceCode, faceIndex,
 		geometry, isFree, freeTiles, matches, canMatch, rngFrom, hashString, streamOf, liftOrder, exactOrder, canClear, solvable, lockedPair, dealInto, deal, reshuffle,
-		seedKey, dailyKey, dailyDeal, shuffleKey, today, clock, standings, plan, race,
+		seedKey, dailyKey, dailyDeal, shuffleKey, today, clock, standings, BOT_LEVELS, BOT, plan, race,
 	};
 })();

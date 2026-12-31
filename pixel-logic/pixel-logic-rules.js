@@ -584,13 +584,26 @@
 	// under a millisecond; test-pixel-logic.mjs times the slowest poll).
 
 	const BOT_LINES = 30;
+	/**
+	 * The bot level (the platform's Easy / Medium / Hard, one for the race):
+	 * `lines` is how many lines it reads when it has nothing worked out
+	 * (Medium BOT_LINES), `pace` how long it takes over a move and a cell,
+	 * against the size's botMs. It never guesses at any level.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { lines: 12, pace: 1.6 },
+		medium: { lines: BOT_LINES, pace: 1 },
+		hard: { lines: 60, pace: 0.6 },
+	};
 
 	function botBoard(p) {
 		return { know: Array.from(p.given, (v) => (v === -1 ? "." : String(v))).join(""), filled: "0".repeat(p.N), queue: Array.from({ length: 2 * p.n }, (_, i) => i), line: -1 };
 	}
 
 	/** One bot move on board `b` (changed in place): { cells, at } filled, or { thought: true }. */
-	function botStep(p, b) {
+	function botStep(p, b, budget = BOT_LINES) {
 		const know = Int8Array.from(b.know, (ch) => (ch === "." ? -1 : ch === "1" ? 1 : 0));
 		const filled = Uint8Array.from(b.filled, Number);
 		const todo = (i) => know[i] === 1 && !filled[i] && p.given[i] !== 1;
@@ -610,7 +623,7 @@
 		}
 		if (li < 0) {
 			// Nothing worked out to fill: read on.
-			const r = propagate(p.n, p.clues, know, { queue: b.queue, budget: BOT_LINES });
+			const r = propagate(p.n, p.clues, know, { queue: b.queue, budget });
 			if (r.contradiction) throw new Error("a bot read a contradiction");
 			b.know = Array.from(r.grid, (v) => (v === -1 ? "." : String(v))).join("");
 			b.queue = r.queue;
@@ -639,7 +652,8 @@
 	function race({ host = () => null, now = () => Date.now(), random = Math.random, last = () => null } = {}) {
 		let s = null;
 		const spec = () => SIZES[s.size] ?? SIZES[5];
-		const think = (from) => from + spec().botMs * (0.6 + random() * 0.8);
+		const pace = () => BOT[botLevelOf(s.botLevel)].pace;
+		const think = (from) => from + spec().botMs * pace() * (0.6 + random() * 0.8);
 		const optsOf = (o) => ({
 			size: SIZES[o?.size] ? Number(o.size) : 5,
 			mistakes: MISTAKES.includes(o?.mistakes) ? o.mistakes : "unlimited",
@@ -680,7 +694,7 @@
 		const allGone = () => s.players.every(gone);
 
 		return {
-			init({ seats, seed, match }) {
+			init({ seats, seed, match, opts }) {
 				// The host's choices: the last race's (or the next game's, picked at
 				// the end), else the host's phone's last (`last()`).
 				const prev = s;
@@ -696,6 +710,7 @@
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					size: o.size,
 					mistakes: o.mistakes,
+					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					next: null, // the next game's choices, picked at the end
 					daily: null,
 					puzzle: null,
@@ -771,14 +786,14 @@
 					const p = puzzleFrom(s.puzzle);
 					for (const id of s.bots) {
 						if (gone(id) || !(s.due[id] <= t)) continue;
-						const r = botStep(p, s.boards[id]);
+						const r = botStep(p, s.boards[id], BOT[botLevelOf(s.botLevel)].lines);
 						if (r.cells) {
 							s.progress[id] = Math.min(s.toFill, (s.progress[id] ?? 0) + r.cells);
 							s.at[id] = Math.round(t - s.startedAt);
 						}
 						// From when it was due, not from now: the poll's lag must not slow it.
-						const from = s.due[id] + (r.cells ?? 0) * CELL_MS;
-						s.due[id] = Math.max(r.thought ? from + spec().botMs * 0.4 * (0.6 + random() * 0.8) : think(from), t);
+						const from = s.due[id] + (r.cells ?? 0) * CELL_MS * pace();
+						s.due[id] = Math.max(r.thought ? from + spec().botMs * pace() * 0.4 * (0.6 + random() * 0.8) : think(from), t);
 						if (s.progress[id] === s.toFill) {
 							s.times[id] = Math.round(t - s.startedAt);
 							s.winner = id;
@@ -821,13 +836,14 @@
 			 * Places at the end: the winner, then the rest by progress, then by
 			 * who got there first (the card derives "YOU WIN" / "X WINS" on each
 			 * phone). Alone, it is the time it took — never a score, so no time
-			 * shows as a "best score".
+			 * shows as a "best score" — and `solved` says whether it was.
 			 */
 			result() {
 				if (s.phase !== "over") return null;
 				const ranking = standings(s.players, s.progress, s.at, s.winner, s.left ?? {});
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
-				const facts = { size: s.size, daily: !!s.daily, mistakes: s.mistakes };
+				// `daily` stays a boolean for the achievements; `dailyDate` is the date, and `board` (a solo daily's own seatFacts: solved, time, errors) what a daily board ranks by.
+				const facts = { size: s.size, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), mistakes: s.mistakes };
 				const seatFacts = Object.fromEntries(
 					s.players.map((id) => [
 						id,
@@ -847,7 +863,8 @@
 				if ((s.seated ?? s.players.length) === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
-					return { kind: "coop", ranking, facts, seatFacts, details, title: ms != null ? `SOLVED IN ${clock(ms)}` : `${pct(id)}% SOLVED` };
+					if (s.daily) facts.board = { ...seatFacts[id] };
+					return { kind: "coop", solved: ms != null, ranking, facts, seatFacts, details, title: ms != null ? `SOLVED IN ${clock(ms)}` : `${pct(id)}% SOLVED` };
 				}
 				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY SOLVED IT" }) };
 			},
@@ -901,7 +918,7 @@
 	}
 
 	globalThis.pixelLogicRules = {
-		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
+		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, BOT_LEVELS, BOT, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
 		EASY, giveaway, linesFit, STYLES, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
 	};
 })();

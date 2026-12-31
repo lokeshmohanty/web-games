@@ -11,12 +11,12 @@ A memory game on one board that everybody shares. On your turn, turn over two ca
 - The game ends when every pair has been found.
 
 ## The setup
-- Before the first game the host picks the **board** (4 × 4, 8 pairs; 4 × 6, 12 pairs; or 6 × 6, 18 pairs), the **cards** (animals, food or shapes) and, with bots at the table, how well the **bots** remember (easy, normal or sharp). The defaults are 4 × 4, animals, normal.
+- Before the first game the host picks the **board** (4 × 4, 8 pairs; 4 × 6, 12 pairs; or 6 × 6, 18 pairs), and the **cards** (animals, food or shapes). The defaults are 4 × 4 and animals. With bots at the table, the arcade's bot level (Easy, Medium or Hard) says how well they remember.
 - **PLAY AGAIN** deals the next game straight away with the same settings, and the next player round the table starts. At the end, the host's **Next game · CHANGE** changes them for the next one.
 - A run of games uses every card in the set before any comes back.
 
 ## Bots
-- Bots remember the cards they have seen turned over, but not all of them, and not for ever: an easy bot keeps a few cards in mind and soon forgets them; a sharp one keeps many and rarely slips. No bot ever knows a card nobody has turned over.
+- Bots remember the cards they have seen turned over, but not all of them, and not for ever: an easy bot keeps a few cards in mind and soon forgets them; a hard one keeps many and rarely slips. No bot ever knows a card nobody has turned over.
 - Bots take their time, as a person would: they wait while a miss is on show.
 
 ## Winning

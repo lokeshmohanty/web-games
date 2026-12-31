@@ -12,7 +12,7 @@
 
 const PR = pairsRules;
 
-// The host's phone's last settings ({ grid, deck, level }), kept in the
+// The host's phone's last settings ({ grid, deck }), kept in the
 // game's storage on this device: a card's tap goes straight in on them.
 let storage = {};
 arcade.init.then((m) => {
@@ -638,8 +638,7 @@ function optionRow(label, items, current, pick, { short = label, disabled = fals
 }
 const GRID_ITEMS = () => PR.GRID_IDS.map((g) => [g, PR.gridLabel(g), `${PR.pairsIn(g)} pairs`]);
 const DECK_ITEMS = [["animals", "ANIMALS", "🦊 🐢 🦉"], ["food", "FOOD", "🍋 🍕 🍩"], ["shapes", "SHAPES", "● ▲ ◆"]];
-const LEVEL_ITEMS = PR.LEVEL_IDS.map((l) => [l, l.toUpperCase()]);
-const settingsLine = (x) => `${PR.gridLabel(x.grid)} · ${PR.DECKS[x.deck].label.toLowerCase()}${view.bots.length ? ` · ${PR.LEVELS[x.level].label.toLowerCase()} bots` : ""}`;
+const settingsLine = (x) => `${PR.gridLabel(x.grid)} · ${PR.DECKS[x.deck].label.toLowerCase()}`;
 
 function renderSetup() {
 	board = null;
@@ -659,7 +658,6 @@ function renderSetup() {
 	};
 	box.append(optionRow("Board", GRID_ITEMS(), view.grid, (grid) => set({ grid }), { disabled: !host }));
 	box.append(optionRow("Cards", DECK_ITEMS, view.deck, (deck) => set({ deck }), { disabled: !host }));
-	if (view.bots.length) box.append(optionRow("Bots", LEVEL_ITEMS, view.level, (level) => set({ level }), { disabled: !host }));
 	const go = el("div", "pa-go");
 	const deal = el("button", "neon-btn neon-btn--accent", "DEAL");
 	deal.type = "button";
@@ -781,7 +779,6 @@ function renderNext() {
 		};
 		box.append(optionRow("Board", GRID_ITEMS().map(([v, t]) => [v, t]), n.grid, (grid) => pick({ grid })));
 		box.append(optionRow("Cards", DECK_ITEMS.map(([v, t]) => [v, t]), n.deck, (deck) => pick({ deck })));
-		if (view.bots.length) box.append(optionRow("Bots", LEVEL_ITEMS, n.level, (level) => pick({ level })));
 	}
 	return box;
 }

@@ -34,8 +34,8 @@
 	const DECK_IDS = Object.keys(DECKS);
 
 	/**
-	 * How a bot remembers, by the host's level. Every card turned over (by
-	 * anybody) goes into each bot's memory; it holds at most `keep` cards (the
+	 * How a bot remembers, by the bots' level (the platform's picker: easy,
+	 * medium = normal, hard = sharp). Every card turned over (by anybody) goes into each bot's memory; it holds at most `keep` cards (the
 	 * oldest go first), and at the end of every turn that misses, each card it
 	 * holds slips away with chance `forget`. Bots never see a card nobody has
 	 * turned over.
@@ -47,13 +47,14 @@
 	};
 	const LEVEL_IDS = Object.keys(LEVELS);
 
-	const DEFAULTS = { grid: "4x4", deck: "animals", level: "normal" };
+	/** The bots' level is not a setting of the game's: it is the platform's picker (Easy / Medium / Hard), on LEVELS' own names, set per match from init's opts. */
+	const levelOf = (l) => (l === "easy" ? "easy" : l === "hard" ? "sharp" : "normal");
+	const DEFAULTS = { grid: "4x4", deck: "animals" };
 	const settingsOf = (x) => ({
 		grid: GRID_IDS.includes(x?.grid) ? x.grid : DEFAULTS.grid,
 		deck: DECK_IDS.includes(x?.deck) ? x.deck : DEFAULTS.deck,
-		level: LEVEL_IDS.includes(x?.level) ? x.level : DEFAULTS.level,
 	});
-	const validSettings = (x) => !!x && GRID_IDS.includes(x.grid) && DECK_IDS.includes(x.deck) && LEVEL_IDS.includes(x.level);
+	const validSettings = (x) => !!x && GRID_IDS.includes(x.grid) && DECK_IDS.includes(x.deck);
 
 	// The pace, on the host's clock (ms). The platform asks a bot on turn every
 	// 0.6–1.1 s; a bot whose moment has not come answers { wait } and is asked
@@ -275,7 +276,7 @@
 		}
 
 		return {
-			init({ seats, seed, first }) {
+			init({ seats, seed, first, opts }) {
 				// The setup only the first time (memory setup-only-first-time; as
 				// Stack Up and Ludo): PLAY AGAIN goes straight in with the last
 				// settings (or the next game's, from CHANGE at the end), and so
@@ -295,6 +296,7 @@
 					match: prev?.match ?? 0, // matches dealt in this run
 					phase: "setup", // "setup" | "play" | "over"
 					...settingsOf(saved),
+					level: levelOf(opts?.botLevel), // the bots' (LEVELS), from the platform's picker
 					players: ids,
 					// Seated at the start: alone is one seat, even if a friend leaves
 					// during the setup (the Worker takes only an ffa result for a race).
@@ -335,8 +337,7 @@
 					const x = a.set;
 					if ("grid" in x && !GRID_IDS.includes(x.grid)) return "no such grid";
 					if ("deck" in x && !DECK_IDS.includes(x.deck)) return "no such deck";
-					if ("level" in x && !LEVEL_IDS.includes(x.level)) return "no such level";
-					for (const k of ["grid", "deck", "level"]) if (k in x) s[k] = x[k];
+					for (const k of ["grid", "deck"]) if (k in x) s[k] = x[k];
 					return;
 				}
 				if (a.start) {
@@ -422,7 +423,10 @@
 					const title = s.end === "cleared" ? `ALL ${pairsIn(s.grid)} PAIRS · ${s.misses[id] ?? 0} MISSES` : "GAME OVER";
 					// No `scores`: the card and the portal would show the pairs as a "best score"
 					// (alone every game clears all of them); misses are the measure, in seatFacts.
-					return { kind: "coop", ranking: [[id]], title, facts, seatFacts, details };
+					// `solved`: true once every pair is found. There is no way to lose (no clock,
+					// no mistakes limit), so a game that ends any other way (the player left)
+					// carries none: it is only played, and leaving is the platform's to count.
+					return { kind: "coop", ranking: [[id]], title, ...(s.end === "cleared" ? { solved: true } : {}), facts, seatFacts, details };
 				}
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
 			},
@@ -465,9 +469,8 @@
 				if (s.phase !== "over") return "only once the game is over";
 				if ("grid" in change && !GRID_IDS.includes(change.grid)) return "no such grid";
 				if ("deck" in change && !DECK_IDS.includes(change.deck)) return "no such deck";
-				if ("level" in change && !LEVEL_IDS.includes(change.level)) return "no such level";
 				const next = { ...settingsOf(s), ...(s.next ?? {}) };
-				for (const k of ["grid", "deck", "level"]) if (k in change) next[k] = change[k];
+				for (const k of ["grid", "deck"]) if (k in change) next[k] = change[k];
 				s.next = next;
 			},
 
@@ -489,6 +492,7 @@
 				s.startedAt = t - (snapshot.elapsed ?? 0) - quiet;
 				s.due = t + Math.max(0, (snapshot.due ?? 0) - quiet);
 				s.showUntil = t + Math.max(0, (snapshot.showUntil ?? 0) - quiet);
+				if (!LEVEL_IDS.includes(s.level)) s.level = "normal"; // a snapshot from before the level was kept
 				delete s.elapsed;
 				delete s.takenAt;
 			},

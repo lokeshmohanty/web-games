@@ -325,6 +325,18 @@ console.log("\nthe race");
 	const r = rules.result();
 	check("alone, the card says the time and carries no score (no time as a 'best score')", r?.kind === "coop" && !("scores" in r) && r.title === "CLEARED IN 2:14", r);
 	check("…with facts for the records", r.facts.layout === "lantern" && r.facts.daily === false && r.seatFacts.me.cleared === true && r.seatFacts.me.ms === 134_000 && r.seatFacts.me.shuffled === 1);
+	check("alone, cleared: the coop result says solved true, with no daily date", r.solved === true && !("dailyDate" in r.facts));
+}
+
+{
+	// Alone on today's deal: the result names the date and carries what a board ranks by.
+	const rules = R.race({ host: () => "me", now: () => 0 });
+	rules.init({ seats: [{ id: "me", bot: false }], seed: 1, match: 0 });
+	rules.apply({ action: { start: "daily" }, by: "me" });
+	const v = rules.view();
+	rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, shuffles: 1, ms: 80_000 } }, by: "me" });
+	const r = rules.result();
+	check("a daily result: facts.daily true, facts.dailyDate the date, a board of cleared, time and shuffles", r.facts.daily === true && r.facts.dailyDate === R.today(new Date(0)) && r.solved === true && r.facts.board.cleared === true && r.facts.board.ms === 80_000 && r.facts.board.shuffled === 1, JSON.stringify(r.facts));
 }
 
 {
@@ -337,6 +349,7 @@ console.log("\nthe race");
 	rules.apply({ action: { progress: { match: v.match, cleared: 40, shuffles: 0, stuck: true } }, by: "me" });
 	const r = rules.result();
 	check("alone and stuck: STUCK · 40 OF 68, no score, no time", rules.view().phase === "over" && r?.title === "STUCK · 40 OF 68" && !r.scores && r.seatFacts.me.stuck === true && !("ms" in r.seatFacts.me), r);
+	check("…and solved is false", r.solved === false);
 }
 
 {
@@ -491,11 +504,11 @@ console.log("\nthe race");
 console.log("\nthe bots");
 
 /** Run a race of bots (dealt by a host who is not racing) to its end. */
-function botRace({ layout = "pond", shuffles = 3, bots = 3, seed = 7, people = [] } = {}) {
+function botRace({ layout = "pond", shuffles = 3, bots = 3, seed = 7, people = [], botLevel } = {}) {
 	let t = 0;
 	const seats = [...people.map((id) => ({ id, bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, bot: true }))];
 	const rules = R.race({ host: () => "host", now: () => t, random: R.rngFrom(seed) });
-	rules.init({ seats, seed, match: 0 });
+	rules.init({ seats, seed, match: 0, opts: botLevel ? { botLevel } : {} });
 	rules.apply({ action: { layout, shuffles }, by: "host" });
 	rules.apply({ action: { start: "new" }, by: "host" });
 	const v0 = rules.view();
@@ -681,6 +694,63 @@ console.log("\nthe clock");
 
 check("seconds", clock(4_000) === "0:04");
 check("minutes", clock(754_000) === "12:34");
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => {
+		const r = R.race({ host: () => "host" });
+		r.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 1, match: 0, opts: botLevel ? { botLevel } : {} });
+		return r;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard").snapshot().botLevel === "hard" && lv("easy").snapshot().botLevel === "easy" && lv().snapshot().botLevel === "medium" && lv("x").snapshot().botLevel === "medium");
+	const heir = R.race({ host: () => "host" });
+	heir.restore({ snapshot: lv("hard").snapshot() });
+	check("a restored race keeps its level", heir.snapshot().botLevel === "hard");
+	check("depth 1 / 2 / 3; the endgame solver at medium and hard only", R.BOT.easy.depth === 1 && R.BOT.medium.depth === 2 && R.BOT.hard.depth === 3 && !R.BOT.easy.endgame && R.BOT.medium.endgame && R.BOT.hard.endgame);
+	// Dead ends playing a layout alone with no shuffle, and the slowest plan, by level.
+	const g = geometry("lantern");
+	const stats = (level) => {
+		let stuck = 0;
+		let worst = 0;
+		const N = 120;
+		const L = R.BOT[level];
+		for (let k = 0; k < N; k++) {
+			const d = deal("lantern", `lv:${k}`);
+			const rng = R.rngFrom(k);
+			const p = all(g);
+			for (;;) {
+				if (!matches(g, p, d.faces).length) break;
+				const t0 = performance.now();
+				const [a, b] = plan(g, p, d.faces, rng, L.depth, L.endgame, L.noise, L.width);
+				worst = Math.max(worst, performance.now() - t0);
+				p[a] = 0;
+				p[b] = 0;
+			}
+			if (p.some(Boolean)) stuck++;
+		}
+		return { stuck, N, worst };
+	};
+	const e = stats("easy");
+	const m = stats("medium");
+	const h = stats("hard");
+	console.log(`  (lantern, ${e.N} deals, no shuffle: stuck easy ${e.stuck}, medium ${m.stuck}, hard ${h.stuck}; slowest plan ${Math.max(e.worst, m.worst, h.worst).toFixed(1)} ms)`);
+	check("easy strands itself more often than medium, and hard no more than medium", e.stuck > m.stuck && h.stuck <= m.stuck + 2, `${e.stuck} ${m.stuck} ${h.stuck}`);
+	check("no plan takes over 30 ms at any level", Math.max(e.worst, m.worst, h.worst) < 30);
+	// The pace: the same deals, one bot of each level clearing with shuffles to spare.
+	const mean = (level) => {
+		let sum = 0;
+		for (let k = 0; k < 4; k++) {
+			const r = botRace({ layout: "pond", bots: 1, seed: 20 + k, shuffles: 99, botLevel: level });
+			sum += r.v.times.bot_1 ?? 1e9;
+		}
+		return sum / 4;
+	};
+	const pe = mean("easy");
+	const pm = mean("medium");
+	const ph = mean("hard");
+	console.log(`  (pond, mean clear time: easy ${clock(pe)}, medium ${clock(pm)}, hard ${clock(ph)})`);
+	check("hard clears faster than medium, medium faster than easy", ph < pm && pm < pe);
+}
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

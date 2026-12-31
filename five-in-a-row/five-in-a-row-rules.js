@@ -194,39 +194,433 @@
 		return ((h >>> 0) % 100003) / 100003;
 	}
 
+	/** The empty cells along the four lines through (x, y), up to 4 away. */
+	function lineCells(board, x, y) {
+		const out = [];
+		for (const [dx, dy] of DIRS) for (let d = -4; d <= 4; d++) if (d && !board.has(key(x + dx * d, y + dy * d))) out.push([x + dx * d, y + dy * d]);
+		return out;
+	}
+	/**
+	 * Whether `me` wins by fours alone: a mark that makes a four leaves one
+	 * reply (the cell that would make five), so the search is narrow. `cells`
+	 * are the empty cells that might make a four; `left` caps the work (a
+	 * phone's few milliseconds), and a search that runs out finds nothing.
+	 */
+	function winsByFours(board, me, opp, cells, depth, left, opts) {
+		for (const [x, y] of cells) {
+			if (left.n-- <= 0) return false;
+			if (!legal(board, x, y) || worth(board, x, y, me, opts) < 2.5e4) continue;
+			board.set(key(x, y), me);
+			const fives = lineCells(board, x, y).filter(([cx, cy]) => legal(board, cx, cy) && worth(board, cx, cy, me, opts) >= 1e7);
+			let won = fives.length >= 2;
+			if (fives.length === 1 && depth > 1) {
+				const [fx, fy] = fives[0];
+				if (worth(board, fx, fy, opp, opts) < 1e7) {
+					board.set(key(fx, fy), opp);
+					won = winsByFours(board, me, opp, [...cells, ...lineCells(board, x, y)], depth - 1, left, opts);
+					board.delete(key(fx, fy));
+				}
+			}
+			board.delete(key(x, y));
+			if (won) return [x, y];
+		}
+		return false;
+	}
+
 	/**
 	 * The cell seat `me` plays: [x, y]. `order` is the seats still playing,
 	 * in turn order from `me`: the next of them is the one it guards against.
 	 * `salt` varies the quiet moves (a cell's worth is shaken by up to
-	 * JITTER), so bots do not all play alike and a game does not replay
+	 * the level's jitter), so bots do not all play alike and a game does not replay
 	 * itself; a forced move (a five, a four, an open three to answer) is
 	 * worth so much more that the shake never hides it.
 	 */
-	const JITTER = 0.3;
 	const NEXT_MANY = 0.05;
+	/**
+	 * The bot level (the platform's picker, 2026-12-31): Easy shakes its
+	 * choices hard, guards a little less and now and then overlooks a three
+	 * (`miss`: the chance, per move, that it only sees fours and fives to
+	 * block); Medium is the classic bot; Hard barely shakes, guards a touch
+	 * more and searches two plies: it prefers the mark after which it has two
+	 * ways to five or an open four to go to, where one block cannot stop it.
+	 */
+	const BOT_LEVELS = ["easy", "medium", "hard"];
+	const botLevelOf = (l) => (BOT_LEVELS.includes(l) ? l : "medium");
+	const BOT = {
+		easy: { attack: 1, jitter: 2, block: 0.5, miss: 0.5, search: 0 },
+		medium: { attack: 1.1, jitter: 0.3, block: 1, miss: 0, search: 0 },
+		hard: { attack: 1.1, jitter: 0.08, block: 1.15, miss: 0, search: 6, vcf: 1, deep: 4 },
+	};
+	/** After `me` takes (x, y): the threats it holds, as the cells within reach where it would make five, or an open four. */
+	function threatsAfter(board, x, y, me, opts) {
+		board.set(key(x, y), me);
+		let fives = 0;
+		let opens = 0;
+		for (let dx = -4; dx <= 4; dx++) {
+			for (let dy = -4; dy <= 4; dy++) {
+				const cx = x + dx;
+				const cy = y + dy;
+				if (board.has(key(cx, cy))) continue;
+				const w = worth(board, cx, cy, me, opts);
+				if (w >= 1e7) fives++;
+				else if (w >= 2e5) opens++;
+			}
+		}
+		board.delete(key(x, y));
+		return { fives, opens };
+	}
+	// ------------------------------------------------- the Hard bot's search
+	//
+	// Two players only. The board goes onto a flat grid (integer cells, a
+	// margin all round for what the search adds), and a cell's worth for a
+	// player is the sum of its four lines' worth, each line read from a cache
+	// (the same lineWorth as the 1-ply bot, so both read lines alike).
+	// Steps, in order: take a five; stop a five; a win by fours (VCF) or, when
+	// they have no open four to make, by threes and fours (VCT); then, if the
+	// other side has such a win, only the marks (or fours of its own) that leave
+	// them none; else alpha-beta over the best 6 to 9 marks near the latest
+	// stones, at depth 2 and then 4. A move is worth its own lines plus the
+	// other's it takes away, and the game's value is the sum along the line of
+	// play. Only EVEN depths are used: at an odd depth the last move is the
+	// searcher's, its gain counted and no answer weighed, and the bot played
+	// worse than the 1-ply one (measured: 40% vs 80% at depth 3 and 2 against
+	// Medium). Work is counted in nodes, never in time, so every phone's bot is
+	// the same bot and a test is repeatable; the caps hold a move to about 30 ms
+	// (the slowest of 560, 41 ms) in Node.
+
+	const LW = new Map();
+	/** lineWorth, cached by the line's base-3 code (0 empty, 1 the player's, 2 the other's), per rule. */
+	const lineWorthC = (code, R, n, longer) => {
+		const cache = LW.get(R * 16 + n * 2 + (longer ? 1 : 0)) ?? LW.set(R * 16 + n * 2 + (longer ? 1 : 0), new Map()).get(R * 16 + n * 2 + (longer ? 1 : 0));
+		let v = cache.get(code);
+		if (v === undefined) {
+			let line = "";
+			for (let k = 2 * R, c = code; k >= 0; k--) {
+				line = (c % 3) + line;
+				c = Math.floor(c / 3);
+			}
+			cache.set(code, (v = lineWorth(line, n, longer)));
+		}
+		return v;
+	};
+
+	function searchCell(marks, me, opp, opts, depthMax = 4, nodeCap = 80, vcfCap = 200, vctCap = 150) {
+		const { win, longer } = optsOf(opts);
+		const R = win + 1;
+		const M = 15;
+		let minx = Infinity;
+		let maxx = -Infinity;
+		let miny = Infinity;
+		let maxy = -Infinity;
+		for (const [x, y] of marks) {
+			if (x < minx) minx = x;
+			if (x > maxx) maxx = x;
+			if (y < miny) miny = y;
+			if (y > maxy) maxy = y;
+		}
+		const x0 = minx - M;
+		const y0 = miny - M;
+		const W = maxx - minx + 1 + 2 * M;
+		const H = maxy - miny + 1 + 2 * M;
+		const ME = 1;
+		const OPP = 2;
+		const grid = new Int8Array(W * H);
+		const near = new Uint8Array(W * H);
+		const cand = new Set();
+		const P = { [me]: 1, [opp]: 2 }; // on the grid: 1 is me, 2 the other
+		const steps = [1, W, W + 1, 1 - W];
+		const idxOf = (x, y) => (y - y0) * W + (x - x0);
+		const cellOf = (i) => [(i % W) + x0, Math.floor(i / W) + y0];
+		const nb = [];
+		for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) nb.push(dy * W + dx);
+		/** Raw put/take, no bookkeeping of the candidates. */
+		const put = (i, p) => {
+			grid[i] = p;
+		};
+		/** Put with the candidates kept: the empty cells next to a stone, the only cells the rules allow. */
+		const putN = (i, p) => {
+			grid[i] = p;
+			cand.delete(i);
+			for (const d of nb) {
+				const j = i + d;
+				if (near[j]++ === 0 && !grid[j]) cand.add(j);
+			}
+		};
+		const takeN = (i) => {
+			grid[i] = 0;
+			for (const d of nb) {
+				const j = i + d;
+				if (--near[j] === 0) cand.delete(j);
+			}
+			if (near[i] > 0) cand.add(i);
+		};
+		const worthI = (p, i) => {
+			let total = 0;
+			for (let k = 0; k < 4; k++) {
+				const st = steps[k];
+				let code = 0;
+				for (let d = -R; d <= R; d++) {
+					const v = d === 0 ? p : grid[i + d * st];
+					code = code * 3 + (v === 0 ? 0 : v === p ? 1 : 2);
+				}
+				total += lineWorthC(code, R, win, longer);
+			}
+			return total;
+		};
+		/** The rules' own: an empty cell touching a mark (the 8 neighbours). */
+		const legalI = (i) => !grid[i] && (grid[i - 1] || grid[i + 1] || grid[i - W] || grid[i + W] || grid[i - W - 1] || grid[i - W + 1] || grid[i + W - 1] || grid[i + W + 1]) > 0;
+		const lineCellsI = (i) => {
+			const out = [];
+			for (const st of steps) for (let d = -4; d <= 4; d++) if (d && !grid[i + d * st]) out.push(i + d * st);
+			return out;
+		};
+		for (const [x, y, p] of marks) putN(idxOf(x, y), P[p] ?? 1);
+
+		// A win by fours for `side`: the first four of it, or -1.
+		const vcf = (side, other, cells, depth, left) => {
+			for (const i of cells) {
+				if (!legalI(i) || worthI(side, i) < 2.5e4) continue;
+				if (left.n-- <= 0) return -1;
+				put(i, side);
+				const fives = lineCellsI(i).filter((c) => legalI(c) && worthI(side, c) >= 1e7);
+				let won = fives.length >= 2;
+				if (!won && fives.length === 1 && depth > 1 && worthI(other, fives[0]) < 1e7) {
+					put(fives[0], other);
+					won = vcf(side, other, [...cells, ...lineCellsI(i)], depth - 1, left) >= 0;
+					put(fives[0], 0);
+				}
+				put(i, 0);
+				if (won) return i;
+			}
+			return -1;
+		};
+		// A win by threats: a mark that makes a four or an open three, which the other side
+		// can only meet at a few cells, each leaving `side` a win by fours or a threat again.
+		// The first mark of it, or -1. A counter-four of theirs is not looked for.
+		const vct = (side, other, depth, left) => {
+			for (const i of [...cand]) {
+				if (!legalI(i) || worthI(side, i) < 5e3) continue;
+				if (left.n-- <= 0) return -1;
+				put(i, side);
+				const region = lineCellsI(i);
+				let win = false;
+				const fives = region.filter((c) => legalI(c) && worthI(side, c) >= 1e7);
+				if (fives.length >= 2) win = true;
+				else {
+					const threats = (fives.length ? fives : region.filter((c) => legalI(c) && worthI(side, c) >= 2e5));
+					const need = fives.length ? 1e7 : 2e5;
+					if (threats.length) {
+						// Every mark of theirs after which the threat is gone.
+						const answers = [];
+						let theyWin = false;
+						for (const d of region) {
+							if (!legalI(d)) continue;
+							if (worthI(other, d) >= 1e7) {
+								theyWin = true;
+								break;
+							}
+							put(d, other);
+							if (!region.some((c) => legalI(c) && worthI(side, c) >= need)) answers.push(d);
+							put(d, 0);
+						}
+						if (!theyWin) {
+							if (!answers.length) win = true;
+							else if (depth > 1 && answers.length <= 4) {
+								win = answers.every((d) => {
+									put(d, other);
+									const ok = vcf(side, other, [...cand, ...region], 5, left) >= 0 || vct(side, other, depth - 1, left) >= 0;
+									put(d, 0);
+									return ok;
+								});
+							}
+						}
+					}
+				}
+				put(i, 0);
+				if (win) return i;
+			}
+			return -1;
+		};
+		const vcfFrom = (side, other, cap) => vcf(side, other, [...cand], 5, { n: cap });
+
+		// Take or stop a five.
+		const all = [...cand];
+		let block = -1;
+		let theirBest = 0;
+		for (const i of all) {
+			if (worthI(ME, i) >= 1e7) return cellOf(i);
+			const w = worthI(OPP, i);
+			if (block < 0 && w >= 1e7) block = i;
+			if (w > theirBest) theirBest = w;
+		}
+		if (block >= 0) return cellOf(block);
+		// A win by fours.
+		const mine = vcfFrom(ME, OPP, vcfCap);
+		if (mine >= 0) return cellOf(mine);
+		// Threes only while they have no open four to make: an open three of mine is no threat then.
+		const threat = theirBest < 2e5 ? vct(ME, OPP, 3, { n: vctCap }) : -1;
+		if (threat >= 0) return cellOf(threat);
+
+		// The search.
+		let nodes = 0;
+		const K = { 1: 99, 2: 9, 3: 8, 4: 6 };
+		// Inside the search only the cells near the latest stones are weighed: the game's last
+		// few marks and what the search has added. The root weighs every cell.
+		const focus = marks.slice(-6).map(([x, y]) => idxOf(x, y));
+		const nearFocus = (i) => {
+			const r = Math.floor(i / W);
+			const c = i - r * W;
+			for (const f of focus) {
+				const fr = Math.floor(f / W);
+				if (Math.abs(fr - r) <= 3 && Math.abs(f - fr * W - c) <= 3) return true;
+			}
+			return false;
+		};
+		const ranked = (side, other, depth, whole = false) => {
+			const list = [];
+			let forced = -1;
+			for (const i of cand) {
+				if (!whole && !nearFocus(i)) continue;
+				const a = worthI(side, i);
+				if (a >= 1e7) return { win: i };
+				const b = worthI(other, i);
+				if (b >= 1e7 && forced < 0) forced = i;
+				list.push({ i, g: a * 1.1 + b });
+			}
+			if (forced >= 0) return { list: [list.find((e) => e.i === forced)] };
+			list.sort((u, v) => v.g - u.g);
+			return { list: depth > 1 ? list.slice(0, K[depth] ?? 6) : list };
+		};
+		const nm = (side, other, depth, alpha, beta) => {
+			if (++nodes > nodeCap) throw nodes;
+			const r = ranked(side, other, depth);
+			if (r.win !== undefined) return 1e9 + depth;
+			if (depth === 1) return r.list.length ? r.list[0].g : 0;
+			let best = -Infinity;
+			for (const { i, g } of r.list) {
+				putN(i, side);
+				focus.push(i);
+				const v = g - nm(other, side, depth - 1, g - beta, g - alpha);
+				focus.pop();
+				takeN(i);
+				if (v > best) {
+					best = v;
+					if (v > alpha) alpha = v;
+					if (alpha >= beta) break;
+				}
+			}
+			return best;
+		};
+		const rootList = ranked(ME, OPP, 9, true).list.slice(0, 12);
+		// Their win by fours: only a mark that leaves them none will do.
+		let safe = rootList.map((c) => c.i);
+		const theirs = () => vcfFrom(OPP, ME, 150) >= 0 || vct(OPP, ME, 3, { n: 150 }) >= 0;
+		if (theirs()) {
+			const ok = [];
+			for (const c of rootList) {
+				put(c.i, ME);
+				// A four of mine is always allowed: it must be answered first.
+				if (worthI(ME, c.i) >= 2.5e4 || (vcf(OPP, ME, [...cand, ...lineCellsI(c.i)], 5, { n: 50 }) < 0 && vct(OPP, ME, 3, { n: 60 }) < 0)) ok.push(c.i);
+				put(c.i, 0);
+			}
+			if (ok.length) safe = ok;
+		}
+		let best = rootList.find((c) => safe.includes(c.i)) ?? rootList[0];
+		best = best.i;
+		nodes = 0;
+		for (let depth = 2; depth <= depthMax; depth += 2) {
+			let top = -Infinity;
+			let pick = -1;
+			try {
+				for (const c of rootList) {
+					if (!safe.includes(c.i)) continue;
+					putN(c.i, ME);
+					focus.push(c.i);
+					const v = c.g - nm(OPP, ME, depth - 1, -Infinity, Infinity);
+					focus.pop();
+					takeN(c.i);
+					if (v > top) {
+						top = v;
+						pick = c.i;
+					}
+				}
+			} catch {
+				// Out of nodes: this depth is unfinished; the last finished one stands.
+				break;
+			}
+			if (pick >= 0) best = pick;
+		}
+		return cellOf(best);
+	}
+
 	const TIRED_FROM = 120;
 	const TIRED_SPAN = 120;
 	const TIRED_MIN = 0.02;
-	function botCell(marks, me, order, salt = 0, opts = OPTS) {
+	function pickCell(marks, me, order, salt, opts, level) {
+		const L = BOT[botLevelOf(level)];
 		const board = boardOf(marks);
 		const cells = legalCells(board);
 		if (cells.length === 1) return cells[0];
 		const next = order.find((p) => p !== me);
 		const many = order.length > 2;
 		const tired = Math.max(TIRED_MIN, 1 - Math.max(0, marks.length - TIRED_FROM) / TIRED_SPAN);
-		let best = null;
+		// Easy's overlooked three: this move it guards only against fours and fives.
+		if (L.deep && order.length === 2 && next !== undefined && marks.length) {
+			const found = searchCell(marks, me, next, opts, L.deep);
+			if (found) return found;
+		}
+		const blind = L.miss > 0 && hash01(salt, 7919, me) < L.miss;
+		const scored = [];
 		for (const [x, y] of cells) {
-			let value = worth(board, x, y, me, opts) * 1.1;
+			let value = worth(board, x, y, me, opts) * L.attack;
 			if (next !== undefined) {
 				const w = worth(board, x, y, next, opts);
-				value += w >= 1e7 ? 5e6 : w * tired * (w >= 2e5 || !many ? 1 : NEXT_MANY);
+				if (w >= 1e7) value += 5e6;
+				else if (!(blind && w < 2.5e4)) value += w * L.block * tired * (w >= 2e5 || !many ? 1 : NEXT_MANY);
 			}
-			value *= 1 + JITTER * hash01(x, y, salt);
+			value *= 1 + L.jitter * hash01(x, y, salt);
 			// Nearer the centre of play by a hair: ties go inwards.
 			value -= (Math.abs(x) + Math.abs(y)) * 0.01;
-			if (!best || value > best.value) best = { x, y, value };
+			scored.push({ x, y, value });
+		}
+		scored.sort((a, b) => b.value - a.value);
+		let best = scored[0];
+		if (L.vcf && next !== undefined && scored[0].value < 5e6) {
+			// A win by fours alone, if it has one: the first four of it.
+			{
+				const [a, b] = [me, next];
+				const near = new Map();
+				for (const [k, p] of board) {
+					if (p !== a) continue;
+					const [x, y] = k.split(",").map(Number);
+					for (const c of lineCells(board, x, y)) near.set(key(c[0], c[1]), c);
+				}
+				const win = winsByFours(board, a, b, [...near.values()], 4, { n: 80 }, opts);
+				if (win) return win;
+			}
+		}
+		if (L.search && next !== undefined && scored[0].value < 2e4) {
+			// Two plies, in a quiet position (no four to make or to stop): of the best few marks, the one that builds a fork.
+			let top = -Infinity;
+			for (const c of scored.slice(0, L.search)) {
+				const t = threatsAfter(board, c.x, c.y, me, opts);
+				// A fork (two ways to five, or a four with an open three) cannot be blocked by one mark.
+				const bonus = t.fives >= 2 || (t.fives === 1 && t.opens >= 1) ? 3e6 : t.opens >= 1 ? 1500 : 0;
+				const score = c.value + bonus;
+				if (score > top) {
+					top = score;
+					best = c;
+				}
+			}
 		}
 		return [best.x, best.y];
+	}
+
+	/** The cell seat `me` plays (see pickCell); a cell the rules would refuse never leaves: the medium pick stands in. */
+	function botCell(marks, me, order, salt = 0, opts = OPTS, level = "medium") {
+		const cell = pickCell(marks, me, order, salt, opts, level);
+		if (!marks.length || legal(boardOf(marks), cell[0], cell[1])) return cell;
+		return pickCell(marks, me, order, salt, opts, "medium");
 	}
 
 	// ----------------------------------------------------------- the rules
@@ -257,7 +651,7 @@
 		const seatOf = (id) => s.seats.indexOf(id);
 
 		return {
-			init({ seats, seed, match, first }) {
+			init({ seats, seed, match, first, opts }) {
 				const ids = seats.map((p) => p.id);
 				// Who opens (docs/sdk-v2.md "Who starts"): the platform's `first`;
 				// from an older shell, the seat after the last match's opener,
@@ -280,7 +674,7 @@
 				} catch {}
 				const people = seats.filter((p) => !p.bot).length;
 				const straight = prev ? (match ?? 0) > 0 : people <= 1;
-				s = { phase: straight ? "play" : "setup", opts: optsOf(saved), match: (match ?? 0) + 1, seed: Math.floor(Number(seed) || 0) % 1e9, seats: ids, out: ids.map(() => false), turn: opener, opener: ids[opener] ?? null, marks: [], last: null, winner: null, line: null, moves: 0 };
+				s = { phase: straight ? "play" : "setup", opts: optsOf(saved), botLevel: botLevelOf(opts?.botLevel), match: (match ?? 0) + 1, seed: Math.floor(Number(seed) || 0) % 1e9, seats: ids, out: ids.map(() => false), turn: opener, opener: ids[opener] ?? null, marks: [], last: null, winner: null, line: null, moves: 0 };
 			},
 
 			apply({ action, by }) {
@@ -342,7 +736,7 @@
 			bot: ({ seat }) => {
 				const me = seatOf(seat);
 				if (s.phase === "setup" || me < 0 || me !== s.turn || s.winner !== null) return null;
-				const [x, y] = botCell(s.marks, me, orderFrom(me), s.moves * 31 + s.seed, s.opts);
+				const [x, y] = botCell(s.marks, me, orderFrom(me), s.moves * 31 + s.seed, s.opts, s.botLevel);
 				return { x, y };
 			},
 
@@ -402,5 +796,5 @@
 		};
 	}
 
-	globalThis.fiveInARowRules = { WIN, WINS, OPTS, optsOf, MAX_MARKS, key, boardOf, legal, legalCells, lineThrough, winningLine, lineWorth, PATTERNS, worth, botCell, game };
+	globalThis.fiveInARowRules = { WIN, WINS, OPTS, optsOf, MAX_MARKS, key, boardOf, legal, legalCells, lineThrough, winningLine, lineWorth, PATTERNS, worth, botCell, BOT_LEVELS, BOT, game };
 })();

@@ -337,10 +337,16 @@ console.log("\nthe race, as the platform runs it");
 	const r = back.result();
 	check("alone, the result is played, with a title that says how it ended", r?.kind === "coop" && same(r.ranking, [["me"]]) && r.scores.me === 4321 && r.title === "NO SPACE LEFT · 4321 POINTS", JSON.stringify(r));
 	check("the title fits the end card (40 characters)", r.title.length <= 40);
+	check("alone, stuck short of the target: solved is false", r.solved === false);
 	const goal = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 4, length: "3", target: 8 }) });
 	goal.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
 	goal.apply({ action: { progress: { match: goal.view({ seat: null }).match, score: 800, best: 8, moves: 120 } }, by: "me" });
 	check("alone, building the target ends it: STACK OF 8!", goal.result()?.title === "STACK OF 8!");
+	check("…and solved is true", goal.result().solved === true);
+	const free = R.race({ host: () => "me", now: () => 0, last: () => ({ size: 4, length: "3", target: 0 }) });
+	free.init({ seats: [{ id: "me", bot: false }], opts: {}, seed: 1, match: 0 });
+	free.apply({ action: { progress: { match: free.view({ seat: null }).match, score: 900, best: 6, moves: 150, stuck: true } }, by: "me" });
+	check("alone with no target: the score decides, so no solved either way", free.result()?.kind === "coop" && !("solved" in free.result()));
 }
 
 {
@@ -784,6 +790,47 @@ console.log("\nresume: a game left alone, kept on the phone");
 	two.apply({ action: { resume: true }, by: "p9" });
 	const v = two.view({ seat: null });
 	check("race with a bot: resumed, the bot's score and swipes as they were, and it swipes on", v.how === "race" && v.progress.bot_7.moves === was.moves && v.progress.bot_7.score === was.score && same(two.turn(), ["bot_7"]));
+}
+
+console.log("\nbot levels (the platform's Easy / Medium / Hard)");
+{
+	const lv = (botLevel) => {
+		const r = R.race({ host: () => "me" });
+		r.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 1, match: 0, opts: botLevel ? { botLevel } : {} });
+		return r;
+	};
+	check("the level comes in init's opts; missing or unknown is medium", lv("hard").snapshot().botLevel === "hard" && lv("easy").snapshot().botLevel === "easy" && lv().snapshot().botLevel === "medium" && lv("x").snapshot().botLevel === "medium");
+	const heir = R.race({ host: () => "me" });
+	heir.restore({ snapshot: lv("hard").snapshot() });
+	check("a restored game keeps its level", heir.snapshot().botLevel === "hard");
+	// The same seeded boards, a bot of each level playing 4x4 to the end (or 400 swipes): the score it reaches and the slowest swipe.
+	const rng = R.rngFrom(77);
+	const stats = (level) => {
+		let score = 0;
+		let best = 0;
+		let slowest = 0;
+		const N = 12;
+		for (let seed = 1; seed <= N; seed++) {
+			let g = newGame(seed, 4);
+			const L = R.BOT[level];
+			for (let n = 0; n < 3000 && !g.stuck; n++) {
+				const t0 = performance.now();
+				const dir = chooseMove(g.board, 4, rng, L.noise, L.sample);
+				slowest = Math.max(slowest, performance.now() - t0);
+				g = play(g, dir).game;
+			}
+			score += g.score;
+			best += g.best;
+		}
+		return { score: score / N, best: best / N, slowest };
+	};
+	const e = stats("easy");
+	const m = stats("medium");
+	const h = stats("hard");
+	console.log(`  (12 boards, up to 3000 swipes: score easy ${e.score.toFixed(0)}, medium ${m.score.toFixed(0)}, hard ${h.score.toFixed(0)}; tallest ${e.best.toFixed(1)} / ${m.best.toFixed(1)} / ${h.best.toFixed(1)}; slowest swipe ${Math.max(e.slowest, m.slowest, h.slowest).toFixed(1)} ms)`);
+	check("hard scores more than medium, medium more than easy", h.score > m.score && m.score > e.score);
+	check("no swipe takes over 30 ms at any level", Math.max(e.slowest, m.slowest, h.slowest) < 30);
+	check("the pace: hard swipes quicker than medium, medium quicker than easy", R.BOT.hard.pace < R.BOT.medium.pace && R.BOT.medium.pace < R.BOT.easy.pace);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
