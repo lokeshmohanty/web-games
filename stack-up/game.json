@@ -5,7 +5,7 @@
   "name": "STACK UP",
   "title": "Stack Up",
   "blurb": "Swipe to slide stacks of chips; two the same height stack into one. Take turns on one board, race on the same chips, or play alone.",
-  "description": "Swipe and every stack of chips slides; two the same height make one a chip taller. Take turns on one board, each swipe's points your own, or race on the same chips. A 4×4 or 5×5 table, 1 to 10 minutes or no limit, and a target stack that wins at once. Alone, with bots, or friends; try Zen (no clock, no losing) or a one-minute Sprint.",
+  "description": "Swipe and every stack of chips slides; two the same height make one a chip taller. Take turns on one board, each swipe's points your own, or race on the same chips. 4×4 or 5×5, a time limit or none, a target stack that wins. Alone, with bots or friends; or Zen (no clock) or a one-minute Sprint.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",
