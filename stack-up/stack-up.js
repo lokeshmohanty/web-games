@@ -151,10 +151,10 @@ style.textContent = `
 	/* Choosing: the line's words wrap beside DONE instead of above it, one row less on a short phone. */
 	.st-next.choosing .st-next-line { flex-wrap: nowrap; }
 	.st-next.choosing .st-next-line > span { min-width: 0; }
-	.st-next .st-opt > div { flex: 1 1 auto; }
-	/* 44.5px and no shrinking: Firefox measured a squeezed row at 43.9px. */
+	.st-next .st-opt > div { flex: 1 1 auto; gap: 4px; }
+	/* 44.5px each way and no shrinking: Firefox measured the target row's buttons at 43.9px. */
 	.st-next .st-opt { flex-shrink: 0; }
-	.st-next .st-opt button { min-height: 44.5px; font-size: 0.78rem; line-height: 1.1; padding: 2px 3px; }
+	.st-next .st-opt button { min-height: 44.5px; min-width: 44.5px; font-size: 0.78rem; line-height: 1.1; padding: 2px 3px; }
 	/* A button's note (a best) is left out here: every row is 44px, so the panel stays above the end card at 354x696. The setup screen has it. */
 	.st-next .st-opt button small { display: none; }
 `;
