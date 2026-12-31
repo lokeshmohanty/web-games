@@ -161,7 +161,7 @@ node five-letters/tools/build-words.mjs /tmp/five-letters-sources
 
 No commercial game's word list was used or compared against.
 
-## Guess the Word's meanings
+## Guess the Word's meanings and themes
 
 The word book (WORDS on the setup screen) shows a short meaning under each
 word found. They are the first definition of each answer's most used sense
@@ -181,6 +181,22 @@ and is checked against its SHA-256 first):
 ```sh
 node five-letters/tools/build-meanings.mjs /tmp/five-letters-sources
 ```
+
+### The themed weeks
+
+The same WordNet data sorts the answers into themes for Guess the Word's
+themed weeks: each answer goes to the theme of the lexicographer file
+(`noun.animal`, `noun.food`, `noun.body`, `verb.motion` …) of its first
+meaning, only where WordNet has the word as itself. A theme with fewer than
+40 answers is left out (Feelings, with 38, is). The seven that remain are
+Animals, Food & drink, Body, Nature, Motion, People and Things we make
+(48 to 237 answers each), in the generated `five-letters/five-letters-themes.js`
+(6.6 KB, loaded with the game), built by the same
+`tools/build-meanings.mjs` run, and carrying the same notice (below) in its
+header. Every week (Monday to Sunday) has one theme, the same on every
+phone, and its daily word is the next in that theme's own fixed shuffle, so
+none comes back until the theme's pool is spent. With the file missing the
+daily is the plain daily.
 
 WordNet's notice, as it must travel with its data:
 

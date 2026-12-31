@@ -708,5 +708,47 @@ console.log("\nthe gallery");
 	check("…and a rival that solves first leaves this seat's gallery alone", galleryEntry(rival.view(), "me") === null);
 }
 
+// ---------------------------------------------------------------------------
+console.log("\nthe ghost (your best solve, raced on the daily)");
+
+{
+	const { ghostSamples, ghostAt, ghostEntry, ghostAdd, ghostFor, ghostsFrom, GHOST_SAMPLES, GHOST_MAX } = R;
+	const wire = deal(5, "ghost-1");
+	const view = (over = {}) => ({ puzzle: { n: wire.n, pic: wire.pic, given: wire.given }, toFill: 12, players: ["me", "bot_1"], left: {}, times: { me: 100_000 }, daily: "2026-12-31", ...over });
+	// 12 cells, one every 8 s, the last at 96 s; solved at 100 s.
+	const events = Array.from({ length: 12 }, (_, i) => [(i + 1) * 8000, i + 1]);
+	const s = ghostSamples(events, 100_000, 12);
+	check(`a solve is kept as ${GHOST_SAMPLES} samples, rising, ending at 100%`, s.length === GHOST_SAMPLES && s.at(-1) === 100 && s.every((x, i) => x >= (s[i - 1] ?? 0)) && s[0] === 0 && s[9] === 50, s.join());
+	const e = ghostEntry(view(), "me", events, 5);
+	check("its entry: picture id, size, daily, time, date, samples", e.n === 5 && e.daily === true && e.ms === 100_000 && e.at === 5 && e.s.length === GHOST_SAMPLES && e.id.startsWith("5:"));
+	check("the whole entry is compact (under 300 bytes of JSON)", JSON.stringify(e).length < 300, JSON.stringify(e).length);
+	check("for this seat only: a rival's time, a seat not racing, one that left, no recording: no ghost", ghostEntry(view({ times: { bot_1: 9000 } }), "me", events) === null && ghostEntry(view({ players: ["bot_1"] }), "me", events) === null && ghostEntry(view({ left: { me: true } }), "me", events) === null && ghostEntry(view(), "me", null) === null && ghostEntry(view(), null, events) === null);
+	check("half the time in, the ghost is about where it was (interpolated), and done at its time", ghostAt({ ms: 100_000, s }, 50_000) === s[9] && ghostAt({ ms: 100_000, s }, 52_500) === (s[9] + s[10]) / 2 && ghostAt({ ms: 100_000, s }, 100_000) === 100 && ghostAt({ ms: 100_000, s }, 250_000) === 100 && ghostAt({ ms: 100_000, s }, 0) === 0 && ghostAt(null, 5) === 0);
+	let map = ghostAdd(undefined, e);
+	check("a daily's ghost is kept for its picture and for its size's daily", Object.keys(map).sort().join() === `d:5,p:${e.id}`);
+	check("a faster solve replaces it, a slower one does not", ghostAdd(map, { ...e, ms: 80_000, at: 9 })[`d:5`].ms === 80_000 && ghostAdd(map, { ...e, ms: 120_000, at: 9 })[`d:5`].ms === 100_000);
+	const solo = ghostAdd(undefined, { ...e, daily: false });
+	check("a solve that was not the daily keeps its picture's ghost only", Object.keys(solo).join() === `p:${e.id}`);
+	const back = ghostsFrom(JSON.parse(JSON.stringify(map)));
+	check("the ghosts survive storage (JSON round trip) as they were", JSON.stringify(back) === JSON.stringify(map));
+	check("damaged ghosts are dropped", Object.keys(ghostsFrom({ "d:5": { ms: 1, s: [1, 2] }, "x:1": e, "p:5:0": { ms: -1, s: e.s }, "d:10": { ms: 5, at: 1, s: e.s } })).join() === "d:10" && Object.keys(ghostsFrom("junk")).length === 0);
+	const picture = { n: 5, pic: wire.pic };
+	check("the daily's ghost: this picture's if played before, else this size's best", ghostFor(map, picture).ms === 100_000 && ghostFor(ghostAdd(undefined, { ...e, id: "5:0000000", at: 3 }), picture).ms === 100_000 && ghostFor(solo, picture).ms === 100_000);
+	check("none with no history, none on another size", ghostFor({}, picture) === null && ghostFor(undefined, picture) === null && ghostFor(map, { n: 10, pic: "0".repeat(100) }) === null);
+	let many = {};
+	for (let i = 0; i < GHOST_MAX + 10; i++) many = ghostAdd(many, { ...e, id: `5:${i.toString(16).padStart(7, "0")}`, daily: false, at: i });
+	check(`past ${GHOST_MAX} ghosts the oldest go`, Object.keys(many).length === GHOST_MAX);
+	// A real race through the rules: the recorded solve makes a ghost for the human seat, not for the bot.
+	const rules = R.race({ host: () => "me", now: () => 1_000 });
+	rules.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 7, match: 0 });
+	rules.apply({ action: { start: "daily" }, by: "me" });
+	let rv = rules.view();
+	rules.apply({ action: { progress: { match: rv.match, cells: rv.toFill, slips: 0, ms: 64_000 } }, by: "me" });
+	rv = rules.view();
+	const ev = [[20_000, Math.floor(rv.toFill / 2)], [64_000, rv.toFill]];
+	const ge = ghostEntry(rv, "me", ev);
+	check("a daily solved through the rules makes the human seat's ghost (and not the bot's)", ge?.daily === true && ge.ms === 64_000 && ghostEntry(rv, "bot_1", ev) === null && ge.s[GHOST_SAMPLES - 1] === 100 && ge.s[8] === 50, JSON.stringify(ge));
+}
+
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

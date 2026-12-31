@@ -28,7 +28,7 @@
 // The keyboard does all of it.
 
 const PR = pixelLogicRules;
-const { SIZES, SIZE_IDS, PENALTY_MS, puzzleFrom, score, applyStroke, lineDone, lines, today, clock, galleryEntry, galleryAdd, unpackPic } = PR;
+const { SIZES, SIZE_IDS, PENALTY_MS, puzzleFrom, score, applyStroke, lineDone, lines, today, clock, galleryEntry, galleryAdd, unpackPic, ghostEntry, ghostAdd, ghostFor, ghostAt, ghostsFrom } = PR;
 
 // The host's phone's last choices (size, mistakes) open a first game's setup.
 let storage = {};
@@ -65,6 +65,12 @@ style.textContent = `
 	.pl-racer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.pl-bar { height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 	.pl-bar i { display: block; height: 100%; background: var(--ink-2); transition: width 0.3s; }
+	/* The ghost: this phone's best solve of the daily, how far along it was at this time. Faint, one line. */
+	.pl-ghost { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 520px; min-height: 20px; font-size: 0.75rem; color: var(--ink-2); opacity: 0.85; }
+	.pl-ghost[hidden] { display: none; }
+	.pl-ghost .pl-bar { flex: 1 1 auto; height: 8px; }
+	.pl-ghost .pl-bar i { background: var(--ink-3); transition: none; }
+	.pl-ghost b { font-weight: 600; font-variant-numeric: tabular-nums; }
 	/* The sheet. */
 	.pl-bay { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
 	.pl-bay[hidden] { display: none; }
@@ -217,6 +223,8 @@ hud.append(doneEl, titleEl, clockEl);
 hud.setAttribute("role", "status");
 hud.setAttribute("aria-live", "off");
 const raceEl = el("div", "pl-race");
+const ghostEl = el("div", "pl-ghost");
+ghostEl.hidden = true;
 const nextEl = el("div", "pl-next");
 nextEl.hidden = true;
 const setupEl = el("div", "pl-setup");
@@ -260,7 +268,7 @@ const msg = el("div", "pl-msg");
 msg.setAttribute("aria-live", "polite");
 const countEl = el("div", "pl-count");
 countEl.hidden = true;
-stage.append(hud, raceEl, nextEl, setupEl, bay, tools, msg);
+stage.append(hud, raceEl, ghostEl, nextEl, setupEl, bay, tools, msg);
 document.body.append(stage, countEl);
 
 // ------------------------------------------------------------------ state
@@ -330,7 +338,11 @@ function openBoard() {
 		startedAt: now() - (resume ? (resume.elapsed ?? 0) + away : 0),
 		doneMs: Number.isFinite(resume?.doneMs) ? resume.doneMs : null,
 		lockUntil: resume ? now() + Math.max(0, (resume.lockLeft ?? 0) - away) : 0,
+		ev: resume && Array.isArray(resume.ev) ? resume.ev.filter((e) => Array.isArray(e) && Number.isFinite(e[0]) && Number.isFinite(e[1])).slice(-400) : [], // [ms, cells] as it went: this solve's ghost
 	};
+	// The daily alone: this phone's best solve of it, shown beside the sheet.
+	ghost = state.daily && players().length === 1 ? ghostFor(ghosts, state.puzzle) : null;
+	lastGhost = "";
 	cur = 0;
 	tool = 1;
 	build();
@@ -353,6 +365,7 @@ function save() {
 		elapsed: Math.round(elapsed()),
 		lockLeft: Math.max(0, Math.round(board.lockUntil - now())),
 		doneMs: board.doneMs == null ? null : Math.round(board.doneMs),
+		ev: board.ev,
 		savedAt: Date.now(),
 	});
 }
@@ -365,6 +378,7 @@ function report() {
 	const sc = scored();
 	if (sc.solved && board.doneMs == null) board.doneMs = elapsed();
 	reportedAt = now();
+	if (board.ev.at(-1)?.[1] !== sc.progress) board.ev.push([Math.round(elapsed()), sc.progress]);
 	// `seq`: this phone's wall clock, rising across reloads, so the host takes
 	// the newest report even when an older one arrives after it.
 	reportSeq = Math.max(reportSeq + 1, Date.now());
@@ -508,6 +522,7 @@ function finish() {
 	// The race is over: its saved sheet goes (a reload now opens nothing).
 	if (store.get("current")) store.set("current", null);
 	collect();
+	collectGhost();
 	const mine = state.times[self] ?? (board?.doneMs != null ? Math.round(board.doneMs) : null);
 	if (state.winner === self && mine != null) {
 		if (!(best[state.size] <= mine)) {
@@ -614,6 +629,8 @@ const LOGO = "0011100011111011010101111111011111001010001000100";
 // kept in the game's storage as data and drawn again from it.
 
 let gallery = []; // oldest first
+let ghosts = {}; // "p:<picture>" / "d:<size>" → { ms, at, s: ~20 percents }: this seat's fastest solves
+let ghost = null; // the one shown now (the daily, alone)
 let galleryOpen = false;
 let galleryPick = null; // the entry shown large
 
@@ -624,6 +641,33 @@ function collect() {
 	if (JSON.stringify(next) === JSON.stringify(gallery)) return;
 	gallery = next;
 	store.set("gallery", gallery);
+}
+/** This seat's solve as a ghost (own seat, with the points recorded as it played). */
+function collectGhost() {
+	if (!board?.ev?.length) return;
+	const e = ghostEntry(state, me(), board.ev);
+	if (!e) return;
+	ghosts = ghostAdd(ghosts, e);
+	store.set("ghosts", ghosts);
+}
+
+let lastGhost = "";
+/** The ghost's line: its progress at this time, and its time. Nothing when there is no ghost. */
+function renderGhost() {
+	const show = !!ghost && !!board && state.phase !== "setup" && !choosingNext;
+	ghostEl.hidden = !show;
+	if (!show) return void (lastGhost = "");
+	const at = Math.round(ghostAt(ghost, elapsed()));
+	const key = `${at}|${ghost.ms}`;
+	if (key === lastGhost) return;
+	lastGhost = key;
+	const bar = el("div", "pl-bar");
+	bar.setAttribute("role", "img");
+	bar.setAttribute("aria-label", `Your best solve was ${at}% done at this time`);
+	const i = el("i");
+	i.style.width = `${at}%`;
+	bar.append(i);
+	ghostEl.replaceChildren(el("span", null, "You best:"), bar, el("b", null, clock(ghost.ms)));
 }
 
 function drawPic(canvas, e, px) {
@@ -832,6 +876,7 @@ function render() {
 	toolBtn.setAttribute("aria-checked", String(tool === 2));
 	renderSetup();
 	renderRace();
+	renderGhost();
 	renderNext();
 	renderHud();
 	renderCells();
@@ -1385,6 +1430,7 @@ setInterval(() => {
 	catchUp();
 	const wasLocked = !lock.hidden;
 	renderHud();
+	renderGhost();
 	renderLock();
 	if (wasLocked && lock.hidden) {
 		feel.tap();
@@ -1401,6 +1447,7 @@ arcade.init.then((init) => {
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
 	gallery = galleryAdd(store.get("gallery"), null);
+	ghosts = ghostsFrom(store.get("ghosts"));
 	storageReady = true;
 	onState();
 });

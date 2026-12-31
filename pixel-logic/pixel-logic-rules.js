@@ -950,8 +950,69 @@
 		return out.sort((a, b) => a.at - b.at).slice(-GALLERY_MAX);
 	}
 
+	// ---- ghosts: this seat's best solves, to race when playing the daily alone ----
+	//
+	// Each solve keeps ~20 samples of how far along it was (percent of the
+	// cells to fill) at every twentieth of its time, taken from the
+	// (ms, cells) points the page recorded as it played. A ghost is kept per
+	// picture ("p:<id>") and per size's daily ("d:<n>"): the fastest solve of
+	// each. For this page's own seat only, as with the gallery.
+	const GHOST_SAMPLES = 20;
+	const GHOST_MAX = 40;
+	/** `events` ([[ms, cells], …], ascending) → GHOST_SAMPLES percents: how far along at k/20 of `totalMs`, the last 100. */
+	function ghostSamples(events, totalMs, toFill) {
+		const out = [];
+		let at = 0;
+		let cells = 0;
+		for (let k = 1; k <= GHOST_SAMPLES; k++) {
+			const t = (totalMs * k) / GHOST_SAMPLES;
+			while (at < events.length && events[at][0] <= t) cells = events[at++][1];
+			out.push(k === GHOST_SAMPLES ? 100 : Math.max(0, Math.min(99, Math.round((cells / Math.max(1, toFill)) * 100))));
+		}
+		return out;
+	}
+	/** How far along (0–100) a ghost was `ms` into its solve, between its samples. */
+	function ghostAt(g, ms) {
+		if (!g || !Array.isArray(g.s) || !(g.ms > 0) || !(ms > 0)) return 0;
+		if (ms >= g.ms) return 100;
+		const x = (ms / g.ms) * GHOST_SAMPLES; // sample k is at x = k + 1
+		const k = Math.floor(x) - 1;
+		const a = k < 0 ? 0 : g.s[k];
+		const b = g.s[Math.min(GHOST_SAMPLES - 1, k + 1)];
+		return a + (b - a) * (x - Math.floor(x));
+	}
+	/** A ghost to keep for `self`'s solve in race view `v` — { id, n, daily, ms, at, s } — or null (galleryEntry's conditions: own seat, solved, not left). */
+	function ghostEntry(v, self, events, at = Date.now()) {
+		const g = galleryEntry(v, self, at);
+		if (!g || !Array.isArray(events)) return null;
+		const pts = events.filter((e) => Array.isArray(e) && Number.isFinite(e[0]) && Number.isFinite(e[1])).sort((a, b) => a[0] - b[0]);
+		const toFill = Number(v.toFill) > 0 ? Number(v.toFill) : 1;
+		return { id: g.id, n: g.n, daily: !!v.daily, ms: g.ms, at, s: ghostSamples(pts, g.ms, toFill) };
+	}
+	const ghostsFrom = (m) => {
+		const out = {};
+		for (const [k, g] of Object.entries(m && typeof m === "object" ? m : {}))
+			if (/^[pd]:/.test(k) && g && g.ms > 0 && Array.isArray(g.s) && g.s.length === GHOST_SAMPLES && g.s.every((x) => Number.isFinite(x))) out[k] = { ms: g.ms, at: g.at, s: g.s };
+		return out;
+	};
+	/** The ghosts with `e` in: its picture's, and (a daily) its size's, each kept when the faster. The oldest go past GHOST_MAX. */
+	function ghostAdd(map, e) {
+		const out = ghostsFrom(map);
+		if (e) {
+			for (const k of [`p:${e.id}`, ...(e.daily ? [`d:${e.n}`] : [])]) if (!(out[k]?.ms <= e.ms)) out[k] = { ms: e.ms, at: e.at, s: e.s };
+		}
+		return Object.fromEntries(Object.entries(out).sort(([, a], [, b]) => a.at - b.at).slice(-GHOST_MAX));
+	}
+	/** The ghost to show for playing `puzzle` (a wire { n, pic }) as the daily: this picture's best, else this size's daily best; null for none. */
+	function ghostFor(map, puzzle) {
+		if (!puzzle || !Number.isInteger(puzzle.n) || typeof puzzle.pic !== "string") return null;
+		const m = ghostsFrom(map);
+		const id = `${puzzle.n}:${packPic(Array.from(puzzle.pic, Number))}`;
+		return m[`p:${id}`] ?? m[`d:${puzzle.n}`] ?? null;
+	}
+
 	globalThis.pixelLogicRules = {
 		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, BOT_LEVELS, BOT, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
-		EASY, giveaway, linesFit, STYLES, galleryEntry, galleryAdd, unpackPic, GALLERY_MAX, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
+		EASY, giveaway, linesFit, STYLES, galleryEntry, galleryAdd, unpackPic, GALLERY_MAX, GHOST_SAMPLES, GHOST_MAX, ghostSamples, ghostAt, ghostEntry, ghostAdd, ghostFor, ghostsFrom, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
 	};
 })();

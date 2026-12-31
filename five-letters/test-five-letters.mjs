@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 
 // The lists and the rules alone: no document, no platform.
 new Function(readFileSync(new URL("./five-letters-words.js", import.meta.url), "utf8"))();
+new Function(readFileSync(new URL("./five-letters-themes.js", import.meta.url), "utf8"))();
 new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.fiveLettersRules;
 const { ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, ROWS, marksOf, codesOf, patternOf, patternText, isWord, strictMiss, rngFrom, dailyIndex, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, botGuess, standings, clock, today } = R;
@@ -529,12 +530,12 @@ console.log("\nthe setup only the first time, the deck");
 	check("the next game cannot be picked mid-game", typeof rules.setNext({ strict: false }) === "string");
 	rules.apply({ action: { start: "daily" }, by: "me" });
 	const first = rules.view({ seat: "me" });
-	check("TODAY'S WORD deals today's word", ANSWERS[rules.snapshot().answer] === ANSWERS[dailyIndex(first.daily)] && first.daily === today(new Date(0)));
+	check("TODAY'S WORD deals today's word", ANSWERS[rules.snapshot().answer] === ANSWERS[R.dailyWord(first.daily).index] && first.daily === today(new Date(0)));
 	check("…and it joins this device's deck", deck.size === 1 && deck.seen().has(rules.snapshot().answer));
 	rules.apply({ action: { guess: { match: first.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
 	check("the daily's result says so: facts.daily true and facts.dailyDate the date", rules.result()?.facts.daily === true && rules.result().facts.dailyDate === first.daily, JSON.stringify(rules.result()?.facts));
-	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, dailyPlayed: true }), JSON.stringify(rules.nextGame()));
+	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, themed: false, weekTheme: R.weekTheme(today(new Date(0)))?.name ?? null, dailyPlayed: true }), JSON.stringify(rules.nextGame()));
 	check("…so CHANGE does not offer today's word again", typeof rules.setNext({ word: "daily" }) === "string");
 	rules.init({ seats, seed: 31, match: 1 });
 	let v = rules.view({ seat: "me" });
@@ -543,7 +544,7 @@ console.log("\nthe setup only the first time, the deck");
 	rules.leave({ seat: "bot_1" });
 	check("CHANGE refuses what is not a choice", typeof rules.setNext({ strict: "yes" }) === "string" && typeof rules.setNext({ word: "old" }) === "string" && typeof rules.setNext({ timer: 30 }) === "string");
 	rules.setNext({ strict: false, timer: 120 });
-	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, dailyPlayed: true }));
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, themed: false, weekTheme: R.weekTheme(today(new Date(0)))?.name ?? null, dailyPlayed: true }));
 	rules.init({ seats, seed: 32, match: 2 });
 	v = rules.view({ seat: "me" });
 	check("…and PLAY AGAIN deals it", v.phase === "play" && v.strict === false && v.daily === null && v.timer === 120);
@@ -771,6 +772,105 @@ console.log("\nthe meanings");
 	check(`most answers have a short meaning (${have.length} of ${ANSWERS.length})`, have.length / ANSWERS.length > 0.95);
 	check("only answers, each a short plain line", Object.keys(m).every((w) => w === "_notice" || ANSWERS.includes(w)) && have.every((w) => typeof m[w] === "string" && m[w].length > 2 && m[w].length <= 100 && !m[w].includes("\n")));
 	check("WordNet's notice travels with the file", /WordNet 3\.1 Copyright 2011 by Princeton University/.test(m._notice) && /AS IS/.test(m._notice));
+}
+
+console.log("\nthemed weeks");
+{
+	const { THEMES, weekTheme, dailyWord, usualOf } = R;
+	const ids = THEMES.map((t) => t.id);
+	check(`the themes data loaded: ${THEMES.length} themes, each with at least 40 answers (${THEMES.map((t) => `${t.name} ${t.pool.length}`).join(", ")})`, THEMES.length >= 5 && THEMES.every((t) => t.pool.length >= 40 && new Set(t.pool).size === t.pool.length && t.pool.every((i) => i >= 0 && i < ANSWERS.length)));
+	check("no answer is in two themes", new Set(THEMES.flatMap((t) => t.pool)).size === THEMES.reduce((a, t) => a + t.pool.length, 0));
+	const dayStr = (k) => {
+		const t = new Date(Date.UTC(2026, 0, 5 + k)); // 2026-01-05 is a Monday
+		return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${String(t.getUTCDate()).padStart(2, "0")}`;
+	};
+	// Another device: the same code loaded again, on its own.
+	const keep = globalThis.fiveLettersRules;
+	new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
+	const other2 = globalThis.fiveLettersRules;
+	globalThis.fiveLettersRules = keep;
+	let same = true;
+	for (let k = 0; k < 800; k++) {
+		const a = dailyWord(dayStr(k));
+		const b = other2.dailyWord(dayStr(k));
+		if (a.index !== b.index || a.theme?.id !== b.theme?.id) same = false;
+	}
+	check("the week's theme and the themed daily are identical on another device, for 800 days", same);
+	check("a week has one theme, Monday to Sunday, and the next week is another", [0, 1, 2, 3, 4, 5, 6].every((d) => weekTheme(dayStr(d)).id === weekTheme(dayStr(0)).id) && weekTheme(dayStr(7)).id !== weekTheme(dayStr(0)).id);
+	// Rounds of weeks, as the rules count them (absolute week numbers, T to a round): every theme once a round.
+	const byRound = new Map();
+	for (let k = 0; k < 7 * ids.length * 6; k++) {
+		const d = dayStr(k);
+		const { week } = R.weekOf(d);
+		const r = Math.floor(week / ids.length);
+		byRound.set(r, byRound.get(r) ?? new Map());
+		byRound.get(r).set(week, weekTheme(d).id);
+	}
+	const full = [...byRound.values()].filter((m) => m.size === ids.length);
+	check(`every whole round of weeks visits each theme once (${full.length} rounds checked)`, full.length >= 4 && full.every((m) => new Set(m.values()).size === ids.length));
+	check("a day's word is in that week's theme, and a day is a word for everyone", Array.from({ length: 200 }, (_, k) => dayStr(k)).every((d) => weekTheme(d).pool.includes(dailyWord(d).index) && dailyWord(d).index === dailyWord(d).index));
+	// No repeat until the theme's pool is spent: walk one theme's days in order.
+	const T = THEMES[0];
+	const seenDays = [];
+	for (let k = 0; seenDays.length < T.pool.length; k++) if (weekTheme(dayStr(k)).id === T.id) seenDays.push(dailyWord(dayStr(k)).index);
+	check(`the days of one theme (${T.name}) use all ${T.pool.length} of its words once before any comes back`, new Set(seenDays).size === T.pool.length);
+	const after = [];
+	for (let k = 0; after.length < 7; k++) if (weekTheme(dayStr(k + 5000)).id === T.id) after.push(dailyWord(dayStr(k + 5000)).index);
+	check("…and past a spent pool it simply goes on again from the same shuffle", after.every((i) => T.pool.includes(i)));
+	// Free play from the theme, with a deck, through the race rules: no word twice until the pool is spent.
+	const poolDeck = () => {
+		let seen = new Set();
+		return { seen: () => new Set(seen), mark(i, fresh, pool) { if (fresh) { if (pool) for (const x of pool) seen.delete(x); else seen = new Set(); } seen.add(i); }, get size() { return seen.size; } };
+	};
+	const deck = poolDeck();
+	const themed = new Date(0);
+	const t0 = weekTheme(today(themed));
+	const rules = R.race({ host: () => "me", now: () => 0, random: rngFrom(5), deck });
+	rules.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 3, match: 0 });
+	check("the setup can choose the week's theme, and says what it is", rules.apply({ action: { themed: true }, by: "me" }) === undefined && rules.view({ seat: "me" }).themed === true && rules.view({ seat: "me" }).weekTheme === t0.name);
+	check("only the host sets it, and only a boolean", typeof rules.apply({ action: { themed: true }, by: "you" }) === "string" && typeof rules.apply({ action: { themed: "yes" }, by: "me" }) === "string");
+	const dealt = [];
+	for (let k = 0; k < t0.pool.length; k++) {
+		if (k) rules.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 3, match: k });
+		rules.apply({ action: { start: "new" }, by: "me" });
+		dealt.push(rules.snapshot().answer);
+		if (k === 0) check("a themed race says its theme in the view", rules.view({ seat: "me" }).theme === t0.name);
+	}
+	check(`free play from the theme deals all ${t0.pool.length} words of the pool, none twice`, new Set(dealt).size === t0.pool.length && dealt.every((i) => t0.pool.includes(i)), `${new Set(dealt).size} distinct of ${dealt.length}`);
+	rules.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 3, match: 99 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	const again = rules.snapshot().answer;
+	check("the spent pool starts over, never with the word just played, and forgets only the pool", t0.pool.includes(again) && again !== dealt.at(-1));
+	// The daily in a themed week comes from the theme; free play "any word" is unchanged.
+	const dr = R.race({ host: () => "me", now: () => 0, deck: poolDeck() });
+	dr.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 4, match: 0 });
+	dr.apply({ action: { start: "daily" }, by: "me" });
+	check("TODAY'S WORD is the themed daily, and its view says the theme", dr.snapshot().answer === dailyWord(today(new Date(0))).index && dr.view({ seat: "me" }).theme === t0.name);
+	// Without the themes data the game is as before.
+	const savedThemes = globalThis.fiveLettersThemes;
+	delete globalThis.fiveLettersThemes;
+	new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
+	const bare = globalThis.fiveLettersRules;
+	globalThis.fiveLettersRules = keep;
+	globalThis.fiveLettersThemes = savedThemes;
+	check("with no themes data there are no themed weeks and the daily is the plain daily", bare.THEMES.length === 0 && bare.weekTheme("2026-06-01") === null && bare.dailyWord("2026-06-01").index === bare.dailyIndex("2026-06-01") && bare.dailyWord("2026-06-01").theme === null);
+	const br = bare.race({ host: () => "me", now: () => 0 });
+	br.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 1, match: 0 });
+	check("…and the themed choice is refused", typeof br.apply({ action: { themed: true }, by: "me" }) === "string" && br.view({ seat: "me" }).weekTheme === null);
+}
+
+console.log("\nthe ghost (your usual)");
+{
+	const { usualOf, bookFrom, bookAdd } = R;
+	check("no history, no ghost", usualOf(bookFrom(null), {}) === null && usualOf(null, null) === null);
+	let b = bookFrom(null);
+	b = bookAdd(b, { race: "a", word: ANSWERS[1], solved: true, n: 3, at: 1 });
+	b = bookAdd(b, { race: "b", word: ANSWERS[2], solved: true, n: 4, at: 2 });
+	b = bookAdd(b, { race: "c", word: ANSWERS[3], solved: true, n: 4, at: 3 });
+	b = bookAdd(b, { race: "d", word: ANSWERS[4], solved: false, n: 6, at: 4 });
+	const u = usualOf(JSON.parse(JSON.stringify(b)), { fastest: 41_000 });
+	check("your usual is your average guesses over the games you won (3.7), and your best time", u.games === 3 && u.avg === 3.7 && u.ms === 41_000, JSON.stringify(u));
+	check("without a best time, just the guesses", usualOf(b, {}).ms === null);
 }
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");

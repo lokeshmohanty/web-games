@@ -172,20 +172,80 @@
 		return o[((n % o.length) + o.length) % o.length];
 	}
 
+	// ------------------------------------------------------------ themed weeks
+	//
+	// five-letters-themes.js (generated from WordNet's lexicographer files,
+	// tools/build-meanings.mjs) groups the answers into themes. Every week
+	// (Monday to Sunday, counted from 1970-01-05, so no year edge) has one
+	// theme: the themes take the weeks in a fixed shuffle that is drawn
+	// again after each round, so each comes once a round. A week's daily
+	// word is the next in that theme's own fixed shuffle (seven a visit, a
+	// day each), so none comes back until the theme's pool is spent. All of
+	// it is arithmetic on the date and the shipped data: the same on every
+	// phone for a date. No themes data (the file did not load), no themed
+	// weeks: the daily is dailyIndex's, as before.
+	const MIN_THEME = 40;
+	const THEMES = (() => {
+		const list = globalThis.fiveLettersThemes?.list;
+		if (!Array.isArray(list)) return [];
+		const at = new Map(ANSWERS.map((w, i) => [w, i]));
+		return list
+			.map((t) => ({ id: String(t.id), name: String(t.name), pool: String(t.words ?? "").split(" ").map((w) => at.get(w)).filter((i) => i != null) }))
+			.filter((t) => t.pool.length >= MIN_THEME);
+	})();
+	/** A shuffled copy of `list`, fixed by `key`. */
+	function shuffled(list, key) {
+		const rng = rngFrom(hashString(key));
+		const o = list.slice();
+		for (let i = o.length - 1; i > 0; i--) {
+			const j = Math.floor(rng() * (i + 1));
+			[o[i], o[j]] = [o[j], o[i]];
+		}
+		return o;
+	}
+	/** The week of `date` ("YYYY-MM-DD", Monday first) as { week (counted from 1970-01-05), weekday (0 Monday … 6) }. */
+	function weekOf(date) {
+		const [y, m, d] = date.split("-").map(Number);
+		const n = Math.round(Date.UTC(y, m - 1, d) / 86_400_000) - 4;
+		return { week: Math.floor(n / 7), weekday: ((n % 7) + 7) % 7 };
+	}
+	const mod = (a, n) => ((a % n) + n) % n;
+	/** The week's theme { id, name, pool }, the same for everyone that week; null with no themes. */
+	function weekTheme(date) {
+		if (!THEMES.length) return null;
+		const { week } = weekOf(date);
+		const T = THEMES.length;
+		const round = Math.floor(week / T);
+		const order = shuffled(THEMES.map((_, i) => i), `five-letters:weeks:${LIST_ID}:${T}:${round}`);
+		return THEMES[order[mod(week, T)]];
+	}
+	const poolOrder = new Map();
+	/** The word for `date`: { index, theme } — the week's theme's next word — or, with no themes, { index: dailyIndex(date), theme: null }. */
+	function dailyWord(date) {
+		const t = weekTheme(date);
+		if (!t) return { index: dailyIndex(date), theme: null };
+		if (!poolOrder.has(t.id)) poolOrder.set(t.id, shuffled(t.pool, `five-letters:theme:${LIST_ID}:${t.id}`));
+		const order = poolOrder.get(t.id);
+		const { week, weekday } = weekOf(date);
+		const round = Math.floor(week / THEMES.length);
+		return { index: order[mod(round * 7 + weekday, order.length)], theme: t };
+	}
+
 	/**
 	 * A new word for a run's `seed` and `match`, as an index into ANSWERS,
 	 * from those `seen` (a Set of indices) does not hold. `last`: the word
 	 * just played, never dealt again at once even when the deck starts over.
+	 * `pool`: draw only from these indices (a theme's); spent, only that pool starts over.
 	 * Returns { index, fresh } — `fresh`: the deck was spent and started again.
 	 */
-	function drawNew(key, seen, last = -1) {
+	function drawNew(key, seen, last = -1, pool = null) {
 		const rng = rngFrom(hashString(key));
-		let open = [];
-		for (let i = 0; i < ANSWERS.length; i++) if (!seen.has(i)) open.push(i);
+		const all = pool ?? Array.from(ANSWERS, (_, i) => i);
+		let open = all.filter((i) => !seen.has(i));
 		let fresh = false;
 		if (!open.length) {
 			fresh = true;
-			open = Array.from(ANSWERS, (_, i) => i).filter((i) => i !== last);
+			open = all.filter((i) => i !== last);
 		}
 		return { index: open[Math.floor(rng() * open.length)], fresh };
 	}
@@ -430,6 +490,7 @@
 			strict: o?.strict === true,
 			word: o?.word === "daily" ? "daily" : "new",
 			timer: TIMERS.includes(o?.timer) ? o.timer : 60,
+			themed: o?.themed === true && THEMES.length > 0, // free play from this week's theme
 		});
 		/** The bots' level: the platform's picker (Easy / Medium / Hard) on LEVELS' own names, one for the race. */
 		const levelOf = (l) => (l === "easy" ? "easy" : l === "hard" ? "sharp" : "normal");
@@ -470,19 +531,26 @@
 			const daily = how === "daily";
 			let index;
 			let fresh = false;
+			let pool = null;
+			let theme = null;
 			if (daily) {
-				index = dailyIndex(date);
+				({ index, theme } = dailyWord(date));
 				s.playedDaily = date;
 			} else {
 				const key = s.seed != null ? seedKey(s.seed, s.match + 1) : `five-letters:random:${(random() * 2 ** 32) >>> 0}`;
 				const { own, all } = seenBy();
+				// Themed: from this week's theme alone (its pool starts over when every word in it has been dealt).
+				if (s.themed) {
+					theme = weekTheme(date);
+					pool = theme?.pool ?? null;
+				}
 				// Words none of the table has been dealt; when there are none, words the host has not.
-				({ index, fresh } = drawNew(key, all, s.answer ?? -1));
-				if (fresh) ({ index, fresh } = drawNew(key, own, s.answer ?? -1));
+				({ index, fresh } = drawNew(key, all, s.answer ?? -1, pool));
+				if (fresh) ({ index, fresh } = drawNew(key, own, s.answer ?? -1, pool));
 			}
 			// Dealt: not dealt again on the host's device, nor (as far as the host knows) on anyone's.
 			try {
-				deck?.mark(index, fresh);
+				deck?.mark(index, fresh, pool);
 			} catch {}
 			for (const id of Object.keys(s.decks ?? {})) {
 				const d = deckFrom(s.decks[id]);
@@ -495,6 +563,7 @@
 				race: `${((random() * 2 ** 32) >>> 0).toString(36)}${((random() * 2 ** 32) >>> 0).toString(36)}`,
 				phase: "play",
 				daily: daily ? date : null,
+				raceTheme: theme?.name ?? null,
 				answer: index,
 				rows: Object.fromEntries(s.players.map((id) => [id, []])),
 				rowAt: Object.fromEntries(s.players.map((id) => [id, 0])),
@@ -543,7 +612,7 @@
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer }) : last();
+					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer, themed: prev.themed }) : last();
 				} catch {}
 				const o = optsOf(saved);
 				s = {
@@ -552,6 +621,8 @@
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					strict: o.strict,
+					themed: o.themed,
+					raceTheme: null, // the theme name of the race dealt, or null
 					timer: o.timer, // seconds a guess (TIMERS); in force only with others
 					level: levelOf(opts?.botLevel), // the bots' (LEVELS), from the platform's picker
 					next: null, // the next game's choices, picked at the end
@@ -584,10 +655,12 @@
 					s.decks[by] = { id: d.id, bits: d.bits };
 					return;
 				}
-				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a)) {
+				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a || "themed" in a)) {
 					if (by !== host()) return "only the host sets up";
 					if ("strict" in a && typeof a.strict !== "boolean") return "no such setting";
 					if ("timer" in a && !TIMERS.includes(a.timer)) return "no such timer";
+					if ("themed" in a && (typeof a.themed !== "boolean" || (a.themed && !THEMES.length))) return "no such setting";
+					if ("themed" in a) s.themed = a.themed;
 					if ("strict" in a) s.strict = a.strict;
 					if ("timer" in a) s.timer = a.timer;
 					return;
@@ -653,6 +726,9 @@
 					race: s.race,
 					phase: s.phase,
 					strict: s.strict,
+					themed: s.themed,
+					weekTheme: weekTheme(today_())?.name ?? null,
+					theme: s.raceTheme ?? null,
 					timer: (s.seated ?? s.players.length) > 1 ? s.timer : 0,
 					level: s.level,
 					bots: s.bots.length,
@@ -707,6 +783,7 @@
 				};
 				const details = [{ label: "The word", value: W }];
 				if (s.daily) details.push({ label: "Today's word", value: s.daily });
+				if (s.raceTheme) details.push({ label: "Theme", value: `${s.raceTheme} week` });
 				if (s.strict) details.push({ label: "Rule", value: "use your hints" });
 				for (const id of ranking.flat()) if (details.length < 8) details.push({ label: (s.names?.[id] || "Player").slice(0, 32), value: line(id) });
 				const seated = s.seated ?? s.players.length;
@@ -759,16 +836,17 @@
 			 * at the end ("Next game: … · CHANGE"); `dailyPlayed`: today's word
 			 * was dealt in this run already, so it is not offered again today.
 			 */
-			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer }), dailyPlayed: s.playedDaily === today_() }),
+			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, themed: s.themed }), weekTheme: weekTheme(today_())?.name ?? null, dailyPlayed: s.playedDaily === today_() }),
 			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules). */
-			setNext({ strict, word: w, timer } = {}) {
+			setNext({ strict, word: w, timer, themed } = {}) {
 				if (s.phase !== "over") return "only once the game is over";
 				if (strict != null && typeof strict !== "boolean") return "no such setting";
 				if (w != null && !WORDS.includes(w)) return "today's word or a new one";
 				if (w === "daily" && s.playedDaily === today_()) return "today's word was played already";
 				if (timer != null && !TIMERS.includes(timer)) return "no such timer";
-				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer });
-				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}) });
+				if (themed != null && typeof themed !== "boolean") return "no such setting";
+				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, themed: s.themed });
+				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}), ...(themed != null ? { themed } : {}) });
 			},
 		};
 	}
@@ -808,9 +886,23 @@
 		return b;
 	}
 
+	/**
+	 * The "ghost" of a player who plays the daily alone: what is usual for
+	 * them, from their own book (the histogram) and best time — { games, avg
+	 * (guesses a win, one decimal), ms (their fastest) }, or null with no win
+	 * on record.
+	 */
+	function usualOf(book, best) {
+		const b = bookFrom(book);
+		const games = b.hist.reduce((a, n) => a + n, 0);
+		if (!games) return null;
+		const sum = b.hist.reduce((a, n, k) => a + n * (k + 1), 0);
+		return { games, avg: Math.round((sum / games) * 10) / 10, ms: Number.isFinite(best?.fastest) && best.fastest > 0 ? best.fastest : null };
+	}
+
 	globalThis.fiveLettersRules = {
 		ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, LEN, ROWS, LEVELS, LEVEL_IDS, BOTS_A_POLL, PROBES, AGAINST, TAKEOVER_MAX_MS, TIMERS, TIMER_GRACE_MS, HURRY,
 		marksOf, codesOf, patternOf, patternText, isWord, strictMiss, rngFrom, hashString, today, clock,
-		bookFrom, bookEntry, bookAdd, dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
+		bookFrom, bookEntry, bookAdd, usualOf, THEMES, weekOf, weekTheme, dailyWord, dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
 	};
 })();
