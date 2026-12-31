@@ -298,6 +298,19 @@
 	 * board, one player. People sharing one phone can only take turns.
 	 */
 	const MODES = ["turns", "race"];
+	/**
+	 * The challenges (shared/modes.js), a second pick beside turns / race:
+	 * normal; zen, one person and no bots, no clock and no failing (it is solved
+	 * on the target stack and never "failed"); sprint, a stack of SPRINT_TARGET
+	 * in one minute, alone or at a table. A day's chips are always normal.
+	 * Named `twist` here because `mode` already means turns / race, and `facts.mode`
+	 * is the challenge (`facts.how` says alone, race or turns).
+	 */
+	const TWISTS = ["normal", "zen", "sprint"];
+	const SPRINT_LENGTH = "1";
+	const SPRINT_TARGET = 6;
+	/** shared/modes.js, loaded ahead of this file by the page (and by the tests). */
+	const arcadeModes = () => globalThis.arcadeModes;
 	/** The target stack: the first to build one wins at once. 0: none, the score decides. */
 	const TARGETS = [8, 9, 10, 11, 0];
 	const DEFAULTS = { size: 4, length: "3", target: 9, mode: "turns" };
@@ -329,12 +342,18 @@
 	const lengthLabel = (id) => (lengthId(id) === "none" ? "no limit" : `${id} min`);
 	const targetLabel = (t) => (t ? `stack of ${t}` : "no target");
 	const modeLabel = (m) => (m === "race" ? "race" : m === "alone" ? "alone" : "turns");
-	const settingsOf = (x) => ({
-		size: SIZES.includes(x?.size) ? x.size : DEFAULTS.size,
-		length: LENGTH_IDS.includes(lengthId(x?.length)) ? lengthId(x.length) : DEFAULTS.length,
-		target: TARGETS.includes(x?.target) ? x.target : DEFAULTS.target,
-		mode: MODES.includes(x?.mode) ? x.mode : DEFAULTS.mode,
-	});
+	// A challenge runs on its own length and target (`picked` keeps the host's, which the next game starts from).
+	const settingsOf = (x) => {
+		const length = x?.picked?.length ?? x?.length;
+		const target = x?.picked?.target ?? x?.target;
+		return {
+			size: SIZES.includes(x?.size) ? x.size : DEFAULTS.size,
+			length: LENGTH_IDS.includes(lengthId(length)) ? lengthId(length) : DEFAULTS.length,
+			target: TARGETS.includes(target) ? target : DEFAULTS.target,
+			mode: MODES.includes(x?.mode) ? x.mode : DEFAULTS.mode,
+			twist: TWISTS.includes(x?.twist) ? x.twist : "normal",
+		};
+	};
 	/** Kept settings a card's tap can go straight in on (a mode is optional: settings kept before modes had none). */
 	const validSettings = (x) =>
 		!!x && SIZES.includes(x.size) && LENGTH_IDS.includes(lengthId(x.length)) && TARGETS.includes(x.target) && (x.mode == null || MODES.includes(x.mode));
@@ -429,6 +448,13 @@
 		}
 
 		function deal(how) {
+			// The challenge this game runs in: a day's chips are normal; zen only for one person alone.
+			if (s.picked) Object.assign(s, s.picked);
+			const run = arcadeModes().modeFor(s.twist, { daily: how === "daily", seats: s.seated === 1 && !s.locals.length ? 1 : 2, offered: TWISTS });
+			s.picked = run === "normal" ? null : { length: s.length, target: s.target };
+			s.run = run;
+			if (run === "zen") s.length = "none";
+			if (run === "sprint") Object.assign(s, { length: SPRINT_LENGTH, target: SPRINT_TARGET });
 			const date = today(new Date(now()));
 			s.daily = how === "daily" ? date : null;
 			s.seed = how === "daily" ? dailySeed(date, s.size) : hashString(`stack-up:${s.baseSeed}:${s.match}:${(random() * 2 ** 32) >>> 0}`);
@@ -511,6 +537,8 @@
 			// Kept before modes: a race, or alone.
 			s.how ??= (s.seated ?? s.players.length) === 1 ? "alone" : "race";
 			s.mode ??= DEFAULTS.mode;
+			s.twist ??= "normal";
+			s.run ??= "normal";
 			s.locals ??= [];
 			s.botLevel = botLevelOf(s.botLevel); // kept before bot levels: medium
 		}
@@ -651,7 +679,9 @@
 					if ("length" in x && !LENGTH_IDS.includes(x.length)) return "no such length";
 					if ("target" in x && !TARGETS.includes(x.target)) return "no such target";
 					if ("mode" in x && !MODES.includes(x.mode)) return "no such mode";
-					for (const k of ["size", "length", "target", "mode"]) if (k in x) s[k] = x[k];
+					if ("twist" in x && !TWISTS.includes(x.twist)) return "no such challenge";
+					if (x.twist === "zen" && (s.seated > 1 || s.locals.length)) return "zen is for one player";
+					for (const k of ["size", "length", "target", "mode", "twist"]) if (k in x) s[k] = x[k];
 					return;
 				}
 				if (a.start) {
@@ -743,6 +773,9 @@
 					length: s.length,
 					target: s.target,
 					mode: s.mode,
+					twist: s.twist ?? "normal", // the host's pick
+					run: s.run ?? "normal", // what this game runs in
+					picked: s.picked ?? null, // the length and target picked, while a challenge sets its own
 					how: s.how,
 					daily: s.daily,
 					seed: s.seed,
@@ -820,7 +853,8 @@
 				// No `dailyDate` and no board object: Stack Up has no public daily board. `facts.board` is
 				// the size's label here (a string, which game.json's achievements read), not the
 				// per-seat result object the dailies of Sudoku, Defuse and the others carry.
-				const facts = { board: `${s.size}×${s.size} board`, mode: s.how, race: lengthLabel(s.length), target: s.target, daily: !!s.daily, end: s.end };
+				// `how` is alone, race or turns; `mode` appears only for a challenge (zen, sprint).
+				const facts = { board: `${s.size}×${s.size} board`, how: s.how, ...arcadeModes().modeFacts(s.run), race: lengthLabel(s.length), target: s.target, daily: !!s.daily, end: s.end };
 				const seatFacts = Object.fromEntries(
 					ids.map((id) => {
 						const p = s.progress[id] ?? {};
@@ -829,6 +863,7 @@
 				);
 				const details = [
 					...(s.how === "alone" ? [] : [{ label: "Mode", value: s.how === "turns" ? "Turns" : "Race" }]),
+					...(s.run && s.run !== "normal" ? [{ label: "Challenge", value: s.run === "zen" ? "Zen" : "Sprint" }] : []),
 					{ label: "Board", value: `${s.size}×${s.size}` },
 					{ label: "Length", value: lengthLabel(s.length) },
 					{ label: "Target", value: targetLabel(s.target) },
@@ -842,7 +877,8 @@
 					// `solved`: the target stack, built (true) or the time / space ran out first
 					// (false). With no target the score decides, so there is nothing to solve, and a
 					// player who left ended nothing: neither carries `solved`.
-					const solved = s.winner ? true : s.target && (s.end === "time" || s.end === "stuck" || s.end === "called") ? false : null;
+					// Zen never fails: `solved` is there only once the target is built.
+					const solved = s.winner ? true : s.run === "zen" ? null : s.target && (s.end === "time" || s.end === "stuck" || s.end === "called") ? false : null;
 					return { kind: "coop", ranking: [[id]], scores, title, ...(solved != null ? { solved } : {}), facts, seatFacts, details };
 				}
 				return { kind: "ffa", ranking, scores, facts, seatFacts, details };
@@ -891,9 +927,11 @@
 				if ("length" in change && !LENGTH_IDS.includes(change.length)) return "no such length";
 				if ("target" in change && !TARGETS.includes(change.target)) return "no such target";
 				if ("mode" in change && !MODES.includes(change.mode)) return "no such mode";
+				if ("twist" in change && !TWISTS.includes(change.twist)) return "no such challenge";
+				if (change.twist === "zen" && (s.seated > 1 || s.locals.length)) return "zen is for one player";
 				if ("daily" in change && typeof change.daily !== "boolean") return "daily is yes or no";
 				const next = { daily: false, ...settingsOf(s), ...(s.next ?? {}) };
-				for (const k of ["size", "length", "target", "mode", "daily"]) if (k in change) next[k] = change[k];
+				for (const k of ["size", "length", "target", "mode", "twist", "daily"]) if (k in change) next[k] = change[k];
 				s.next = next;
 			},
 
@@ -912,7 +950,7 @@
 	}
 
 	globalThis.stackUpRules = {
-		DIRS, SIZES, LENGTHS, LENGTH_IDS, MODES, TARGETS, DEFAULTS, BOT_MS, BOT_LEVELS, BOT, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
+		DIRS, SIZES, LENGTHS, LENGTH_IDS, MODES, TWISTS, SPRINT_LENGTH, SPRINT_TARGET, TARGETS, DEFAULTS, BOT_MS, BOT_LEVELS, BOT, HURRY_BUDGET_MS, HURRY_CAP_MS, QUIET_MAX_MS, GRACE_MS, TWO,
 		rngFrom, hashString, lines, slide, canMove, tallest, pointsFor, spawnFor, newGame, play, legalMoves,
 		evaluate, chooseMove, quickMove, today, dailySeed, clock, standings, lengthLabel, targetLabel, modeLabel, lengthId, settingsOf, validSettings, remap, race,
 	};

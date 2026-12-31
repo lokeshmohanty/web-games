@@ -35,6 +35,20 @@
 	 */
 	const ON_HIT = ["penalty", "out"];
 	const PENALTY_MS = 15_000;
+
+	/**
+	 * Modes (shared/modes.js): zen is a field with no clock and no failing
+	 * (a hit is counted, never punished; alone only); sprint is the Small
+	 * field in SPRINT_MS. Hard is not offered: "you're out" is Defuse's own.
+	 * A daily is always normal. GRACE: how far a phone's clock may differ
+	 * from the host's before a timeout is refused.
+	 */
+	const MODES = ["normal", "zen", "sprint"];
+	const SPRINT_MS = 90_000;
+	const SPRINT_SIZE = "small";
+	const GRACE = 3000;
+	/** shared/modes.js, loaded ahead of this file by the page (and by the tests). */
+	const arcadeModes = () => globalThis.arcadeModes;
 	/** The most a takeover adds to the race's clock for the time since the heir's copy was taken. */
 	const TAKEOVER_MAX_MS = 10 * 60_000;
 
@@ -553,12 +567,19 @@
 			size: SIZES[o?.size] ? o.size : "small",
 			onHit: ON_HIT.includes(o?.onHit) ? o.onHit : "penalty",
 			field: o?.field === "daily" ? "daily" : "new",
+			mode: MODES.includes(o?.mode) ? o.mode : "normal",
 		});
+		/** The host's choices as they stand (size is the pick: a sprint plays Small without losing it). */
+		const picked = () => ({ size: s.sizePick ?? s.size, onHit: s.onHit, mode: s.pick });
 
 		/** Deal the field: "daily" (today's, at this size) or "new" (from the run's seed). */
 		function start(how) {
 			const date = today(new Date(now()));
 			const daily = how === "daily";
+			const mode = arcadeModes().modeFor(s.pick, { daily, seats: s.players.length, offered: MODES });
+			s.sizePick = s.sizePick ?? s.size;
+			s.size = mode === "sprint" ? SPRINT_SIZE : s.sizePick;
+			s.mode = mode;
 			const f = daily ? dailyField(date, s.size)
 				: s.seed != null ? deal(s.size, seedKey(s.seed, s.match + 1, s.size))
 				: deal(s.size, `defuse:random:${(random() * 2 ** 32) >>> 0}:${s.size}`);
@@ -620,7 +641,7 @@
 			if (f.mines[cell]) {
 				b.known[cell] = 1;
 				s.hits[id] = (s.hits[id] ?? 0) + 1;
-				if (s.onHit === "out") s.out = { ...s.out, [id]: true };
+				if (s.onHit === "out" && s.mode !== "zen") s.out = { ...s.out, [id]: true };
 				return { level, hit: true };
 			}
 			const opened = flood(f, b.open, cell).length;
@@ -641,7 +662,7 @@
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { size: prev.size, onHit: prev.onHit, field: "new" }) : last();
+					saved = prev ? (prev.next ?? { ...picked(), field: "new" }) : last();
 				} catch {}
 				const o = optsOf(saved);
 				s = {
@@ -649,7 +670,10 @@
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					size: o.size,
+					sizePick: o.size, // the host's pick of a size (a sprint plays Small whatever it is)
 					onHit: o.onHit,
+					pick: o.mode === "zen" && seats.length > 1 ? "normal" : o.mode, // the host's pick of a mode
+					mode: "normal", // the mode this match runs in (a daily is always normal)
 					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					next: null, // the next game's choices, picked at the end
 					start: null,
@@ -676,11 +700,16 @@
 
 			apply({ action, by }) {
 				const a = action ?? {};
-				if (s.phase === "setup" && !a.start && ("size" in a || "onHit" in a)) {
+				if (s.phase === "setup" && !a.start && ("size" in a || "onHit" in a || "mode" in a)) {
 					if (by !== host()) return "only the host sets up";
 					if ("size" in a) {
 						if (!SIZES[a.size]) return "no such size";
-						s.size = a.size;
+						s.size = s.sizePick = a.size;
+					}
+					if ("mode" in a) {
+						if (!MODES.includes(a.mode)) return "no such mode";
+						if (a.mode === "zen" && s.players.length > 1) return "zen is for one player";
+						s.pick = a.mode;
 					}
 					if ("onHit" in a) {
 						if (!ON_HIT.includes(a.onHit)) return "no such setting";
@@ -693,6 +722,14 @@
 					if (s.phase !== "setup") return "a race is on";
 					if (a.start !== "daily" && a.start !== "new") return "deal today's field or a new one";
 					start(a.start);
+					return;
+				}
+				if (a.timeout != null) {
+					// A phone's clock ran out: the host's own clock must agree (give or take a moment).
+					if (s.phase !== "play" || a.timeout !== s.match) return;
+					if (s.mode !== "sprint") return "no clock";
+					if (now() - s.startedAt < SPRINT_MS - GRACE) return "not yet";
+					s.phase = "over";
 					return;
 				}
 				if (a.progress) {
@@ -708,7 +745,12 @@
 						s.progress[by] = c;
 					}
 					s.hits[by] = Math.max(s.hits[by] ?? 0, Math.max(0, hits | 0));
-					if (s.onHit === "out" && s.hits[by] > 0) {
+					// A sprint finished past its limit is a timeout, not a win.
+					if (s.mode === "sprint" && ms != null && ms > SPRINT_MS + GRACE) {
+						s.phase = "over";
+						return;
+					}
+					if (s.onHit === "out" && s.mode !== "zen" && s.hits[by] > 0) {
 						s.out = { ...s.out, [by]: true };
 						if (allOut()) s.phase = "over";
 						return;
@@ -724,6 +766,10 @@
 					if (!s.bots.includes(by)) return "not a bot";
 					if (s.phase !== "play") return;
 					const t = now();
+					if (s.mode === "sprint" && t - s.startedAt >= SPRINT_MS) {
+						s.phase = "over";
+						return;
+					}
 					for (const id of s.bots) {
 						if (gone(id) || !(s.due[id] <= t)) continue;
 						const { level, hit } = botMove(id, t);
@@ -751,6 +797,10 @@
 				phase: s.phase,
 				size: s.size,
 				onHit: s.onHit,
+				pick: s.pick ?? "normal",
+				sizePick: s.sizePick ?? s.size,
+				mode: s.phase === "setup" ? s.pick ?? "normal" : s.mode ?? "normal",
+				limit: s.mode === "sprint" && s.phase !== "setup" ? SPRINT_MS : null,
 				daily: s.daily,
 				field: s.field,
 				toClear: s.toClear,
@@ -783,22 +833,30 @@
 				const ranking = standings(s.players, s.progress, s.at, s.winner, outOrLeft());
 				// What game.json's achievements and records read (the arcade's docs/platform.md).
 				// `daily` stays a boolean for the achievements; `dailyDate` is the date, for a daily board.
-				const facts = { size: s.size, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), onHit: s.onHit };
+				// A modifier adds `facts.mode`; normal play adds nothing. Zen keeps no
+				// time and never fails: `cleared` and `solved` are there only once it is cleared.
+				const zen = s.mode === "zen";
+				const facts = { size: s.size, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), onHit: s.onHit, ...arcadeModes().modeFacts(s.mode) };
 				const seatFacts = Object.fromEntries(
-					s.players.map((id) => [id, { cleared: id === s.winner, hits: s.hits[id] ?? 0, ...(s.out[id] ? { out: true } : {}), ...(s.left?.[id] ? { left: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}) }]),
+					s.players.map((id) => [id, { ...(zen && id !== s.winner ? {} : { cleared: id === s.winner }), hits: s.hits[id] ?? 0, ...(s.out[id] ? { out: true } : {}), ...(s.left?.[id] ? { left: true } : {}), ...(s.times[id] != null && !zen ? { ms: s.times[id] } : {}) }]),
 				);
 				const pct = (id) => (s.toClear ? Math.round(((s.progress[id] ?? 0) / s.toClear) * 100) : 0);
 				const details = [{ label: "Field", value: `${SIZES[s.size].label} · ${s.field.cols}×${s.field.rows} · ${SIZES[s.size].mines} charges` }];
 				if (s.daily) details.push({ label: "Today's field", value: s.daily });
-				details.push({ label: "On a hit", value: s.onHit === "out" ? "you're out" : "+15 s" });
-				if (s.winner && s.times[s.winner] != null) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
+				if (s.mode !== "normal") details.push({ label: "Mode", value: s.mode });
+				details.push({ label: "On a hit", value: zen ? "counted" : s.onHit === "out" ? "you're out" : "+15 s" });
+				if (s.winner && s.times[s.winner] != null && !zen) details.push({ label: "Winning time", value: clock(s.times[s.winner]) });
 				if (s.players.length === 1) {
 					const id = s.players[0];
 					const ms = s.times[id];
 					if (s.daily) facts.board = { ...seatFacts[id] };
-					return { kind: "coop", solved: ms != null, ranking, facts, seatFacts, details, ...(ms != null ? { title: `DEFUSED IN ${clock(ms)}` } : { title: "BOOM" }) };
+					const solved = ms != null;
+					const title = zen ? (solved ? { title: "DEFUSED" } : {}) : solved ? { title: `DEFUSED IN ${clock(ms)}` } : s.mode === "sprint" && !s.out[id] ? { title: "TIME'S UP" } : { title: "BOOM" };
+					return { kind: "coop", ...(zen && !solved ? {} : { solved }), ranking, facts, seatFacts, details, ...title };
 				}
-				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY DEFUSED IT" }) };
+				// A sprint that ran out with no winner: one slot holding everybody, so nobody wins (scores stay informational).
+				const none = s.mode === "sprint" && !s.winner;
+				return { kind: "ffa", ranking: none ? [[...s.players]] : ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY DEFUSED IT" }) };
 			},
 
 			// Clocks differ between phones, so the heir gets durations: the race's
@@ -813,6 +871,8 @@
 				delete s.elapsed;
 				delete s.takenAt;
 				s.left ??= {};
+				s.pick ??= "normal"; // a snapshot from before modes
+				s.mode ??= "normal";
 				// The bots start their next probe afresh, as a new host's would.
 				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, nextDue(t, 1)])) : {};
 			},
@@ -829,21 +889,23 @@
 			},
 
 			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
-			nextGame: () => optsOf(s.next ?? { size: s.size, onHit: s.onHit, field: "new" }),
+			nextGame: () => optsOf(s.next ?? { ...picked(), field: "new" }),
 			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules); PLAY AGAIN deals with them. */
-			setNext({ size, onHit, field } = {}) {
+			setNext({ size, onHit, field, mode } = {}) {
 				if (s.phase !== "over") return "only once the game is over";
 				if (size != null && !SIZES[size]) return "no such size";
 				if (onHit != null && !ON_HIT.includes(onHit)) return "no such setting";
 				if (field != null && field !== "daily" && field !== "new") return "today's field or a new one";
-				const n = optsOf(s.next ?? { size: s.size, onHit: s.onHit, field: "new" });
-				s.next = optsOf({ ...n, ...(size != null ? { size } : {}), ...(onHit != null ? { onHit } : {}), ...(field != null ? { field } : {}) });
+				if (mode != null && !MODES.includes(mode)) return "no such mode";
+				if (mode === "zen" && s.players.length > 1) return "zen is for one player";
+				const n = optsOf(s.next ?? { ...picked(), field: "new" });
+				s.next = optsOf({ ...n, ...(size != null ? { size } : {}), ...(onHit != null ? { onHit } : {}), ...(field != null ? { field } : {}), ...(mode != null ? { mode } : {}) });
 			},
 		};
 	}
 
 	globalThis.defuseRules = {
-		SIZES, SIZE_IDS, ON_HIT, PENALTY_MS, ATTEMPTS, geometry, rngFrom, hashString, streamOf, makeField, fieldFrom, wireOf,
+		SIZES, SIZE_IDS, ON_HIT, PENALTY_MS, MODES, SPRINT_MS, SPRINT_SIZE, ATTEMPTS, geometry, rngFrom, hashString, streamOf, makeField, fieldFrom, wireOf,
 		flood, openingOf, toClearOf, probe, chord, deduce, solveFrom, deal, seedKey, dailyKey, dailyField, today, clock, standings, race,
 	};
 })();

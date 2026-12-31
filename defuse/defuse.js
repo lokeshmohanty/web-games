@@ -29,8 +29,9 @@ const { SIZES, SIZE_IDS, PENALTY_MS, fieldFrom, openingOf, probe, chord, today, 
 
 // The host's phone's last choices (size, on a hit) open a first game's setup.
 let storage = {};
-const rules = DR.race({ host: () => arcade.party?.host ?? null, last: () => ({ size: storage.size, onHit: storage.onHit }) });
+const rules = DR.race({ host: () => arcade.party?.host ?? null, last: () => ({ size: storage.size, onHit: storage.onHit, mode: storage.mode }) });
 arcade.managed(rules);
+const AM = arcadeModes;
 
 // ------------------------------------------------------------------ chrome
 
@@ -159,6 +160,7 @@ style.textContent = `
 		font: inherit; font-size: 0.85rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; }
 	.df-opt button small { font-size: 0.75rem; color: var(--ink-3, var(--ink-2)); }
 	.df-opt button.on { border-color: var(--accent); color: var(--accent); }
+	.df-opt button.locked { border-style: dashed; }
 	.df-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.df-go .neon-btn { min-height: 48px; width: 100%; }
 	.df-next { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 420px; font-size: 0.85rem; color: var(--ink-2); text-align: center; }
@@ -235,7 +237,7 @@ const CHARGE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect class="bod
 // `state` is this phone's view of the race; the panels this phone has
 // opened and tagged are its own (`board`).
 
-let state = { match: 0, phase: "setup", size: "small", onHit: "penalty", daily: null, field: null, toClear: 0, progress: {}, hits: {}, out: {}, times: {}, winner: null, players: [] };
+let state = { match: 0, phase: "setup", size: "small", onHit: "penalty", mode: "normal", pick: "normal", limit: null, daily: null, field: null, toClear: 0, progress: {}, hits: {}, out: {}, times: {}, winner: null, players: [] };
 
 const store = {
 	get: (key) => storage[key],
@@ -244,6 +246,7 @@ const store = {
 		arcade.send("store.set", { key, value });
 	},
 };
+let ladder = AM.readLadder(null); // solves per size on this phone, and what it has used (shared/modes.js)
 let best = {}; // size → ms
 let dailyDone = {}; // "date:size" → ms
 
@@ -266,6 +269,14 @@ const players = () => state.players;
 const playing = () => players().includes(me());
 const now = () => performance.now();
 const reduced = () => feel.reduced();
+// Zen: a hit is counted and nothing more; sprint: a countdown (the host's clock decides).
+const zenMode = () => state.mode === "zen";
+const sprintMode = () => state.mode === "sprint" && state.limit != null;
+const alone = () => players().length === 1;
+const outOnHit = () => state.onHit === "out" && !zenMode();
+const MODE_LABEL = { normal: "NORMAL", zen: "ZEN", sprint: "SPRINT" };
+const MODE_SMALL = { normal: "the clock runs", zen: "no clock, no losing", sprint: "Small, 90 s" };
+const sizeLabel = (id) => SIZES[id]?.label ?? id;
 
 // --------------------------------------------------------------- the board
 
@@ -282,6 +293,12 @@ function openBoard() {
 	mark = -1;
 	const f = fieldFrom(state.field);
 	const opening = openingOf(f);
+	// A size played or picked anywhere (solo or at a table, host or guest) is never locked afterwards.
+	const used = AM.markUsed(ladder, [state.size, state.sizePick].filter((z) => SIZES[z]));
+	if (used !== ladder) {
+		ladder = used;
+		store.set("ladder", ladder);
+	}
 	const saved = store.get("current");
 	const resume = saved?.key === boardKey() ? saved : null;
 	const away = resume ? Math.max(0, Date.now() - (resume.savedAt ?? Date.now())) : 0;
@@ -311,7 +328,17 @@ function openBoard() {
 const elapsed = () => (board ? board.doneMs ?? now() - board.startedAt : 0);
 const cleared = () => (board ? board.open.reduce((a, b) => a + b, 0) - board.opening : 0);
 const locked = () => !!board && board.lockUntil > now();
-const canAct = () => !!board && playing() && state.phase === "play" && board.doneMs == null && !board.out && !state.out?.[me()] && !locked();
+const canAct = () => !!board && playing() && state.phase === "play" && board.doneMs == null && !board.out && !board.timedOut && !state.out?.[me()] && !locked();
+
+/** A sprint's clock: out of time, this phone says so and the host, on its own clock, agrees (said again each second until it does). */
+function checkClock() {
+	if (!board || !sprintMode() || state.phase !== "play" || board.doneMs != null || board.out) return;
+	if (elapsed() < state.limit) return;
+	const first = !board.timedOut;
+	board.timedOut = true;
+	if (playing()) arcade.act({ timeout: state.match });
+	if (first) render();
+}
 
 /** Keep this race's board on the phone (see boardKey), on every probe and tag. */
 function save() {
@@ -368,7 +395,7 @@ function land(r, from) {
 		board.hits++;
 		blast(k);
 	}
-	if (r.hit.length) {
+	if (r.hit.length && !zenMode()) {
 		if (state.onHit === "out") board.out = true;
 		else board.lockUntil = Math.max(now(), board.lockUntil) + PENALTY_MS * r.hit.length;
 	}
@@ -450,6 +477,8 @@ function act(i, hold = false) {
 /** The host deals. `how`: "daily" or "new". */
 function startField(how) {
 	if (!isHost()) return;
+	// A solo player's size is the hardest open one at or below the pick (a sprint is Small anyway).
+	if (alone() && state.mode !== "sprint" && !sizeOpen(state.size)) arcade.act({ size: AM.clampTier(ladder, SIZE_IDS, state.size) });
 	arcade.act({ start: how });
 }
 
@@ -465,10 +494,12 @@ function onState() {
 	catchUp();
 	if (state.phase === "setup") board = null;
 	if (state.phase === "over") finish();
-	if (state.phase === "play" && arcade.isHost() && (storage.size !== state.size || storage.onHit !== state.onHit)) {
+	if (state.phase === "play" && arcade.isHost() && (storage.size !== (state.sizePick ?? state.size) || storage.onHit !== state.onHit || storage.mode !== state.pick)) {
 		// The choices played, remembered on the host's device for its next first game.
-		store.set("size", state.size);
+		// (A sprint plays Small whatever the pick: the pick is what is kept.)
+		store.set("size", state.sizePick ?? state.size);
 		store.set("onHit", state.onHit);
+		store.set("mode", state.pick);
 	}
 	if (state.match !== lastMatch) {
 		lastMatch = state.match;
@@ -493,7 +524,10 @@ function finish() {
 	if (store.get("current")) store.set("current", null);
 	const mine = state.times[self] ?? (board?.doneMs != null ? Math.round(board.doneMs) : null);
 	if (state.winner === self && mine != null) {
-		if (!(best[state.size] <= mine)) {
+		// Any solve, in any mode, counts towards the next size.
+		ladder = AM.recordSolve(ladder, state.size);
+		store.set("ladder", ladder);
+		if (state.mode === "normal" && !(best[state.size] <= mine)) {
 			best = { ...best, [state.size]: mine };
 			store.set("best", best);
 		}
@@ -527,10 +561,12 @@ function nextGame() {
 	}
 }
 function pickNext(change) {
+	if (change.size && !sizeOpen(change.size)) return;
 	if (rules.setNext(change) !== undefined) return;
 	const n = rules.nextGame();
 	store.set("size", n.size);
 	store.set("onHit", n.onHit);
+	store.set("mode", n.mode);
 	renderNext();
 }
 function renderNext() {
@@ -549,12 +585,17 @@ function renderNext() {
 		renderNext();
 	};
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${SIZES[n.size].label} · ${n.field === "daily" ? "today's field" : "new field"} · ${hitWords(n.onHit)}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, n.field === "daily"
+		? `${SIZES[n.size].label} · today's field (normal) · ${hitWords(n.onHit)}`
+		: `${n.mode === "sprint" ? "Small sprint" : SIZES[n.size].label}${n.mode === "zen" ? " · zen" : ""} · new field · ${n.mode === "zen" ? "no losing" : hitWords(n.onHit)}`));
 	const line = el("div", "df-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
 	nextEl.replaceChildren(line, ...optionRows(n, pickNext, true));
 }
+
+/** A size a solo player may pick: a ladder (shared/modes.js) opens each after three solves of the one before. A table may pick any. */
+const sizeOpen = (id) => !alone() || AM.isOpen(ladder, SIZE_IDS, id);
 
 /** The choices, as rows of buttons; `pick(change)` sends one. */
 function optionRows(o, pick, withField = false) {
@@ -564,26 +605,34 @@ function optionRows(o, pick, withField = false) {
 		group.style.setProperty("--n", String(n ?? list.length));
 		group.setAttribute("role", "group");
 		group.setAttribute("aria-label", label);
-		for (const [value, text, small] of list) {
-			const b = el("button", value === current ? "on" : "");
+		for (const [value, text, small, lock] of list) {
+			const b = el("button", (value === current && !lock ? "on" : "") + (lock ? " locked" : ""));
 			b.type = "button";
 			b.dataset[key] = value;
-			b.setAttribute("aria-pressed", String(value === current));
-			b.append(el("span", null, text));
-			if (small) b.append(el("small", null, small));
-			b.addEventListener("click", () => pick({ [key]: value }));
+			b.setAttribute("aria-pressed", String(value === current && !lock));
+			b.append(el("span", null, lock ? `🔒 ${text}` : text));
+			if (lock) {
+				b.append(el("small", "am-lock", AM.lockText(lock, sizeLabel)), AM.meter(lock.have, lock.need));
+				b.setAttribute("aria-disabled", "true");
+			} else if (small) b.append(el("small", null, small));
+			b.addEventListener("click", () => (lock ? arcade.toast(AM.lockText(lock, sizeLabel)) : pick({ [key]: value })));
 			group.append(b);
 		}
 		box.append(el("span", null, label), group);
 		return box;
 	};
+	const locks = alone() ? AM.status(ladder, SIZE_IDS) : null;
 	const sizes = SIZE_IDS.map((id) => {
 		const z = SIZES[id];
-		return [id, z.label.toUpperCase(), `${z.cols}×${z.rows} · ${z.mines}${best[id] ? ` · ${clock(best[id])}` : ""}`];
+		const lock = locks?.find((l) => l.tier === id);
+		return [id, z.label.toUpperCase(), `${z.cols}×${z.rows} · ${z.mines}${best[id] ? ` · ${clock(best[id])}` : ""}`, lock && !lock.open ? lock : null];
 	});
+	const modes = AM.offeredFor(["normal", "zen", "sprint"], players().length);
 	const rows = [
-		row("SIZE", "size", sizes, o.size),
-		row("ON A HIT", "onHit", [["penalty", "+15 S", "keep going"], ["out", "YOU'RE OUT", "one and done"]], o.onHit),
+		row("MODE", "mode", modes.map((id) => [id, MODE_LABEL[id], MODE_SMALL[id]]), o.mode ?? "normal"),
+		// A sprint is the Small field; zen has no hits to punish.
+		...(o.mode === "sprint" ? [] : [row("SIZE", "size", sizes, o.size)]),
+		...(o.mode === "zen" ? [] : [row("ON A HIT", "onHit", [["penalty", "+15 S", "keep going"], ["out", "YOU'RE OUT", "one and done"]], o.onHit)]),
 	];
 	if (withField) rows.push(row("FIELD", "field", [["new", "NEW FIELD"], ["daily", "TODAY'S FIELD"]], o.field));
 	return rows;
@@ -593,7 +642,7 @@ function optionRows(o, pick, withField = false) {
 
 let lastSetup = "";
 function renderSetup() {
-	const key = JSON.stringify([state.phase, state.size, state.onHit, isHost(), arcade.party?.host, players().length, best, dailyDone]);
+	const key = JSON.stringify([state.phase, state.size, state.onHit, state.mode, isHost(), arcade.party?.host, players().length, best, dailyDone, ladder]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	setupEl.replaceChildren();
@@ -602,16 +651,19 @@ function renderSetup() {
 	if (!isHost()) {
 		const host = nameOf(arcade.party?.host);
 		setupEl.append(el("div", "df-hint", `${host} is setting up. Everybody gets the same field, opened at the same spot. First to clear it wins.`));
-		setupEl.append(el("div", "df-hint", `${SIZES[state.size].label} · on a hit: ${hitWords(state.onHit)}`));
+		setupEl.append(el("div", "df-hint", `${state.mode === "sprint" ? "Small sprint" : SIZES[state.size].label}${state.mode === "zen" ? " · zen" : ` · on a hit: ${hitWords(state.onHit)}`}`));
 		return;
 	}
 	setupEl.append(el("div", "df-hint", players().length > 1
 		? "Everybody gets the same field, opened at the same spot. First to clear every safe panel wins."
 		: "Clear every safe panel. A number counts the charges touching it."));
-	setupEl.append(...optionRows(state, (change) => arcade.act(change)));
+	setupEl.append(...optionRows(state, (change) => {
+		if (change.mode) store.set("mode", change.mode);
+		arcade.act(change);
+	}));
 	const go = el("div", "df-go");
 	const key2 = `${today()}:${state.size}`;
-	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key2] ? `TODAY'S FIELD · DONE IN ${clock(dailyDone[key2])}` : "TODAY'S FIELD");
+	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key2] ? `TODAY'S FIELD · DONE IN ${clock(dailyDone[key2])}` : state.mode === "normal" ? "TODAY'S FIELD" : "TODAY'S FIELD · NORMAL");
 	daily.type = "button";
 	daily.dataset.start = "daily";
 	daily.addEventListener("click", () => startField("daily"));
@@ -621,6 +673,20 @@ function renderSetup() {
 	fresh.addEventListener("click", () => startField("new"));
 	go.append(daily, fresh);
 	setupEl.append(go);
+	// The escape hatch for the impatient: open every size.
+	const locks = alone() ? AM.status(ladder, SIZE_IDS) : null;
+	if (locks && (ladder.all || locks.some((l) => !l.open))) {
+		const all = el("button", "am-all", ladder.all ? "Lock sizes again" : "Unlock all sizes");
+		all.type = "button";
+		all.dataset.unlockAll = "1";
+		all.addEventListener("click", () => {
+			ladder = AM.setAll(ladder, !ladder.all);
+			store.set("ladder", ladder);
+			lastSetup = "";
+			render();
+		});
+		setupEl.append(all);
+	}
 }
 
 function renderRace() {
@@ -657,15 +723,15 @@ function renderHud() {
 	} else {
 		const tagged = board.tags.reduce((a, b) => a + b, 0) + board.blown.reduce((a, b) => a + b, 0);
 		left = String(board.f.total - tagged).padStart(2, "0");
-		right = clock(elapsed());
-		mid = `${SIZES[state.size].label}${state.daily ? " · DAILY" : ""}`;
+		right = zenMode() ? "" : sprintMode() ? clock(Math.max(0, state.limit - elapsed())) : clock(elapsed());
+		mid = `${SIZES[state.size].label}${state.daily ? " · DAILY" : ""}${state.mode !== "normal" ? ` · ${state.mode.toUpperCase()}` : ""}`;
 	}
-	const key = `${left}|${mid}|${right}`;
+	const key = `${left}|${mid}|${right}|${state.mode}`;
 	if (key === lastHud) return;
 	lastHud = key;
 	chargesEl.replaceChildren(el("span", null, "CHARGES"), el("b", null, left || "--"));
 	titleEl.replaceChildren(el("strong", null, "DEFUSE"), document.createTextNode(mid));
-	clockEl.replaceChildren(el("span", null, "TIME"), el("b", null, right || "-:--"));
+	clockEl.replaceChildren(el("span", null, zenMode() && board ? "ZEN" : sprintMode() ? "LEFT" : "TIME"), el("b", null, right || "-:--"));
 }
 
 function renderLock() {
@@ -683,16 +749,18 @@ function renderMsg() {
 	if (state.phase === "play" && board) {
 		const out = board.out || state.out?.[me()];
 		text = !playing() ? "Watching the race."
+			: board.timedOut ? "Time's up."
 			: out ? (players().length > 1 ? "Blown. You're out; the race goes on." : "Blown.")
 			: board.doneMs != null ? "All clear."
 			: locked() ? "A hit: the panel is rearming."
+			: zenMode() && board.hits ? `Hits so far: ${board.hits} (zen: just counted).`
 			: mode === "tag" ? "TAG: a tap tags a plate, a hold probes it."
 			// The dealer's fallback (no deal it tried cleared without a guess): say so.
 			: state.field?.fair === false ? "This field may need a guess somewhere."
 			: "Tap to probe, hold to tag. Tap a number to open round it.";
 	} else if (state.phase === "over" && board) {
-		const b = best[state.size];
-		text = `${SIZES[state.size].label}${state.daily ? " · today's field" : ""}${b ? ` · your best ${clock(b)}` : ""}`;
+		const b = state.mode === "normal" ? best[state.size] : null;
+		text = `${SIZES[state.size].label}${state.daily ? " · today's field" : ""}${state.mode !== "normal" ? ` · ${state.mode}` : ""}${b ? ` · your best ${clock(b)}` : ""}`;
 	}
 	if (sayUntil > now()) text = sayText;
 	if (msg.textContent !== text) msg.textContent = text;
@@ -1171,6 +1239,7 @@ new ResizeObserver(() => {
 }).observe(bay);
 setInterval(() => {
 	if (state.phase !== "play" || !board) return;
+	checkClock();
 	const wasLocked = !lock.hidden;
 	renderHud();
 	renderLock();
@@ -1188,6 +1257,11 @@ arcade.init.then((init) => {
 	storage = init.storage ?? {};
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
+	// Nothing a player used before sizes were locked ever locks: any history with a size keeps it (and every one below it) open.
+	ladder = AM.readLadder(store.get("ladder"));
+	const was = ladder;
+	ladder = AM.markUsed(ladder, [...Object.keys(best), ...Object.keys(dailyDone).map((k) => k.split(":")[1]), store.get("size")].filter((z) => SIZES[z]));
+	if (ladder !== was) store.set("ladder", ladder);
 	storageReady = true;
 	onState();
 });
@@ -1198,6 +1272,8 @@ arcade.debug = () => ({
 	match: state.match,
 	size: state.size,
 	onHit: state.onHit,
+	gameMode: state.mode,
+	ladder,
 	daily: state.daily,
 	field: state.field,
 	toClear: state.toClear,

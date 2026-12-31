@@ -38,8 +38,13 @@ A five-letter word is hidden. You have six guesses to find it, and every guess t
 ## The words
 - Any word in **ENABLE**, a public-domain list of 8,636 five-letter words, is a guess.
 - The answers are 2,485 common words chosen from it with two freely licensed sources: **SCOWL**'s word levels (Kevin Atkinson; its levels draw on public-domain lists, inflections from WordNet 1.6 by Princeton University, and American spellings from VarCon) and **English Wikipedia** word counts (Ilya Semenov's lists, MIT). No plurals, no names, nothing offensive. The notices of both are in full at the top of `five-letters-words.js`; README.md has the sources.
-- A new word is never one that anyone at the table has been dealt on their phone before (each phone tells the host its list), until there are none left; then only the host's list counts, and once the host has had them all, its list starts again. Today's word goes through the whole list before it repeats.
+- A new word is never one that anyone at the table has been dealt on their phone before (each phone tells the host its list), until there are none left; then only the host's list counts, and once the host has had them all, its list starts again. Today's word goes through the whole list before it repeats (the themes below never change it).
 
 ## Controls
 - **Tap** the keys under the tray: the letters, **ENTER**, and **⌫** to take a letter back.
 - **Keyboard:** type the letters, **Enter** to guess, **Backspace** to take one back. After a button outside the game (the rules, say), a click on the tray or on a key gives the game the keyboard again.
+
+## Your word book, your usual, the week's theme
+- **WORDS** on the setup opens your word book: every answer you have found on this phone, in a list by first letter, with the guesses it took and the day, a short meaning under each (from WordNet, fetched only when you open the book), "48 words found", and a histogram of how your games ended (1 to 6 guesses, and misses). A word is in it once; its first day and fewest guesses are kept. Only your own games count, not a rival's, and a game you left counts for nothing. It is kept on this phone and nowhere else.
+- **Your usual:** playing today's word alone, a faint line under the bar says your average guesses over the games you have found the word, and your best time ("Your usual: 3.8 guesses · best 0:42"). Nothing shows until you have a win.
+- **Themed weeks:** every week (Monday to Sunday) has a theme, the same for everybody: Animals, Food & drink, Body, Nature, Motion, People or Things we make (sorted by WordNet's lexicographer files, README.md). The setup says it ("Animals week"). **WORDS** on the setup can be **ANY WORD** (the default) or the week's theme, for free play: new words come from that theme, none twice until you have had them all. Today's word is not chosen by the theme; when it happens to be of the week's theme, the end card says so.

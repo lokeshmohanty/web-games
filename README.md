@@ -10,10 +10,10 @@ special: it is registered exactly as anyone's repository would be
 |---|---|---|---|
 | Draw & Guess | [`draw-guess/`](draw-guess) | v2, managed | managed state with a stream beside it: the rules on the host, the drawing on a channel; a game with no bots. A paper sheet and a toolbar (inks, pens, eraser, fill, undo), the drawer picks one of three words, 522 words in seven sets the host picks; the host also sets the drawing time (60/45/90 s) and turns each (2/1/3) |
 | Bubble Rush | [`bubble-rush/`](bubble-rush) | v2, managed, ticking | real time where a tap is judged on the phone that made it, at once, and the host takes its word (the same scoring rule on both); free-for-all or teams (a `"teams"` result), bots on every seat; host settings: a 60/30/90 s round (the frenzy always the last 10 s), bombs on/off |
-| Sudoku | [`sudoku/`](sudoku) | v2, managed | play alone with `seats.min: 1`, or race: the host deals one puzzle, phones report only progress; a seeded daily puzzle; the host picks the level and mistakes (unlimited, or three and you're out) for everyone |
-| Stack Up | [`stack-up/`](stack-up) | v2, managed | two modes, the host's pick: **turns** (the default with 2+ players) — one shared board on the host, swiped in seat order, each swipe's merge points credited to the swiper, the page replaying each swipe from the seed; and a same-seed **race** — every phone plays its own board from the host's seed and reports only score and tallest stack, bots play real boards on the host and hurry once every person is out of space; people on one phone take turns; swipe with the stacks sliding and merging physically, tap an edge, or keys; host settings the first time only: mode, 4×4 / 5×5, 1/3/5/10 min or no limit, a target stack; today's chips seeded per day (no public daily board: its `facts.board` is the size's label and it has no `dailyDate`); a game played alone (bots allowed) is kept on the phone and offered back as RESUME |
-| Defuse | [`defuse/`](defuse) | v2, managed | a mine-deduction race on Sudoku's pattern: one seeded field dealt from a shared safe opening and checked solvable without a guess by the game's own solver (re-dealt when it is not), bots that are that solver at a person's pace, hold to tag; host settings: Small / Medium / Large (the large one panned and zoomed), a hit costs 15 s or puts you out; a daily field |
-| Tile Trail | [`tile-trail/`](tile-trail) | v2, managed | a tile-matching race on Defuse's pattern: one layered layout dealt so it can always be cleared (the dealer plays it through with blank tiles, then paints each pair it lifted), every phone clearing its own copy and reporting only tiles cleared; bots that are a greedy solver looking two pairs ahead, at a person's pace; tap or drag a tile onto its twin, or keys; host settings the first time only: Pond / Lantern / Two Hills (each fits a phone whole), shuffles none / 1 / 3 / any at +15 s each; a daily deal |
+| Sudoku | [`sudoku/`](sudoku) | v2, managed | play alone with `seats.min: 1`, or race: the host deals one puzzle, phones report only progress; a seeded daily puzzle; the host picks the level and mistakes (unlimited, or three and you're out) for everyone; modes beside them (**Zen** alone: no clock, never failed; **Sprint**: the Easy grid in 3 minutes; **Hard**: no notes, no highlights) with `facts.mode` only for a mode and the daily always normal; a mastery ladder (3 solves of a level opens the next, never locking a level already played, an "Unlock all" escape) kept in the game's own `store` |
+| Stack Up | [`stack-up/`](stack-up) | v2, managed | two modes, the host's pick: **turns** (the default with 2+ players) — one shared board on the host, swiped in seat order, each swipe's merge points credited to the swiper, the page replaying each swipe from the seed; and a same-seed **race** — every phone plays its own board from the host's seed and reports only score and tallest stack, bots play real boards on the host and hurry once every person is out of space; people on one phone take turns; swipe with the stacks sliding and merging physically, tap an edge, or keys; host settings the first time only: mode, 4×4 / 5×5, 1/3/5/10 min or no limit, a target stack; today's chips seeded per day (no public daily board: its `facts.board` is the size's label and it has no `dailyDate`); a game played alone (bots allowed) is kept on the phone and offered back as RESUME; challenges beside the mode: **Zen** (alone, no clock, never failed) and **Sprint** (a stack of 6 in one minute, alone or at a table), each setting its own length and target while the host's picks are kept; today's chips always normal; `facts.mode` only for a challenge (the old one is `facts.how`) |
+| Defuse | [`defuse/`](defuse) | v2, managed | a mine-deduction race on Sudoku's pattern: one seeded field dealt from a shared safe opening and checked solvable without a guess by the game's own solver (re-dealt when it is not), bots that are that solver at a person's pace, hold to tag; host settings: Small / Medium / Large (the large one panned and zoomed), a hit costs 15 s or puts you out; modes (**Zen** alone: hits are only counted; **Sprint**: a Small field in 90 s) with `facts.mode` only for a mode and the daily always normal; sizes unlock after 3 clears of the one before (never locking one already played, "Unlock all" to skip); a daily field |
+| Tile Trail | [`tile-trail/`](tile-trail) | v2, managed | a tile-matching race on Defuse's pattern: one layered layout dealt so it can always be cleared (the dealer plays it through with blank tiles, then paints each pair it lifted), every phone clearing its own copy and reporting only tiles cleared; bots that are a greedy solver looking two pairs ahead, at a person's pace; tap or drag a tile onto its twin, or keys; host settings the first time only: Pond / Lantern / Two Hills (each fits a phone whole), shuffles none / 1 / 3 / any at +15 s each; modes in the setup: zen (alone: no clock, free shuffles, never fails) and a 2-minute Pond sprint, a daily always normal; a layout ladder (3 clears unlock the next, grandfathered, "Unlock all") kept in the game's own storage; a daily deal |
 | Five in a Row | [`five-in-a-row/`](five-in-a-row) | v2, managed | a board with no edges (pan, pinch and wheel on a canvas), two to four seats with empty ones left empty, who opens taking turns (`first`), a bot that reads lines; host settings: four, five or six to win, a longer line counting or not (the bot reads any length) |
 | Snakes & Ladders | [`snakes-and-ladders/`](snakes-and-ladders) | v2, managed | a fresh board dealt from the seed and checked fair each game, the die rolled on the host from state that travels to the heir, moves animated without holding anyone up; host settings: exactly 100 or bounce back, a balanced board or more snakes or more ladders (each tuned to its own length) |
 | Ludo | [`ludo/`](ludo) | v2, managed | a board game with a die: a seeded die whose state rides in the snapshot (an heir rolls on), a host's setup the first time and a 'Next game · CHANGE' at the end (board, teams and house rules: a capture rolls again, out on a 6 or a 1 too, three 6s, four tokens or two), a bot's whole turn as one move with an event log every phone plays through, a `"teams"` result |
@@ -160,6 +160,77 @@ node five-letters/tools/build-words.mjs /tmp/five-letters-sources
     down there.
 
 No commercial game's word list was used or compared against.
+
+## Guess the Word's meanings and themes
+
+The word book (WORDS on the setup screen) shows a short meaning under each
+word found. They are the first definition of each answer's most used sense
+in **WordNet 3.1**, Princeton University, from the `wordnet-db` 3.1.14 npm
+package (WordNet's own `dict/` files). WordNet's licence is permissive (use,
+copy, modify and distribute for any purpose without fee, provided the notice
+below stays with every copy), so it is in the generated
+`five-letters/five-letters-meanings.json` too, as `_notice`. 2,420 of the
+2,485 answers have one (an inflection such as "baked" shows its base word's
+meaning, marked "(bake)"); a guess that is not an answer has none.
+
+The file is 142 KB, about 54 KB gzipped. It is not loaded with the game: the
+book fetches it (the `asset` message) the first time it is opened. To build
+it again (the download goes to a folder you name, outside the repository,
+and is checked against its SHA-256 first):
+
+```sh
+node five-letters/tools/build-meanings.mjs /tmp/five-letters-sources
+```
+
+### The themed weeks
+
+The same WordNet data sorts the answers into themes for Guess the Word's
+themed weeks: each answer goes to the theme of the lexicographer file
+(`noun.animal`, `noun.food`, `noun.body`, `verb.motion` …) of its first
+meaning, only where WordNet has the word as itself. A theme with fewer than
+40 answers is left out (Feelings, with 38, is). The seven that remain are
+Animals, Food & drink, Body, Nature, Motion, People and Things we make
+(48 to 237 answers each), in the generated `five-letters/five-letters-themes.js`
+(6.6 KB, loaded with the game, so the host's rules can read it), built by the same
+`tools/build-meanings.mjs` run, and carrying the same notice (below) in its
+header. Every week (Monday to Sunday) has one theme, the same on every
+phone. The theme is a label and a pool for free play ("this week's theme");
+it never picks the daily word, which keeps the whole list in its one fixed
+shuffle, so every date has the word it always had. Only when that word
+happens to be of the week's theme does the end card say so. With the file
+missing there are no themed weeks.
+
+WordNet's notice, as it must travel with its data:
+
+    > This software and database is being provided to you, the LICENSEE, by
+    > Princeton University under the following license.  By obtaining, using
+    > and/or copying this software and database, you agree that you have
+    > read, understood, and will comply with these terms and conditions.:
+    >
+    > Permission to use, copy, modify and distribute this software and
+    > database and its documentation for any purpose and without fee or
+    > royalty is hereby granted, provided that you agree to comply with
+    > the following copyright notice and statements, including the disclaimer,
+    > and that the same appear on ALL copies of the software, database and
+    > documentation, including modifications that you make for internal
+    > use or for distribution.
+    >
+    > WordNet 3.1 Copyright 2011 by Princeton University.  All rights reserved.
+    >
+    > THIS SOFTWARE AND DATABASE IS PROVIDED "AS IS" AND PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+    > IMPLIED.  BY WAY OF EXAMPLE, BUT NOT LIMITATION, PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES OF MERCHANT-
+    > ABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE
+    > OF THE LICENSED SOFTWARE, DATABASE OR DOCUMENTATION WILL NOT
+    > INFRINGE ANY THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR
+    > OTHER RIGHTS.
+    >
+    > The name of Princeton University or Princeton may not be used in
+    > advertising or publicity pertaining to distribution of the software
+    > and/or database.  Title to copyright in this software, database and
+    > any associated documentation shall at all times remain with
+    > Princeton University and LICENSEE agrees to preserve same.
 
 ## Shipping a change
 

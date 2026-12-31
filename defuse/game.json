@@ -34,7 +34,8 @@
       "best": "min",
       "by": "facts.size",
       "when": {
-        "facts.cleared": true
+        "facts.cleared": true,
+        "facts.mode": null
       },
       "format": "time"
     },
@@ -62,7 +63,8 @@
       "best": "min",
       "by": "facts.size",
       "when": {
-        "facts.cleared": true
+        "facts.cleared": true,
+        "facts.mode": null
       }
     }
   ],
@@ -71,7 +73,7 @@
       "id": "first-clear",
       "title": "All Clear",
       "description": "Clear a field.",
-      "glyph": "\u2705",
+      "glyph": "✅",
       "when": {
         "facts.cleared": true
       }
@@ -80,7 +82,7 @@
       "id": "clean-hands",
       "title": "Clean Hands",
       "description": "Clear a field without a single hit.",
-      "glyph": "\ud83e\udde4",
+      "glyph": "🧤",
       "when": {
         "facts.cleared": true,
         "facts.hits": 0
@@ -90,7 +92,7 @@
       "id": "speed-small",
       "title": "Quick Hands",
       "description": "Clear a Small field in under a minute.",
-      "glyph": "\u26a1",
+      "glyph": "⚡",
       "when": {
         "facts.cleared": true,
         "facts.size": "small",
@@ -103,7 +105,7 @@
       "id": "large",
       "title": "Big Job",
       "description": "Clear a Large field.",
-      "glyph": "\ud83e\uddf1",
+      "glyph": "🧱",
       "when": {
         "facts.cleared": true,
         "facts.size": "large"
@@ -113,7 +115,7 @@
       "id": "speed-large",
       "title": "Steady Under Pressure",
       "description": "Clear a Large field in under 8 minutes.",
-      "glyph": "\ud83d\ude80",
+      "glyph": "🚀",
       "when": {
         "facts.cleared": true,
         "facts.size": "large",
@@ -126,7 +128,7 @@
       "id": "one-shot",
       "title": "One Shot",
       "description": "Clear a field with one hit and you're out.",
-      "glyph": "\ud83c\udfaf",
+      "glyph": "🎯",
       "when": {
         "facts.cleared": true,
         "facts.onHit": "out"
@@ -136,7 +138,7 @@
       "id": "every-size",
       "title": "Every Size",
       "description": "Clear a field at every size.",
-      "glyph": "\ud83e\ude9c",
+      "glyph": "🪜",
       "when": {
         "facts.cleared": true
       },
@@ -149,7 +151,7 @@
       "id": "daily-7",
       "title": "7-Day Streak",
       "description": "Clear today's field 7 days in a row.",
-      "glyph": "\ud83d\udcc5",
+      "glyph": "📅",
       "when": {
         "facts.cleared": true,
         "facts.daily": true
@@ -160,7 +162,7 @@
       "id": "race-win",
       "title": "Race Winner",
       "description": "Win a race against a bot.",
-      "glyph": "\ud83c\udfc1",
+      "glyph": "🏁",
       "when": {
         "won": true,
         "bots": {
@@ -172,7 +174,7 @@
       "id": "hundred",
       "title": "100 Cleared",
       "description": "Clear 100 fields.",
-      "glyph": "\ud83d\udcaf",
+      "glyph": "💯",
       "when": {
         "facts.cleared": true
       },

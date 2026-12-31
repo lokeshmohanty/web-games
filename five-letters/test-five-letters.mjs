@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 
 // The lists and the rules alone: no document, no platform.
 new Function(readFileSync(new URL("./five-letters-words.js", import.meta.url), "utf8"))();
+new Function(readFileSync(new URL("./five-letters-themes.js", import.meta.url), "utf8"))();
 new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.fiveLettersRules;
 const { ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, ROWS, marksOf, codesOf, patternOf, patternText, isWord, strictMiss, rngFrom, dailyIndex, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, botGuess, standings, clock, today } = R;
@@ -534,7 +535,7 @@ console.log("\nthe setup only the first time, the deck");
 	rules.apply({ action: { guess: { match: first.match, n: 0, word: word(rules) } }, by: "me" });
 	rules.leave({ seat: "bot_1" });
 	check("the daily's result says so: facts.daily true and facts.dailyDate the date", rules.result()?.facts.daily === true && rules.result().facts.dailyDate === first.daily, JSON.stringify(rules.result()?.facts));
-	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, dailyPlayed: true }), JSON.stringify(rules.nextGame()));
+	check("at the end, the next game is this one's rule and a new word; today's word already played", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: true, word: "new", timer: 60, themed: false, weekTheme: R.weekTheme(today(new Date(0)))?.name ?? null, dailyPlayed: true }), JSON.stringify(rules.nextGame()));
 	check("…so CHANGE does not offer today's word again", typeof rules.setNext({ word: "daily" }) === "string");
 	rules.init({ seats, seed: 31, match: 1 });
 	let v = rules.view({ seat: "me" });
@@ -543,7 +544,7 @@ console.log("\nthe setup only the first time, the deck");
 	rules.leave({ seat: "bot_1" });
 	check("CHANGE refuses what is not a choice", typeof rules.setNext({ strict: "yes" }) === "string" && typeof rules.setNext({ word: "old" }) === "string" && typeof rules.setNext({ timer: 30 }) === "string");
 	rules.setNext({ strict: false, timer: 120 });
-	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, dailyPlayed: true }));
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ strict: false, word: "new", timer: 120, themed: false, weekTheme: R.weekTheme(today(new Date(0)))?.name ?? null, dailyPlayed: true }));
 	rules.init({ seats, seed: 32, match: 2 });
 	v = rules.view({ seat: "me" });
 	check("…and PLAY AGAIN deals it", v.phase === "play" && v.strict === false && v.daily === null && v.timer === 120);
@@ -700,6 +701,218 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	const heir = R.race({ host: () => "me", now: () => 0, deck: memDeck() });
 	heir.restore({ snapshot: rules.snapshot() });
 	check("a restored race keeps its level", heir.view({ seat: "me" }).level === "sharp");
+}
+
+console.log("\nthe word book");
+{
+	const { bookFrom, bookPack, bookEntry, bookAdd } = R;
+	/** A race `me` plays alone against a bot: `wrong` misses, then the word (or nothing, for a fail). Returns me's view at the end. */
+	const play = (wrong, { solve = true, seed = 9, who = "me" } = {}) => {
+		const { rules, clock } = table([who], 1, { seed, random: rngFrom(seed * 31) });
+		rules.apply({ action: { start: "new" }, by: who });
+		const W = word(rules);
+		for (let k = 0; k < wrong; k++) {
+			clock.t += 1000;
+			rules.apply({ action: { guess: { match: 1, n: k, word: other(W, k) } }, by: who });
+		}
+		if (solve) {
+			clock.t += 1000;
+			rules.apply({ action: { guess: { match: 1, n: wrong, word: W } }, by: who });
+		}
+		runBots(rules, clock);
+		return { v: rules.view({ seat: who }), W, rules };
+	};
+	const won = play(2);
+	const e = bookEntry(won.v, "me", 1_700_000_000_000);
+	check("a word found makes an entry: the word, the guesses, the date", e?.word === won.W && e.solved && e.n === 3 && e.at === 1_700_000_000_000 && typeof e.race === "string");
+	check("the word is not in a view until the end, so no entry before it", bookEntry({ ...won.v, answer: null }, "me") === null);
+
+	let book = bookAdd(bookFrom(undefined), e);
+	check("the book has the word once, and the histogram has its row", Object.keys(book.words).length === 1 && book.words[won.W].n === 3 && book.hist.join() === "0,0,1,0,0,0" && book.fails === 0);
+	check("the same race counted again changes nothing (a reload at the end)", JSON.stringify(bookAdd(book, e)) === JSON.stringify(book));
+	const again = { ...e, race: "another", n: 2, at: e.at + 86_400_000 };
+	const twice = bookAdd(book, again);
+	check("the same word found in another game stays one entry: its first date, its fewest guesses", Object.keys(twice.words).length === 1 && twice.words[won.W].at === e.at && twice.words[won.W].n === 2);
+	check("…and both games are in the histogram", twice.hist.join() === "0,1,1,0,0,0");
+	check("a slower find does not lose the better count", bookAdd(twice, { ...again, race: "third", n: 5 }).words[won.W].n === 2);
+
+	const lost = play(6, { solve: false, seed: 10 });
+	const le = bookEntry(lost.v, "me");
+	check("a lost game is a fail in the histogram and puts no word in the book", le && !le.solved && bookAdd(book, le).fails === 1 && Object.keys(bookAdd(book, le).words).length === 1);
+
+	// Own seat only: the rival's find, a seat that is not in the race, one that left, one not done.
+	const duo = table(["me", "you"], 0);
+	duo.rules.apply({ action: { start: "new" }, by: "me" });
+	const DW = word(duo.rules);
+	duo.clock.t = 4000;
+	duo.rules.apply({ action: { guess: { match: 1, n: 0, word: DW } }, by: "you" });
+	duo.rules.apply({ action: { guess: { match: 1, n: 0, word: other(DW) } }, by: "me" });
+	const mid = duo.rules.view({ seat: "me" });
+	check("a rival who found it makes nothing for this seat while it is still going", mid.phase === "play" && bookEntry(mid, "me") === null);
+	duo.rules.leave({ seat: "me" });
+	const gone = duo.rules.view({ seat: "me" });
+	check("a seat that left (the race over, the word shown) makes no entry", gone.phase === "over" && bookEntry(gone, "me") === null);
+	check("…and the rival's own view makes its own entry only", bookEntry(duo.rules.view({ seat: "you" }), "you")?.word === DW && bookEntry(duo.rules.view({ seat: "you" }), "me") === null);
+	check("a seat that is not in the race, or none, makes none", bookEntry(won.v, "stranger") === null && bookEntry(won.v, null) === null);
+
+	// Persistence: through storage and back, and a damaged book is made safe.
+	const full = bookAdd(bookAdd(twice, { ...le, race: "x" }), { race: "y", word: ANSWERS[5], solved: true, n: 6, at: 42 });
+	const back = bookFrom(JSON.parse(JSON.stringify(full)));
+	const day = (at) => Math.floor(at / 86_400_000);
+	const packed = bookPack(full);
+	const round = bookFrom(JSON.parse(JSON.stringify(packed)));
+	check("the book survives storage (packed, JSON round trip): its words, guesses, days, histogram and fails", JSON.stringify(Object.keys(round.words).sort()) === JSON.stringify(Object.keys(full.words).sort()) && Object.entries(full.words).every(([w, x]) => round.words[w].n === x.n && day(round.words[w].at) === day(x.at)) && round.hist.join() === full.hist.join() && round.fails === full.fails && round.last === full.last);
+	check("…and the old plain form (never shipped) is still read", JSON.stringify(Object.keys(back.words).sort()) === JSON.stringify(Object.keys(full.words).sort()));
+	check("histogram counts: one in 2, one in 3, one in 6, one fail", back.hist.join() === "0,1,1,0,0,1" && back.fails === 1, back.hist.join());
+	const bad = bookFrom({ words: { zzzzz: { at: 1, n: 2 }, [won.W]: { at: 5, n: 9 }, [ANSWERS[1]]: { at: 7, n: 4 } }, hist: [1, "x", -3], fails: "no" });
+	check("a damaged book keeps what is sound: unknown words, bad counts and junk are dropped", Object.keys(bad.words).join() === ANSWERS[1] && bad.hist.join() === "1,0,0,0,0,0" && bad.fails === 0);
+	check("no book at all is an empty one", bookFrom(null).hist.length === 6 && Object.keys(bookFrom("junk").words).length === 0);
+
+	// The arcade keeps 64 KB a game, for the whole store (an over-cap write is dropped silently).
+	{
+		const all = { words: {}, hist: [40, 300, 700, 600, 300, 100], fails: 45, last: "abcdefghijklm" };
+		ANSWERS.forEach((w, i) => (all.words[w] = { at: Date.UTC(2026, 0, 1) + (i % 700) * 86_400_000, n: 1 + (i % 6) }));
+		const stored = bookPack(all);
+		const store = {
+			book: stored,
+			seen: R.deckTo(new Set(ANSWERS.map((_, i) => i))),
+			draft: { race: "abcdefghijklm", n: 5, letters: "cran", savedAt: Date.now() },
+			clock: { race: "abcdefghijklm", at: Date.now(), savedAt: Date.now() },
+			best: { fewest: 1, fastest: 12345 },
+			daily: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`2026-12-${String(i).padStart(2, "0")}`, { solved: true, n: 3, ms: 123456 }])),
+			strict: true,
+			themed: true,
+			timer: 120,
+		};
+		const bytes = JSON.stringify(store).length;
+		check(`a book with all ${ANSWERS.length} words, and the deck, draft, daily and the rest of the store, is ${(bytes / 1024).toFixed(1)} KB: under the 60 KB the arcade allows`, bytes < 60_000 && JSON.stringify(stored).length < 24_000, `${bytes} bytes, the book ${JSON.stringify(stored).length}`);
+		const back = bookFrom(JSON.parse(JSON.stringify(stored)));
+		check("…and it reads back whole", Object.keys(back.words).length === ANSWERS.length && back.words[ANSWERS[1234]].n === 1 + (1234 % 6) && back.hist.join() === all.hist.join());
+		check("a book string that is cut short or garbled keeps what is sound", Object.keys(bookFrom({ w: stored.w.slice(0, 7 * 10 + 3), h: [], f: 0 }).words).length === 10 && Object.keys(bookFrom({ w: "zzzzzzz!!!!!!!", h: [] }).words).length === 0);
+	}
+}
+
+console.log("\nthe meanings");
+{
+	const m = JSON.parse(readFileSync(new URL("./five-letters-meanings.json", import.meta.url), "utf8"));
+	const have = ANSWERS.filter((w) => m[w]);
+	check(`most answers have a short meaning (${have.length} of ${ANSWERS.length})`, have.length / ANSWERS.length > 0.95);
+	check("only answers, each a short plain line", Object.keys(m).every((w) => w === "_notice" || ANSWERS.includes(w)) && have.every((w) => typeof m[w] === "string" && m[w].length > 2 && m[w].length <= 100 && !m[w].includes("\n")));
+	check("WordNet's notice travels with the file", /WordNet 3\.1 Copyright 2011 by Princeton University/.test(m._notice) && /AS IS/.test(m._notice));
+}
+
+console.log("\nthe daily is unchanged");
+{
+	// The owner's rule: the daily keeps the full pool, one fixed shuffle, no repeats until it is spent. These
+	// words were dealt by the first version of the game; no change may move any of them.
+	const fixed = { "2026-01-01": "cocky", "2026-06-15": "happy", "2026-12-31": "smash", "2027-01-04": "cheek", "2027-12-25": "lodge", "2028-02-29": "shook", "2025-12-31": "knelt", "2030-07-04": "lobby" };
+	check("dailyIndex gives the same word on fixed dates (2026-12-31 smash, 2027-01-04 cheek …)", Object.entries(fixed).every(([d, w]) => ANSWERS[dailyIndex(d)] === w), Object.entries(fixed).filter(([d, w]) => ANSWERS[dailyIndex(d)] !== w).join());
+	// And the themes do not touch it: loaded with and without the themes data, every date's word is the same.
+	const keep = globalThis.fiveLettersRules;
+	const savedThemes = globalThis.fiveLettersThemes;
+	delete globalThis.fiveLettersThemes;
+	new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
+	const bare = globalThis.fiveLettersRules;
+	globalThis.fiveLettersRules = keep;
+	globalThis.fiveLettersThemes = savedThemes;
+	let same = true;
+	for (let k = 0; k < 1500; k++) {
+		const t = new Date(Date.UTC(2026, 0, 1 + k));
+		const d = `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${String(t.getUTCDate()).padStart(2, "0")}`;
+		if (dailyIndex(d) !== bare.dailyIndex(d)) same = false;
+	}
+	check("the daily is the same with the themes data and without it, for 1,500 days", same);
+	const days = new Set();
+	for (let k = 0; k < ANSWERS.length; k++) days.add(dailyIndex(`${new Date(Date.UTC(2026, 0, 1 + k)).toISOString().slice(0, 10)}`));
+	check("…and every answer is a daily once before any comes back (the full pool)", days.size === ANSWERS.length);
+}
+
+console.log("\nthemed weeks");
+{
+	const { THEMES, weekTheme, usualOf } = R;
+	const ids = THEMES.map((t) => t.id);
+	check(`the themes data loaded: ${THEMES.length} themes, each with at least 40 answers (${THEMES.map((t) => `${t.name} ${t.pool.length}`).join(", ")})`, THEMES.length >= 5 && THEMES.every((t) => t.pool.length >= 40 && new Set(t.pool).size === t.pool.length && t.pool.every((i) => i >= 0 && i < ANSWERS.length)));
+	check("no answer is in two themes", new Set(THEMES.flatMap((t) => t.pool)).size === THEMES.reduce((a, t) => a + t.pool.length, 0));
+	const dayStr = (k) => {
+		const t = new Date(Date.UTC(2026, 0, 5 + k)); // 2026-01-05 is a Monday
+		return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${String(t.getUTCDate()).padStart(2, "0")}`;
+	};
+	// Another device: the same code loaded again, on its own.
+	const keep = globalThis.fiveLettersRules;
+	new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
+	const other2 = globalThis.fiveLettersRules;
+	globalThis.fiveLettersRules = keep;
+	let same = true;
+	for (let k = 0; k < 800; k++) {
+		if (weekTheme(dayStr(k)).id !== other2.weekTheme(dayStr(k)).id) same = false;
+	}
+	check("the week's theme is identical on another device, for 800 days", same);
+	check("a week has one theme, Monday to Sunday, and the next week is another", [0, 1, 2, 3, 4, 5, 6].every((d) => weekTheme(dayStr(d)).id === weekTheme(dayStr(0)).id) && weekTheme(dayStr(7)).id !== weekTheme(dayStr(0)).id);
+	// Rounds of weeks, as the rules count them (absolute week numbers, T to a round): every theme once a round.
+	const byRound = new Map();
+	for (let k = 0; k < 7 * ids.length * 6; k++) {
+		const d = dayStr(k);
+		const { week } = R.weekOf(d);
+		const r = Math.floor(week / ids.length);
+		byRound.set(r, byRound.get(r) ?? new Map());
+		byRound.get(r).set(week, weekTheme(d).id);
+	}
+	const full = [...byRound.values()].filter((m) => m.size === ids.length);
+	check(`every whole round of weeks visits each theme once (${full.length} rounds checked)`, full.length >= 4 && full.every((m) => new Set(m.values()).size === ids.length));
+	// Free play from the theme, with a deck, through the race rules: no word twice until the pool is spent.
+	const poolDeck = () => {
+		let seen = new Set();
+		return { seen: () => new Set(seen), mark(i, fresh, pool) { if (fresh) { if (pool) for (const x of pool) seen.delete(x); else seen = new Set(); } seen.add(i); }, get size() { return seen.size; } };
+	};
+	const deck = poolDeck();
+	const themed = new Date(0);
+	const t0 = weekTheme(today(themed));
+	const rules = R.race({ host: () => "me", now: () => 0, random: rngFrom(5), deck });
+	rules.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 3, match: 0 });
+	check("the setup can choose the week's theme, and says what it is", rules.apply({ action: { themed: true }, by: "me" }) === undefined && rules.view({ seat: "me" }).themed === true && rules.view({ seat: "me" }).weekTheme === t0.name);
+	check("only the host sets it, and only a boolean", typeof rules.apply({ action: { themed: true }, by: "you" }) === "string" && typeof rules.apply({ action: { themed: "yes" }, by: "me" }) === "string");
+	const dealt = [];
+	for (let k = 0; k < t0.pool.length; k++) {
+		if (k) rules.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 3, match: k });
+		rules.apply({ action: { start: "new" }, by: "me" });
+		dealt.push(rules.snapshot().answer);
+		if (k === 0) check("a themed race says its theme in the view", rules.view({ seat: "me" }).theme === t0.name);
+	}
+	check(`free play from the theme deals all ${t0.pool.length} words of the pool, none twice`, new Set(dealt).size === t0.pool.length && dealt.every((i) => t0.pool.includes(i)), `${new Set(dealt).size} distinct of ${dealt.length}`);
+	rules.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 3, match: 99 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	const again = rules.snapshot().answer;
+	check("the spent pool starts over, never with the word just played, and forgets only the pool", t0.pool.includes(again) && again !== dealt.at(-1));
+	// The daily in a themed week comes from the theme; free play "any word" is unchanged.
+	const dr = R.race({ host: () => "me", now: () => 0, deck: poolDeck() });
+	dr.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 4, match: 0 });
+	dr.apply({ action: { start: "daily" }, by: "me" });
+	check("TODAY'S WORD is the plain daily whatever the theme, and says so only when the word is of the week's theme", dr.snapshot().answer === dailyIndex(today(new Date(0))) && dr.view({ seat: "me" }).theme === null && (dr.view({ seat: "me" }).dailyOf === (t0.pool.includes(dr.snapshot().answer) ? t0.name : null)));
+	// Without the themes data the game is as before.
+	const savedThemes = globalThis.fiveLettersThemes;
+	delete globalThis.fiveLettersThemes;
+	new Function(readFileSync(new URL("./five-letters-rules.js", import.meta.url), "utf8"))();
+	const bare = globalThis.fiveLettersRules;
+	globalThis.fiveLettersRules = keep;
+	globalThis.fiveLettersThemes = savedThemes;
+	check("with no themes data there are no themed weeks", bare.THEMES.length === 0 && bare.weekTheme("2026-06-01") === null && true);
+	const br = bare.race({ host: () => "me", now: () => 0 });
+	br.init({ seats: [{ id: "me", name: "me", bot: false }], seed: 1, match: 0 });
+	check("…and the themed choice is refused", typeof br.apply({ action: { themed: true }, by: "me" }) === "string" && br.view({ seat: "me" }).weekTheme === null);
+}
+
+console.log("\nthe ghost (your usual)");
+{
+	const { usualOf, bookFrom, bookAdd } = R;
+	check("no history, no ghost", usualOf(bookFrom(null), {}) === null && usualOf(null, null) === null);
+	let b = bookFrom(null);
+	b = bookAdd(b, { race: "a", word: ANSWERS[1], solved: true, n: 3, at: 1 });
+	b = bookAdd(b, { race: "b", word: ANSWERS[2], solved: true, n: 4, at: 2 });
+	b = bookAdd(b, { race: "c", word: ANSWERS[3], solved: true, n: 4, at: 3 });
+	b = bookAdd(b, { race: "d", word: ANSWERS[4], solved: false, n: 6, at: 4 });
+	const u = usualOf(JSON.parse(JSON.stringify(b)), { fastest: 41_000 });
+	check("your usual is your average guesses over the games you won (3.7), and your best time", u.games === 3 && u.avg === 3.7 && u.ms === 41_000, JSON.stringify(u));
+	check("without a best time, just the guesses", usualOf(b, {}).ms === null);
 }
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");

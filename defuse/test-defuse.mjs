@@ -13,7 +13,8 @@
  */
 import { readFileSync } from "node:fs";
 
-// The rules alone: no document, no platform.
+// The rules alone: no document, no platform (and the shared modes module they read).
+new Function(readFileSync(new URL("./modes.js", import.meta.url), "utf8"))();
 new Function(readFileSync(new URL("./defuse-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.defuseRules;
 const { SIZES, SIZE_IDS, PENALTY_MS, makeField, fieldFrom, wireOf, flood, openingOf, toClearOf, probe, chord, deduce, solveFrom, deal, dailyField, seedKey, standings, clock } = R;
@@ -589,14 +590,14 @@ console.log("\nthe setup only the first time");
 	rules.apply({ action: { start: "daily" }, by: "me" });
 	const first = rules.view();
 	rules.apply({ action: { progress: { match: first.match, cleared: first.toClear, hits: 0, ms: 1000 } }, by: "me" });
-	check("at the end, the next game is this one's choices and a new field", JSON.stringify(rules.nextGame()) === JSON.stringify({ size: "medium", onHit: "out", field: "new" }));
+	check("at the end, the next game is this one's choices and a new field", JSON.stringify(rules.nextGame()) === JSON.stringify({ size: "medium", onHit: "out", field: "new", mode: "normal" }));
 	rules.init({ seats, seed: 31, match: 1 });
 	let v = rules.view();
 	check("PLAY AGAIN deals at once, on the same choices, a new field", v.phase === "play" && v.size === "medium" && v.onHit === "out" && v.daily === null && v.field.mines !== first.field.mines && v.match === first.match + 1);
 	rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, hits: 0, ms: 1000 } }, by: "me" });
 	check("CHANGE refuses what is not a choice", typeof rules.setNext({ size: "huge" }) === "string" && typeof rules.setNext({ field: "old" }) === "string");
 	rules.setNext({ size: "large", onHit: "penalty", field: "daily" });
-	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ size: "large", onHit: "penalty", field: "daily" }));
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ size: "large", onHit: "penalty", field: "daily", mode: "normal" }));
 	rules.init({ seats, seed: 32, match: 2 });
 	v = rules.view();
 	check("…and PLAY AGAIN deals it", v.phase === "play" && v.size === "large" && v.onHit === "penalty" && v.daily !== null && v.field.mines === wireOf(dailyField(v.daily, "large")).mines);
@@ -611,6 +612,136 @@ console.log("\nthe clock");
 check("seconds", clock(4_000) === "0:04");
 check("minutes", clock(754_000) === "12:34");
 check("the penalty is fifteen seconds", PENALTY_MS === 15_000);
+
+// ---------------------------------------------------------------------------
+console.log("\nmodes: zen, sprint; the daily is always normal");
+
+{
+	const AM = globalThis.arcadeModes;
+	const solo = [{ id: "me", bot: false }];
+	const two = [{ id: "me", bot: false }, { id: "b", bot: true }];
+	const play = ({ seats = solo, setup = [], start = { start: "new" }, t0 = { t: 1000 } } = {}) => {
+		const rules = R.race({ host: () => "me", now: () => t0.t, random: () => 0.5 });
+		rules.init({ seats, opts: {}, seed: 11, match: 0 });
+		for (const a of setup) {
+			const why = rules.apply({ action: a, by: "me" });
+			if (why) return { rules, why };
+		}
+		rules.apply({ action: start, by: "me" });
+		return { rules, v: rules.view(), t0 };
+	};
+	const clear = (rules, v, ms, extra = {}) => rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, hits: 0, ms, ...extra } }, by: "me" });
+
+	// Zen.
+	{
+		const { rules, v } = play({ setup: [{ mode: "zen" }, { onHit: "out" }] });
+		check("zen is on the view, whatever a hit would cost", v.mode === "zen" && v.onHit === "out");
+		rules.apply({ action: { progress: { match: v.match, cleared: 5, hits: 4 } }, by: "me" });
+		check("zen: hits never knock you out, even with YOU'RE OUT picked", rules.view().phase === "play" && !rules.view().out.me && rules.result() === null);
+		clear(rules, v, 70_000, { hits: 4 });
+		const r = rules.result();
+		check("zen: solved on completion, facts.mode zen, hits counted", r.solved === true && r.facts.mode === "zen" && r.seatFacts.me.hits === 4 && r.seatFacts.me.cleared === true);
+		check("zen: no time kept", !("ms" in r.seatFacts.me) && r.title === "DEFUSED");
+	}
+	{
+		const t = play({ seats: two, setup: [{ mode: "zen" }] });
+		check("zen is solo only: refused at a table", typeof t.why === "string");
+		const s = play({ seats: two, setup: [{ mode: "sprint" }] });
+		check("sprint is offered at a table", s.v.mode === "sprint");
+		check("setNext refuses zen at a table", (() => { clear(s.rules, s.v, 5000); return typeof s.rules.setNext({ mode: "zen" }) === "string"; })());
+	}
+
+	// Sprint.
+	{
+		const t0 = { t: 1000 };
+		const { rules, v } = play({ setup: [{ mode: "sprint" }, { size: "large" }], t0 });
+		check("sprint is the Small field with a 90 s limit, the pick of a size kept aside", v.mode === "sprint" && v.size === "small" && v.limit === 90_000 && v.sizePick === "large");
+		t0.t += 30_000;
+		check("a timeout before the host's clock agrees is refused", typeof rules.apply({ action: { timeout: v.match }, by: "me" }) === "string" && rules.view().phase === "play");
+		t0.t += 70_000;
+		rules.apply({ action: { timeout: v.match }, by: "me" });
+		const r = rules.result();
+		check("sprint times out: solved false, mode sprint", rules.view().phase === "over" && r?.solved === false && r.facts.mode === "sprint" && r.title === "TIME'S UP");
+		rules.init({ seats: solo, opts: {}, seed: 12, match: 1 });
+		check("PLAY AGAIN keeps the sprint and the size picked before it", rules.view().mode === "sprint" && rules.view().sizePick === "large" && rules.nextGame().size === "large");
+	}
+	{
+		const { rules, v } = play({ setup: [{ mode: "sprint" }] });
+		clear(rules, v, 60_000);
+		const r = rules.result();
+		check("sprint cleared in time: solved true, facts.mode sprint", r.solved === true && r.facts.mode === "sprint");
+		const late = play({ setup: [{ mode: "sprint" }] });
+		clear(late.rules, late.v, 120_000);
+		check("a clear past the limit is a timeout", late.rules.result()?.solved === false);
+	}
+	{
+		const t0 = { t: 0 };
+		const { rules } = play({ seats: two, setup: [{ mode: "sprint" }], t0 });
+		t0.t += 100_000;
+		rules.apply({ action: { bot: 1 }, by: "b" });
+		check("a bot's poll past the limit ends a sprint race", rules.view().phase === "over" && rules.view().winner === null);
+		{
+			// The arcade's outcome() (lib/stats.js) reads one slot holding every player as "drawn": nobody beat anybody.
+			const r = rules.result();
+			check("a sprint at a table with no winner: one slot with everybody, so nobody wins", r.kind === "ffa" && r.ranking.length === 1 && r.ranking[0].length === 2 && r.ranking[0].includes("me") && r.ranking[0].includes("b"), JSON.stringify(r.ranking));
+		}
+	}
+	{
+		const { rules, v } = play();
+		clear(rules, v, 70_000);
+		const r = rules.result();
+		check("normal play adds no facts.mode", !("mode" in r.facts) && r.solved === true && r.seatFacts.me.ms === 70_000);
+	}
+
+	// Dailies are never in a mode.
+	for (const mode of ["zen", "sprint"]) {
+		const { rules, v } = play({ setup: [{ mode }, { size: "medium" }], start: { start: "daily" } });
+		clear(rules, v, 70_000);
+		const r = rules.result();
+		check(`daily with ${mode} picked is played in normal mode at the size picked`, v.mode === "normal" && v.size === "medium" && v.daily && !("mode" in r.facts) && r.facts.daily === true && r.seatFacts.me.ms === 70_000);
+	}
+	{
+		const fresh = R.race({ host: () => "me", now: () => 0, last: () => ({ size: "medium", onHit: "out", mode: "sprint" }) });
+		fresh.init({ seats: solo, seed: 3, match: 0 });
+		check("a first game takes the phone's last mode", fresh.view().mode === "sprint" && fresh.view().size === "medium");
+		const tbl = R.race({ host: () => "me", now: () => 0, last: () => ({ mode: "zen" }) });
+		tbl.init({ seats: two, seed: 3, match: 0 });
+		check("…but never zen at a table", tbl.view().mode === "normal");
+		const heir = R.race({ host: () => "me" });
+		heir.restore({ snapshot: { ...fresh.snapshot() } });
+		check("a restored game keeps its mode", heir.view().pick === "sprint");
+		const old = fresh.snapshot();
+		delete old.pick; delete old.mode; delete old.sizePick;
+		const heir2 = R.race({ host: () => "me" });
+		heir2.restore({ snapshot: old });
+		check("a snapshot from before modes restores as normal", heir2.view().mode === "normal");
+	}
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe mastery ladder (shared/modes.js)");
+
+{
+	const AM = globalThis.arcadeModes;
+	const T = SIZE_IDS;
+	let l = AM.readLadder(null);
+	const open = (x = l) => JSON.stringify(T.map((t) => AM.isOpen(x, T, t)));
+	check("a new player has Small only", open() === "[true,false,false]");
+	check("the lock says what to solve", AM.lockText(AM.status(l, T)[1], (x) => SIZES[x].label) === "Solve 3 Small to unlock Medium");
+	l = AM.recordSolve(AM.recordSolve(l, "small"), "small");
+	check("two Small solves are not enough (2 of 3)", !AM.isOpen(l, T, "medium") && AM.status(l, T)[1].have === 2);
+	l = AM.recordSolve(l, "small");
+	check("the third opens Medium, and only Medium", open() === "[true,true,false]");
+	l = AM.recordSolve(AM.recordSolve(AM.recordSolve(l, "medium"), "medium"), "medium");
+	check("three Medium open Large", open() === "[true,true,true]");
+	check("used-before: Large played earlier keeps Large and everything below open", open(AM.markUsed(AM.readLadder(null), ["large"])) === "[true,true,true]");
+	check("used-before: Medium played earlier opens Medium, not Large", open(AM.markUsed(AM.readLadder(null), ["medium"])) === "[true,true,false]");
+	check("unlock all opens every size and can be undone", open(AM.setAll(AM.readLadder(null), true)) === "[true,true,true]" && open(AM.setAll(AM.setAll(AM.readLadder(null), true), false)) === "[true,false,false]");
+	const kept = AM.markUsed(AM.recordSolve(AM.readLadder(null), "small"), ["medium"]);
+	const back = AM.readLadder(JSON.parse(JSON.stringify(kept)));
+	check("a ladder survives a storage round-trip", JSON.stringify(back) === JSON.stringify(kept) && open(back) === open(kept));
+	check("junk in storage reads as an empty ladder", JSON.stringify(AM.readLadder("nope")) === '{"n":{},"used":{},"all":false}');
+}
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

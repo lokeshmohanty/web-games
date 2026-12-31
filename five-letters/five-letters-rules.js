@@ -172,20 +172,69 @@
 		return o[((n % o.length) + o.length) % o.length];
 	}
 
+	// ------------------------------------------------------------ themed weeks
+	//
+	// five-letters-themes.js (generated from WordNet's lexicographer files,
+	// tools/build-meanings.mjs) groups the answers into themes. Every week
+	// (Monday to Sunday, counted from 1970-01-05, so no year edge) has one
+	// theme: the themes take the weeks in a fixed shuffle that is drawn
+	// again after each round, so each comes once a round. The theme is a
+	// label and a pool for free play ("this week's theme"); it never picks
+	// the daily word, which stays dailyIndex's whole-list shuffle (owner's
+	// rule, 2026-12-31: the daily keeps the full pool, no repeats until it
+	// is spent, and every date keeps its word). Only when the daily word
+	// happens to be one of the week's theme's is that said, at the end.
+	// No themes data (the file did not load): no themed weeks.
+	const MIN_THEME = 40;
+	const THEMES = (() => {
+		const list = globalThis.fiveLettersThemes?.list;
+		if (!Array.isArray(list)) return [];
+		const at = new Map(ANSWERS.map((w, i) => [w, i]));
+		return list
+			.map((t) => ({ id: String(t.id), name: String(t.name), pool: String(t.words ?? "").split(" ").map((w) => at.get(w)).filter((i) => i != null) }))
+			.filter((t) => t.pool.length >= MIN_THEME);
+	})();
+	/** A shuffled copy of `list`, fixed by `key`. */
+	function shuffled(list, key) {
+		const rng = rngFrom(hashString(key));
+		const o = list.slice();
+		for (let i = o.length - 1; i > 0; i--) {
+			const j = Math.floor(rng() * (i + 1));
+			[o[i], o[j]] = [o[j], o[i]];
+		}
+		return o;
+	}
+	/** The week of `date` ("YYYY-MM-DD", Monday first) as { week (counted from 1970-01-05), weekday (0 Monday … 6) }. */
+	function weekOf(date) {
+		const [y, m, d] = date.split("-").map(Number);
+		const n = Math.round(Date.UTC(y, m - 1, d) / 86_400_000) - 4;
+		return { week: Math.floor(n / 7), weekday: ((n % 7) + 7) % 7 };
+	}
+	const mod = (a, n) => ((a % n) + n) % n;
+	/** The week's theme { id, name, pool }, the same for everyone that week; null with no themes. */
+	function weekTheme(date) {
+		if (!THEMES.length) return null;
+		const { week } = weekOf(date);
+		const T = THEMES.length;
+		const round = Math.floor(week / T);
+		const order = shuffled(THEMES.map((_, i) => i), `five-letters:weeks:${LIST_ID}:${T}:${round}`);
+		return THEMES[order[mod(week, T)]];
+	}
 	/**
 	 * A new word for a run's `seed` and `match`, as an index into ANSWERS,
 	 * from those `seen` (a Set of indices) does not hold. `last`: the word
 	 * just played, never dealt again at once even when the deck starts over.
+	 * `pool`: draw only from these indices (a theme's); spent, only that pool starts over.
 	 * Returns { index, fresh } — `fresh`: the deck was spent and started again.
 	 */
-	function drawNew(key, seen, last = -1) {
+	function drawNew(key, seen, last = -1, pool = null) {
 		const rng = rngFrom(hashString(key));
-		let open = [];
-		for (let i = 0; i < ANSWERS.length; i++) if (!seen.has(i)) open.push(i);
+		const all = pool ?? Array.from(ANSWERS, (_, i) => i);
+		let open = all.filter((i) => !seen.has(i));
 		let fresh = false;
 		if (!open.length) {
 			fresh = true;
-			open = Array.from(ANSWERS, (_, i) => i).filter((i) => i !== last);
+			open = all.filter((i) => i !== last);
 		}
 		return { index: open[Math.floor(rng() * open.length)], fresh };
 	}
@@ -430,6 +479,7 @@
 			strict: o?.strict === true,
 			word: o?.word === "daily" ? "daily" : "new",
 			timer: TIMERS.includes(o?.timer) ? o.timer : 60,
+			themed: o?.themed === true && THEMES.length > 0, // free play from this week's theme
 		});
 		/** The bots' level: the platform's picker (Easy / Medium / Hard) on LEVELS' own names, one for the race. */
 		const levelOf = (l) => (l === "easy" ? "easy" : l === "hard" ? "sharp" : "normal");
@@ -470,19 +520,30 @@
 			const daily = how === "daily";
 			let index;
 			let fresh = false;
+			let pool = null;
+			let theme = null;
+			let dailyOf = null;
 			if (daily) {
 				index = dailyIndex(date);
+				// Said at the end when the word happens to be of the week's theme.
+				const wt = weekTheme(date);
+				dailyOf = wt?.pool.includes(index) ? wt.name : null;
 				s.playedDaily = date;
 			} else {
 				const key = s.seed != null ? seedKey(s.seed, s.match + 1) : `five-letters:random:${(random() * 2 ** 32) >>> 0}`;
 				const { own, all } = seenBy();
+				// Themed: from this week's theme alone (its pool starts over when every word in it has been dealt).
+				if (s.themed) {
+					theme = weekTheme(date);
+					pool = theme?.pool ?? null;
+				}
 				// Words none of the table has been dealt; when there are none, words the host has not.
-				({ index, fresh } = drawNew(key, all, s.answer ?? -1));
-				if (fresh) ({ index, fresh } = drawNew(key, own, s.answer ?? -1));
+				({ index, fresh } = drawNew(key, all, s.answer ?? -1, pool));
+				if (fresh) ({ index, fresh } = drawNew(key, own, s.answer ?? -1, pool));
 			}
 			// Dealt: not dealt again on the host's device, nor (as far as the host knows) on anyone's.
 			try {
-				deck?.mark(index, fresh);
+				deck?.mark(index, fresh, pool);
 			} catch {}
 			for (const id of Object.keys(s.decks ?? {})) {
 				const d = deckFrom(s.decks[id]);
@@ -495,6 +556,8 @@
 				race: `${((random() * 2 ** 32) >>> 0).toString(36)}${((random() * 2 ** 32) >>> 0).toString(36)}`,
 				phase: "play",
 				daily: daily ? date : null,
+				raceTheme: theme?.name ?? null, // free play from the week's theme
+				dailyOf, // today's word, when it is of the week's theme
 				answer: index,
 				rows: Object.fromEntries(s.players.map((id) => [id, []])),
 				rowAt: Object.fromEntries(s.players.map((id) => [id, 0])),
@@ -543,7 +606,7 @@
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer }) : last();
+					saved = prev ? (prev.next ?? { strict: prev.strict, word: "new", timer: prev.timer, themed: prev.themed }) : last();
 				} catch {}
 				const o = optsOf(saved);
 				s = {
@@ -552,6 +615,9 @@
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					strict: o.strict,
+					themed: o.themed,
+					raceTheme: null, // the theme name of the race dealt (free play from the theme), or null
+					dailyOf: null, // the week's theme, when the daily dealt is one of its words
 					timer: o.timer, // seconds a guess (TIMERS); in force only with others
 					level: levelOf(opts?.botLevel), // the bots' (LEVELS), from the platform's picker
 					next: null, // the next game's choices, picked at the end
@@ -584,10 +650,12 @@
 					s.decks[by] = { id: d.id, bits: d.bits };
 					return;
 				}
-				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a)) {
+				if (s.phase === "setup" && !a.start && ("strict" in a || "timer" in a || "themed" in a)) {
 					if (by !== host()) return "only the host sets up";
 					if ("strict" in a && typeof a.strict !== "boolean") return "no such setting";
 					if ("timer" in a && !TIMERS.includes(a.timer)) return "no such timer";
+					if ("themed" in a && (typeof a.themed !== "boolean" || (a.themed && !THEMES.length))) return "no such setting";
+					if ("themed" in a) s.themed = a.themed;
 					if ("strict" in a) s.strict = a.strict;
 					if ("timer" in a) s.timer = a.timer;
 					return;
@@ -653,6 +721,10 @@
 					race: s.race,
 					phase: s.phase,
 					strict: s.strict,
+					themed: s.themed,
+					weekTheme: weekTheme(today_())?.name ?? null,
+					theme: s.raceTheme ?? null,
+					dailyOf: s.dailyOf ?? null,
 					timer: (s.seated ?? s.players.length) > 1 ? s.timer : 0,
 					level: s.level,
 					bots: s.bots.length,
@@ -707,6 +779,8 @@
 				};
 				const details = [{ label: "The word", value: W }];
 				if (s.daily) details.push({ label: "Today's word", value: s.daily });
+				if (s.raceTheme) details.push({ label: "Theme", value: `${s.raceTheme} week` });
+				if (s.dailyOf) details.push({ label: "Theme", value: `${s.dailyOf} week: today's word is one of them!` });
 				if (s.strict) details.push({ label: "Rule", value: "use your hints" });
 				for (const id of ranking.flat()) if (details.length < 8) details.push({ label: (s.names?.[id] || "Player").slice(0, 32), value: line(id) });
 				const seated = s.seated ?? s.players.length;
@@ -759,23 +833,104 @@
 			 * at the end ("Next game: … · CHANGE"); `dailyPlayed`: today's word
 			 * was dealt in this run already, so it is not offered again today.
 			 */
-			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer }), dailyPlayed: s.playedDaily === today_() }),
+			nextGame: () => ({ ...optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, themed: s.themed }), weekTheme: weekTheme(today_())?.name ?? null, dailyPlayed: s.playedDaily === today_() }),
 			/** Not a rule: pick the next game's choices once this one is over (the host's page, on its own live rules). */
-			setNext({ strict, word: w, timer } = {}) {
+			setNext({ strict, word: w, timer, themed } = {}) {
 				if (s.phase !== "over") return "only once the game is over";
 				if (strict != null && typeof strict !== "boolean") return "no such setting";
 				if (w != null && !WORDS.includes(w)) return "today's word or a new one";
 				if (w === "daily" && s.playedDaily === today_()) return "today's word was played already";
 				if (timer != null && !TIMERS.includes(timer)) return "no such timer";
-				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer });
-				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}) });
+				if (themed != null && typeof themed !== "boolean") return "no such setting";
+				const n = optsOf(s.next ?? { strict: s.strict, word: "new", timer: s.timer, themed: s.themed });
+				s.next = optsOf({ ...n, ...(strict != null ? { strict } : {}), ...(w != null ? { word: w } : {}), ...(timer != null ? { timer } : {}), ...(themed != null ? { themed } : {}) });
 			},
 		};
+	}
+
+	// ---- the word book: answers this device has found ------------------------
+	//
+	// { words: { word: { at, n } }, hist: [games won in 1 … ROWS], fails, last }.
+	// A word is in it once (its first date, its fewest guesses); the histogram
+	// counts every finished game once (`last`, the race's id, stops a reload at
+	// the end counting it again). Made for this page's own seat only: a rival's
+	// win, a race this seat left, or one it has not finished makes nothing.
+	const DAY_MS = 86_400_000;
+	const ANSWER_AT = new Map(ANSWERS.map((w, i) => [w, i]));
+	const b36 = (n, w) => n.toString(36).padStart(w, "0");
+	/**
+	 * A book from storage (or null): the packed form `bookPack` makes, or the
+	 * plain { words: { word: { at, n } } } this branch first used. Anything
+	 * unsound in it is dropped: unknown words, counts out of range, junk.
+	 */
+	const bookFrom = (b) => {
+		const words = {};
+		const keep = (w, n, at) => {
+			if (ANSWER_AT.has(w) && Number.isInteger(n) && n >= 1 && n <= ROWS && Number.isFinite(at)) words[w] = { at, n };
+		};
+		if (typeof b?.w === "string") {
+			// Seven characters a word, no separators: its index (3, base 36), its day (3), its guesses (1).
+			for (let k = 0; k + 7 <= b.w.length; k += 7) {
+				const i = parseInt(b.w.slice(k, k + 3), 36);
+				keep(ANSWERS[i], Number(b.w[k + 6]), parseInt(b.w.slice(k + 3, k + 6), 36) * DAY_MS);
+			}
+		} else for (const [w, x] of Object.entries(b?.words ?? {})) keep(w, x?.n, x?.at);
+		const h = b?.h ?? b?.hist;
+		const hist = Array.from({ length: ROWS }, (_, i) => (Number.isInteger(h?.[i]) && h[i] > 0 ? h[i] : 0));
+		const f = b?.f ?? b?.fails;
+		const l = b?.l ?? b?.last;
+		return { words, hist, fails: Number.isInteger(f) && f > 0 ? f : 0, last: typeof l === "string" ? l : null };
+	};
+	/**
+	 * The book as the page stores it: { w, h, f, l } — `w` a string of seven
+	 * characters a word (all 2,485 are about 17 KB), the date kept to the day.
+	 * The game's whole store is held to 64 KB by the arcade.
+	 */
+	const bookPack = (book) => {
+		const b = bookFrom(book);
+		let w = "";
+		for (const [word, x] of Object.entries(b.words)) w += b36(ANSWER_AT.get(word), 3) + b36(Math.max(0, Math.min(46655, Math.floor(x.at / DAY_MS))), 3) + x.n;
+		return { w, h: b.hist, f: b.fails, l: b.last };
+	};
+	/** { race, word, solved, n, at } for `self`'s finished game in view `v`, or null. The word is only in a view at the end. */
+	function bookEntry(v, self, at = Date.now()) {
+		const d = v?.you?.done;
+		if (self == null || !d || !v.players?.includes(self) || v.left?.[self] || typeof v.race !== "string" || !ANSWER_AT.has(v.answer)) return null;
+		if (d.solved && !(Number.isInteger(d.n) && d.n >= 1 && d.n <= ROWS)) return null;
+		return { race: v.race, word: v.answer, solved: !!d.solved, n: d.n, at };
+	}
+	/** `book` with `e` counted (the same race twice counts once); a new object. */
+	function bookAdd(book, e) {
+		const b = bookFrom(book);
+		if (!e || e.race === b.last) return b;
+		b.last = e.race;
+		if (!e.solved) {
+			b.fails++;
+			return b;
+		}
+		b.hist[e.n - 1]++;
+		const old = b.words[e.word];
+		b.words[e.word] = old ? { at: old.at, n: Math.min(old.n, e.n) } : { at: e.at, n: e.n };
+		return b;
+	}
+
+	/**
+	 * The "ghost" of a player who plays the daily alone: what is usual for
+	 * them, from their own book (the histogram) and best time — { games, avg
+	 * (guesses a win, one decimal), ms (their fastest) }, or null with no win
+	 * on record.
+	 */
+	function usualOf(book, best) {
+		const b = bookFrom(book);
+		const games = b.hist.reduce((a, n) => a + n, 0);
+		if (!games) return null;
+		const sum = b.hist.reduce((a, n, k) => a + n * (k + 1), 0);
+		return { games, avg: Math.round((sum / games) * 10) / 10, ms: Number.isFinite(best?.fastest) && best.fastest > 0 ? best.fastest : null };
 	}
 
 	globalThis.fiveLettersRules = {
 		ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, LEN, ROWS, LEVELS, LEVEL_IDS, BOTS_A_POLL, PROBES, AGAINST, TAKEOVER_MAX_MS, TIMERS, TIMER_GRACE_MS, HURRY,
 		marksOf, codesOf, patternOf, patternText, isWord, strictMiss, rngFrom, hashString, today, clock,
-		dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
+		bookFrom, bookPack, bookEntry, bookAdd, usualOf, THEMES, weekOf, weekTheme, dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
 	};
 })();

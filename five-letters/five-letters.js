@@ -21,7 +21,7 @@
 // colour is the theme's, so it follows light, dark and neon.
 
 const FL = fiveLettersRules;
-const { LEN, ROWS, ANSWERS, isWord, strictMiss, today, clock, deckFrom, deckTo } = FL;
+const { LEN, ROWS, ANSWERS, isWord, strictMiss, today, clock, deckFrom, deckTo, bookFrom, bookPack, bookEntry, bookAdd, usualOf } = FL;
 
 // ------------------------------------------------------------------ storage
 //
@@ -41,14 +41,16 @@ const store = {
 /** This device's dealt words (the rules deal from it on the host; every phone adds the word it saw at the end). */
 const deck = {
 	seen: () => deckFrom(storage.seen),
-	mark(index, fresh = false) {
-		const seen = fresh ? new Set() : deckFrom(storage.seen);
+	/** `pool`: a themed deal's; spent, only that pool's words are forgotten, not the rest of the deck. */
+	mark(index, fresh = false, pool = null) {
+		const seen = fresh && !pool ? new Set() : deckFrom(storage.seen);
+		if (fresh && pool) for (const i of pool) seen.delete(i);
 		if (seen.has(index) && !fresh) return;
 		seen.add(index);
 		store.set("seen", deckTo(seen));
 	},
 };
-const rules = FL.race({ host: () => arcade.party?.host ?? null, deck, last: () => ({ strict: storage.strict === true, timer: storage.timer }) });
+const rules = FL.race({ host: () => arcade.party?.host ?? null, deck, last: () => ({ strict: storage.strict === true, timer: storage.timer, themed: storage.themed === true }) });
 arcade.managed(rules);
 
 // ------------------------------------------------------------------ chrome
@@ -153,6 +155,10 @@ style.textContent = `
 	/* A short phone: the name is in the bar above already, and the start buttons need the room. */
 	@media (max-height: 700px) { .fl-setup h2 { display: none; } }
 	.fl-logo { --ts: 34px; --tg: 4px; grid-auto-rows: 34px; }
+	.fl-theme { font-size: 0.8rem; color: var(--ink-2); text-align: center; line-height: 1.4; }
+	.fl-theme b { color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; }
+	.fl-ghost { width: 100%; max-width: 520px; min-height: 20px; flex: none; font-size: 0.8rem; color: var(--ink-2); text-align: center; opacity: 0.85; }
+	.fl-ghost[hidden] { display: none; }
 	.fl-hint { font-size: 0.8rem; color: var(--ink-2); text-align: center; line-height: 1.45; }
 	.fl-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 	.fl-opt > span { font-size: 0.75rem; color: var(--ink-2); letter-spacing: 0.1em; }
@@ -176,6 +182,20 @@ style.textContent = `
 	.fl-next b { color: var(--ink); font-weight: 600; }
 	.fl-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 	.fl-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	/* The word book: the guess histogram, then every word found, by first letter. */
+	.fl-book { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+	.fl-book-head { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+	.fl-book-head .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	.fl-book-count { font-size: 0.85rem; color: var(--ink-2); letter-spacing: 0.08em; text-align: right; }
+	.fl-hist { display: grid; grid-template-columns: 28px 1fr 32px; align-items: center; gap: 4px 8px; font-size: 0.8rem; color: var(--ink-2); }
+	.fl-hist > i { display: block; height: 18px; min-width: 2px; border-radius: 3px; background: var(--accent); }
+	.fl-hist > i.fail { background: var(--ink-3); }
+	.fl-hist > b { font-weight: 600; color: var(--ink); text-align: right; }
+	.fl-letter { margin: 6px 0 0; font-size: 0.8rem; letter-spacing: 0.18em; color: var(--ink-2); border-bottom: 2px solid var(--rule); font-weight: 400; }
+	.fl-entry { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: 0.8rem; color: var(--ink-2); }
+	.fl-entry b { font-size: 0.95rem; letter-spacing: 0.14em; color: var(--ink); text-transform: uppercase; }
+	.fl-entry span { text-align: right; }
+	.fl-entry p { grid-column: 1 / -1; margin: 2px 0 0; line-height: 1.35; overflow-wrap: anywhere; }
 `;
 document.head.append(style);
 
@@ -194,6 +214,8 @@ const clockEl = el("div", "fl-read right");
 hud.append(rowEl, titleEl, clockEl);
 hud.setAttribute("aria-live", "off");
 const raceEl = el("div", "fl-race");
+const ghostEl = el("div", "fl-ghost");
+ghostEl.hidden = true;
 const nextEl = el("div", "fl-next");
 nextEl.hidden = true;
 const setupEl = el("div", "fl-setup");
@@ -208,7 +230,7 @@ const answerEl = el("div", "fl-answer");
 answerEl.hidden = true;
 const keysEl = el("div", "fl-keys");
 keysEl.setAttribute("aria-label", "Keyboard");
-stage.append(hud, raceEl, nextEl, setupEl, bay, msg, answerEl, keysEl);
+stage.append(hud, raceEl, ghostEl, nextEl, setupEl, bay, msg, answerEl, keysEl);
 document.body.append(stage);
 
 /** The tiles: ROWS x LEN, built once. */
@@ -256,6 +278,7 @@ let shownMatch = -1;
 let finishedMatch = 0;
 let best = {}; // { fewest, fastest }
 let dailyDone = {}; // date → { n, ms }
+let book = bookFrom(null); // the word book (see five-letters-rules.js): words found, guess histogram
 
 const me = () => arcade.party?.self ?? null;
 const isHost = () => arcade.isHost();
@@ -455,6 +478,8 @@ function onState() {
 	if (state.match !== shownMatch && state.phase !== "setup") {
 		// A new race: nothing typed, nothing turning, every row as it stands (a remount shows them at once).
 		shownMatch = state.match;
+		// The daily alone: what is usual for this player, held from the start (this game is not in it yet).
+		usual = state.daily && state.players.length === 1 ? usualOf(book, best) : null;
 		shownRows = myRows().length;
 		turning = -1;
 		sent = null;
@@ -494,6 +519,7 @@ function onState() {
 	if (state.phase === "play" && isHost()) {
 		// The choices played, remembered on the host's device for its next first game.
 		if (storage.strict !== state.strict) store.set("strict", state.strict);
+		if (storage.themed !== state.themed && (state.themed || storage.themed != null)) store.set("themed", state.themed);
 		if (state.players.length > 1 && storage.timer !== state.timer) store.set("timer", state.timer);
 	}
 	if (state.match !== lastMatch) {
@@ -534,6 +560,7 @@ function finish() {
 			store.set("best", best);
 		}
 	}
+	collect();
 	if (state.daily && d) {
 		const kept = Object.entries(dailyDone).sort(([a], [b]) => b.localeCompare(a)).slice(0, 59);
 		dailyDone = Object.fromEntries([[state.daily, { solved: !!d.solved, n: d.n, ms: d.ms }], ...kept]);
@@ -565,6 +592,7 @@ function pickNext(change) {
 	if (rules.setNext(change) !== undefined) return;
 	const n = rules.nextGame();
 	store.set("strict", n.strict);
+	store.set("themed", n.themed);
 	if (state.players.length > 1) store.set("timer", n.timer);
 	renderNext();
 }
@@ -586,7 +614,7 @@ function renderNext() {
 	};
 	const what = el("span");
 	const extra = [state.players.length > 1 ? timerWords(n.timer) : null].filter(Boolean);
-	what.append(document.createTextNode("Next game: "), el("b", null, [n.word === "daily" ? "today's word" : "a new word", ruleWords(n.strict), ...extra].join(" · ")));
+	what.append(document.createTextNode("Next game: "), el("b", null, [n.word === "daily" ? "today's word" : n.themed && n.weekTheme ? "a new word from the week's theme" : "a new word", ruleWords(n.strict), ...extra].join(" · ")));
 	const line = el("div", "fl-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
@@ -616,6 +644,8 @@ function optionRows(o, pick, { withWord = false, disabled = false, compact = fal
 		return box;
 	};
 	const rows = [row("HINTS", "strict", [[false, "ANY WORD", "guess freely"], [true, "USE THEM", "keep what you found"]], o.strict)];
+	// This week's theme, when the themes loaded: free play from its pool (the daily is always the week's).
+	if (o.weekTheme) rows.push(row("WORDS", "themed", [[false, "ANY WORD"], [true, o.weekTheme.toUpperCase(), "this week's theme"]], o.themed));
 	// The guess timer, with others only (the bots' level is the platform's picker).
 	if (state.players.length > 1) rows.push(row("TIMER", "timer", [[0, "OFF"], [60, "60 S"], [120, "120 S"]], o.timer));
 	if (withWord) rows.push(row("WORD", "word", [["new", "A NEW WORD"], ["daily", dailyPlayed ? "TODAY'S · PLAYED" : "TODAY'S"]], o.word));
@@ -624,13 +654,93 @@ function optionRows(o, pick, { withWord = false, disabled = false, compact = fal
 
 // --------------------------------------------------------------- the screens
 
+// ----------------------------------------------------------------- the word book
+//
+// Every answer this device's player has found, with its date and the guesses
+// it took, and the histogram of how every game ended. Meanings come from
+// five-letters-meanings.json (WordNet, README.md), fetched the first time the
+// book is opened and never with the game.
+
+let bookOpen = false;
+let meanings = null; // word → text, once fetched ({} when it could not be)
+function collect() {
+	const e = bookEntry(state, me());
+	if (!e) return;
+	const next = bookAdd(book, e);
+	if (JSON.stringify(next) === JSON.stringify(book)) return;
+	book = next;
+	store.set("book", bookPack(book));
+}
+function loadMeanings() {
+	if (meanings) return;
+	meanings = {};
+	arcade
+		.request("asset", { path: "five-letters-meanings.json", as: "text" })
+		.then((r) => {
+			meanings = JSON.parse(r.text);
+			if (bookOpen) {
+				lastSetup = "";
+				render();
+			}
+		})
+		.catch(() => {}); // no meanings: the book is the same without them
+}
+const dateOf = (at) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+function renderBook() {
+	const found = Object.entries(book.words).sort(([a], [b]) => a.localeCompare(b));
+	const box = el("div", "fl-book");
+	const head = el("div", "fl-book-head");
+	const back = el("button", "neon-btn", "BACK");
+	back.type = "button";
+	back.dataset.bookBack = "";
+	back.addEventListener("click", () => {
+		bookOpen = false;
+		lastSetup = "";
+		render();
+	});
+	const count = el("div", "fl-book-count", `${found.length} ${found.length === 1 ? "word" : "words"} found`);
+	count.dataset.bookCount = "";
+	head.append(back, count);
+	box.append(head);
+	const hist = el("div", "fl-hist");
+	hist.dataset.hist = "";
+	const top = Math.max(1, ...book.hist, book.fails);
+	const bar = (label, n, cls = "") => {
+		const i = el("i", cls);
+		i.style.width = `${(n / top) * 100}%`;
+		hist.append(el("span", null, label), i, el("b", null, String(n)));
+	};
+	book.hist.forEach((n, k) => bar(String(k + 1), n));
+	bar("✗", book.fails, "fail");
+	box.append(hist);
+	if (!found.length) box.append(el("div", "fl-hint", "No words yet. Every word you find is kept here."));
+	let letter = "";
+	for (const [w, x] of found) {
+		if (w[0] !== letter) {
+			letter = w[0];
+			const h = el("h3", "fl-letter", letter.toUpperCase());
+			h.dataset.letter = letter;
+			box.append(h);
+		}
+		const row = el("div", "fl-entry");
+		row.dataset.word = w;
+		row.append(el("b", null, w), el("span", null, `${x.n} ${x.n === 1 ? "guess" : "guesses"} · ${dateOf(x.at)}`));
+		if (meanings?.[w]) row.append(el("p", null, meanings[w]));
+		box.append(row);
+	}
+	return box;
+}
+
 let lastSetup = "";
 function renderSetup() {
-	const key = JSON.stringify([state.phase, state.strict, isHost(), arcade.party?.host, state.players.length, dailyDone[today()] ?? null]);
+	if (state.phase !== "setup") bookOpen = false;
+	const key = JSON.stringify([state.phase, state.strict, isHost(), arcade.party?.host, state.players.length, dailyDone[today()] ?? null, state.weekTheme, state.themed, bookOpen, Object.keys(book.words).length, book.hist, book.fails, meanings ? Object.keys(meanings).length : -1]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	setupEl.replaceChildren();
 	if (state.phase !== "setup") return;
+	if (bookOpen) return void setupEl.append(renderBook());
 	const logo = el("div", "fl-board fl-logo");
 	logo.setAttribute("aria-hidden", "true");
 	[..."words"].forEach((ch, i) => {
@@ -639,6 +749,12 @@ function renderSetup() {
 		logo.append(t);
 	});
 	setupEl.append(logo, el("h2", null, "GUESS THE WORD"));
+	if (state.weekTheme) {
+		const t = el("div", "fl-theme");
+		t.dataset.week = "";
+		t.append(el("b", null, `${state.weekTheme} week`), document.createTextNode(" · free play can draw from it"));
+		setupEl.append(t);
+	}
 	const host = isHost();
 	setupEl.append(el("div", "fl-hint", !host
 		? `${nameOf(arcade.party?.host)} is setting up the game. Everybody hunts the same word; the fewest guesses win.`
@@ -658,7 +774,16 @@ function renderSetup() {
 	fresh.dataset.start = "new";
 	fresh.disabled = !host;
 	fresh.addEventListener("click", () => host && arcade.act({ start: "new" }));
-	go.append(daily, fresh);
+	const words = el("button", "neon-btn fl-plain", Object.keys(book.words).length ? `WORDS · ${Object.keys(book.words).length}` : "WORDS");
+	words.type = "button";
+	words.dataset.words = "";
+	words.addEventListener("click", () => {
+		bookOpen = true;
+		loadMeanings();
+		lastSetup = "";
+		render();
+	});
+	go.append(daily, fresh, words);
 	setupEl.append(go);
 }
 
@@ -706,6 +831,16 @@ function renderRace() {
 	);
 }
 
+let usual = null; // { games, avg, ms }: this player's usual, shown on the daily alone
+/** "Your usual: 3.8 guesses · best 0:42", nothing without a history. */
+function renderGhost() {
+	const show = !!usual && state.phase !== "setup" && !choosingNext;
+	ghostEl.hidden = !show;
+	if (!show) return;
+	const text = `Your usual: ${usual.avg.toFixed(1)} guesses${usual.ms ? ` · best ${clock(usual.ms)}` : ""}`;
+	if (ghostEl.textContent !== text) ghostEl.textContent = text;
+}
+
 let lastHud = "";
 function renderHud() {
 	const idle = state.phase === "setup";
@@ -715,7 +850,7 @@ function renderHud() {
 	const left_ = timeLeft();
 	const hurry = left_ != null && left_ < 15_000;
 	const right = idle ? "" : hurry ? `0:${String(Math.max(0, Math.ceil(left_ / 1000))).padStart(2, "0")}` : clock(elapsed());
-	const mid = idle ? "SETUP" : `${state.daily ? "TODAY'S WORD" : "A NEW WORD"}${state.strict ? " · HINTS" : ""}`;
+	const mid = idle ? "SETUP" : `${state.daily ? "TODAY'S WORD" : "A NEW WORD"}${state.theme ? ` · ${state.theme.toUpperCase()}` : ""}${state.strict ? " · HINTS" : ""}`;
 	const key = `${left}|${mid}|${right}|${hurry}`;
 	if (key === lastHud) return;
 	lastHud = key;
@@ -828,6 +963,7 @@ function render() {
 	renderRace();
 	renderNext();
 	renderHud();
+	renderGhost();
 	renderBoard();
 	renderKeys();
 	renderAnswer();
@@ -975,6 +1111,7 @@ arcade.init.then((init) => {
 	storage = init.storage ?? {};
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
+	book = bookFrom(store.get("book"));
 	storageReady = true;
 	onState();
 });
