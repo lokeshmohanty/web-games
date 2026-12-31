@@ -150,8 +150,8 @@ style.textContent = `
 	.st-next .st-opt > span { flex: none; width: 4.6em; text-align: left; }
 	.st-next .st-opt > div { flex: 1 1 auto; }
 	.st-next .st-opt button { font-size: 0.78rem; line-height: 1.1; padding: 2px 3px; }
-	/* A button's note (a best, a count) beside its name, not under it: a row is 44px, so the panel stays above the end card at 354x696. */
-	.st-next .st-opt button small { display: inline; margin-left: 0.3em; }
+	/* A button's note (a best) is left out here: every row is 44px, so the panel stays above the end card at 354x696. The setup screen has it. */
+	.st-next .st-opt button small { display: none; }
 `;
 document.head.append(style);
 
