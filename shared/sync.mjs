@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const SHARED = {
 	"die.js": ["ludo", "snakes-and-ladders"],
+	"modes.js": ["sudoku", "tile-trail", "defuse", "stack-up"],
 	"feel.js": ["sudoku", "five-in-a-row", "bubble-rush", "draw-guess", "stack-up", "defuse", "pairs", "tile-trail", "bingo-night", "pixel-logic", "five-letters"],
 };
 

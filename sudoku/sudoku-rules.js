@@ -319,6 +319,19 @@
 	const MISTAKES = ["unlimited", "three"];
 	const MISTAKES_OUT = 3;
 
+	/**
+	 * Modes (shared/modes.js): zen has no clock and no failing (alone only),
+	 * sprint is the Easy grid in three minutes, hard takes the notes and the
+	 * highlights away. A daily is always normal. `GRACE` is what a phone's
+	 * clock may differ from the host's before a timeout is refused.
+	 */
+	const MODES = ["normal", "zen", "sprint", "hard"];
+	const SPRINT_MS = 180000;
+	const SPRINT_LEVEL = "easy";
+	const GRACE = 3000;
+	/** shared/modes.js, loaded ahead of this file by the page (and by the tests). */
+	const arcadeModes = () => globalThis.arcadeModes;
+
 	const empties = (puzzle) => (puzzle ? [...puzzle].filter((ch) => ch === "0").length : 0);
 	const isGrid = (text) => typeof text === "string" && /^[0-9]{81}$/.test(text);
 
@@ -336,7 +349,7 @@
 				// The host's choices: the last race's, else the host's phone's last (`last()`).
 				let saved = null;
 				try {
-					saved = s ? { level: s.level, mistakes: s.mistakes } : last();
+					saved = s ? { level: s.level, mistakes: s.mistakes, mode: s.pick } : last();
 				} catch {}
 				s = {
 					match: s?.match ?? 0, // puzzles started in this run
@@ -346,6 +359,8 @@
 					start: null, // how the puzzle was dealt: "daily" | "new" | "resume"
 					level: LEVELS[saved?.level] ? saved.level : "easy", // the host's pick, shown to everyone while picking
 					mistakes: MISTAKES.includes(saved?.mistakes) ? saved.mistakes : "unlimited",
+					pick: MODES.includes(saved?.mode) && !(saved.mode === "zen" && seats.length > 1) ? saved.mode : "normal", // the host's pick of a mode
+					mode: "normal", // the mode this match runs in (a daily is always normal)
 					botLevel: botLevelOf(opts?.botLevel), // the platform's Easy / Medium / Hard, for every bot
 					out: {}, // id → true: three mistakes, out of this race
 					daily: null, // the date, when it is the daily puzzle
@@ -366,7 +381,7 @@
 
 			apply({ action, by }) {
 				const a = action ?? {};
-				if (!a.start && ("level" in a || "mistakes" in a)) {
+				if (!a.start && ("level" in a || "mistakes" in a || "mode" in a)) {
 					if (by !== host()) return "only the host sets up";
 					if (s.phase !== "pick") return "a race is on";
 					if ("level" in a) {
@@ -377,6 +392,11 @@
 						if (!MISTAKES.includes(a.mistakes)) return "no such setting";
 						s.mistakes = a.mistakes;
 					}
+					if ("mode" in a) {
+						if (!MODES.includes(a.mode)) return "no such mode";
+						if (a.mode === "zen" && s.players.length > 1) return "zen is for one player";
+						s.pick = a.mode;
+					}
 					return;
 				}
 				if (a.start) {
@@ -384,7 +404,7 @@
 					// host's phone, which it sends: it is in the host's storage).
 					if (by !== host()) return "only the host deals";
 					if (s.phase !== "pick") return "a race is on";
-					const level = LEVELS[a.level] ? a.level : LEVELS[s.level] ? s.level : "easy";
+					let level = LEVELS[a.level] ? a.level : LEVELS[s.level] ? s.level : "easy";
 					let made;
 					let daily = null;
 					if (a.start === "resume") {
@@ -393,7 +413,12 @@
 						made = { puzzle: r.puzzle, solution: r.solution, attempt: null };
 						daily = typeof r.daily === "string" ? r.daily.slice(0, 10) : null;
 						s.level = r.level;
+						// A puzzle comes back in the mode it was begun in (a sprint is never kept).
+						s.mode = daily ? "normal" : MODES.includes(r.mode) && r.mode !== "sprint" && !(r.mode === "zen" && s.players.length > 1) ? r.mode : "normal";
 					} else {
+						const mode = arcadeModes().modeFor(s.pick, { daily: a.start === "daily", seats: s.players.length, offered: MODES });
+						s.mode = mode;
+						if (mode === "sprint") level = SPRINT_LEVEL;
 						const date = today(new Date(now()));
 						const grid =
 							a.start === "daily" ? dailyPuzzle(date, level)
@@ -422,6 +447,14 @@
 					s.due = Object.fromEntries(s.bots.map((id) => [id, nextDue(s.startedAt)]));
 					return;
 				}
+				if (a.timeout != null) {
+					// A phone's clock ran out: the host's own clock must agree (give or take a moment).
+					if (s.phase !== "play" || a.timeout !== s.match) return;
+					if (s.mode !== "sprint") return "no clock";
+					if (now() - s.startedAt < SPRINT_MS - GRACE) return "not yet";
+					s.phase = "over";
+					return;
+				}
 				if (a.progress) {
 					const { match, right, ms, grid, mistakes, notes } = a.progress;
 					if (s.phase !== "play" || match !== s.match) return "that race is over";
@@ -431,6 +464,11 @@
 					s.progress[by] = Math.max(0, Math.min(total, right | 0));
 					// The phone's own count (an older phone sends none): taken as said.
 					if (Number.isInteger(mistakes) && Number.isInteger(notes)) s.marks = { ...(s.marks ?? {}), [by]: { mistakes: Math.max(0, mistakes), notes: Math.max(0, notes) } };
+					// A finish past the sprint's limit is a timeout, not a win.
+					if (s.mode === "sprint" && ms != null && ms > SPRINT_MS + GRACE) {
+						s.phase = "over";
+						return;
+					}
 					if (ms != null && s.progress[by] === total) {
 						s.times[by] = Math.max(0, ms | 0);
 						s.grid = isGrid(grid) ? grid : null;
@@ -438,7 +476,7 @@
 						s.phase = "over";
 						return;
 					}
-					if (s.mistakes === "three" && (mistakes | 0) >= MISTAKES_OUT) {
+					if (s.mistakes === "three" && s.mode !== "zen" && (mistakes | 0) >= MISTAKES_OUT) {
 						s.out = { ...(s.out ?? {}), [by]: true };
 						// Everyone out (bots never err, so a table with bots races on): the race ends, nobody solved it.
 						if (s.players.every((id) => s.out[id])) s.phase = "over";
@@ -451,6 +489,10 @@
 					if (s.phase !== "play") return;
 					const t = now();
 					const total = empties(s.puzzle);
+					if (s.mode === "sprint" && t - s.startedAt >= SPRINT_MS) {
+						s.phase = "over";
+						return;
+					}
 					for (const id of s.bots) {
 						if (!(s.due[id] <= t)) continue;
 						// From when it was due, not from now: the poll's lag must not
@@ -474,6 +516,9 @@
 				phase: s.phase,
 				level: s.level,
 				mistakes: s.mistakes ?? "unlimited",
+				pick: s.pick ?? "normal",
+				mode: s.phase === "pick" ? s.pick ?? "normal" : s.mode ?? "normal",
+				limit: s.mode === "sprint" && s.phase !== "pick" ? SPRINT_MS : null,
 				out: { ...(s.out ?? {}) },
 				daily: s.daily,
 				puzzle: s.puzzle,
@@ -507,16 +552,28 @@
 				// docs/platform.md): the puzzle's level and whether it was the
 				// daily one; each player's own solve, time, mistakes and notes.
 				// `daily` stays a boolean for the achievements; `dailyDate` is the date, and `board` (a solo daily's own seatFacts: solved, time, errors) what a daily board ranks by.
-				const facts = { level: s.level, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}) };
+				// A modifier adds `facts.mode`; normal play adds nothing. Zen keeps no
+				// time and never fails: `solved` is there only once the grid is right.
+				const zen = s.mode === "zen";
+				const facts = { level: s.level, daily: !!s.daily, ...(s.daily ? { dailyDate: s.daily } : {}), ...arcadeModes().modeFacts(s.mode) };
 				const seatFacts = Object.fromEntries(
-					s.players.map((id) => [id, { solved: id === s.winner, ...(s.out?.[id] ? { out: true } : {}), ...(s.times[id] != null ? { ms: s.times[id] } : {}), ...(s.marks?.[id] ?? {}) }]),
+					s.players.map((id) => [id, {
+						...(zen && id !== s.winner ? {} : { solved: id === s.winner }),
+						...(s.out?.[id] ? { out: true } : {}),
+						...(s.times[id] != null && !zen ? { ms: s.times[id] } : {}),
+						...(s.marks?.[id] ?? {}),
+					}]),
 				);
 				if (s.players.length === 1) {
 					if (s.daily) facts.board = { ...seatFacts[s.players[0]] };
 					const ms = s.times[s.winner];
 					// The end card's heading, as v1's own said it (the derived one is "GAME OVER").
+					// Only a normal solve is ranked: a modifier's time is not comparable.
 					const proof = { start: s.start, level: s.level, daily: s.daily, attempt: s.attempt ?? null, grid: s.grid };
-					return { kind: "coop", solved: s.winner != null, ranking, facts, seatFacts, ...(ms != null ? { title: `SOLVED IN ${clock(ms)}`, scores: { [s.winner]: Math.round(ms / 1000) }, proof } : s.out?.[s.players[0]] ? { title: "THREE MISTAKES" } : {}) };
+					const solved = s.winner != null;
+					const title = zen ? (solved ? { title: "SOLVED" } : {}) : ms != null ? { title: `SOLVED IN ${clock(ms)}` } : s.mode === "sprint" ? { title: "TIME'S UP" } : s.out?.[s.players[0]] ? { title: "THREE MISTAKES" } : {};
+					const ranked = ms != null && s.mode === "normal" ? { scores: { [s.winner]: Math.round(ms / 1000) }, proof } : {};
+					return { kind: "coop", ...(zen && !solved ? {} : { solved }), ranking, facts, seatFacts, ...title, ...ranked };
 				}
 				return { kind: "ffa", ranking, scores: { ...s.progress }, facts, seatFacts };
 			},
@@ -534,7 +591,7 @@
 	}
 
 	globalThis.sudokuRules = {
-		CELLS, PEERS, UNITS, MISTAKES, MISTAKES_OUT, LEVELS, LEVEL_IDS, BOT_LEVELS, BOT_MS, ATTEMPTS, candidates, countSolutions, solve, solvesWithSingles, generate, streamOf, fullGrid,
+		CELLS, PEERS, UNITS, MISTAKES, MISTAKES_OUT, MODES, SPRINT_MS, SPRINT_LEVEL, LEVELS, LEVEL_IDS, BOT_LEVELS, BOT_MS, ATTEMPTS, candidates, countSolutions, solve, solvesWithSingles, generate, streamOf, fullGrid,
 		seedKey, dailyKey, solutionFor,
 		dailyPuzzle, puzzleFor, rngFrom, hashString, toText, fromText, today, clock, standings, clearNotes, empties, race,
 	};

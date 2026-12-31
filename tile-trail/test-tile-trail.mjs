@@ -13,7 +13,8 @@
  */
 import { readFileSync } from "node:fs";
 
-// The rules alone: no document, no platform.
+// The rules alone: no document, no platform (and the shared modes module they read).
+new Function(readFileSync(new URL("./modes.js", import.meta.url), "utf8"))();
 new Function(readFileSync(new URL("./tile-trail-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.tileTrailRules;
 const { LAYOUTS, LAYOUT_IDS, SYMBOLS, SHUFFLE_MS, geometry, isFree, freeTiles, matches, canMatch, deal, dailyDeal, reshuffle, shuffleKey, standings, clock, plan } = R;
@@ -673,14 +674,14 @@ console.log("\nthe setup only the first time");
 	rules.apply({ action: { start: "daily" }, by: "me" });
 	const first = rules.view();
 	rules.apply({ action: { progress: { match: first.match, cleared: first.toClear, ms: 1000 } }, by: "me" });
-	check("at the end, the next game is this one's choices and a new deal", JSON.stringify(rules.nextGame()) === JSON.stringify({ layout: "lantern", shuffles: 1, deal: "new" }));
+	check("at the end, the next game is this one's choices and a new deal", JSON.stringify(rules.nextGame()) === JSON.stringify({ layout: "lantern", shuffles: 1, deal: "new", mode: "normal" }));
 	rules.init({ seats, seed: 31, match: 1 });
 	let v = rules.view();
 	check("PLAY AGAIN deals at once, on the same choices, a new deal", v.phase === "play" && v.layout === "lantern" && v.shuffles === 1 && v.daily === null && v.deal.faces !== first.deal.faces && v.match === first.match + 1);
 	rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, ms: 1000 } }, by: "me" });
 	check("CHANGE refuses what is not a choice", typeof rules.setNext({ layout: "turtle" }) === "string" && typeof rules.setNext({ deal: "old" }) === "string" && typeof rules.setNext({ shuffles: 7 }) === "string");
 	rules.setNext({ layout: "hills", shuffles: 0, deal: "daily" });
-	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ layout: "hills", shuffles: 0, deal: "daily" }));
+	check("CHANGE picks the next game's", JSON.stringify(rules.nextGame()) === JSON.stringify({ layout: "hills", shuffles: 0, deal: "daily", mode: "normal" }));
 	rules.init({ seats, seed: 32, match: 2 });
 	v = rules.view();
 	check("…and PLAY AGAIN deals it", v.phase === "play" && v.layout === "hills" && v.shuffles === 0 && v.daily !== null && v.deal.faces === dailyDeal(v.daily, "hills").faces);
@@ -750,6 +751,133 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	const ph = mean("hard");
 	console.log(`  (pond, mean clear time: easy ${clock(pe)}, medium ${clock(pm)}, hard ${clock(ph)})`);
 	check("hard clears faster than medium, medium faster than easy", ph < pm && pm < pe);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nmodes: zen and sprint; the daily is always normal");
+
+{
+	const AM = globalThis.arcadeModes;
+	const solo = [{ id: "me", bot: false }];
+	const table = [{ id: "me", bot: false }, { id: "b", bot: true }];
+	const play = ({ seats = solo, setup = [], start = { start: "new" }, t0 = { t: 1000 } } = {}) => {
+		const rules = R.race({ host: () => "me", now: () => t0.t, random: R.rngFrom(11) });
+		rules.init({ seats, opts: {}, seed: 7, match: 0 });
+		for (const a of setup) {
+			const why = rules.apply({ action: a, by: "me" });
+			if (why) return { rules, why };
+		}
+		rules.apply({ action: start, by: "me" });
+		return { rules, v: rules.view({ seat: "me" }), t0 };
+	};
+	const clear = (rules, v, ms) => rules.apply({ action: { progress: { match: v.match, cleared: v.toClear, shuffles: 0, ms } }, by: "me" });
+
+	// Zen.
+	{
+		const { rules, v } = play({ setup: [{ mode: "zen" }, { shuffles: 0 }] });
+		check("zen: shuffles are free and any number, whatever the host had picked", v.mode === "zen" && v.shuffles === R.ANY);
+		rules.apply({ action: { progress: { match: v.match, cleared: 6, shuffles: 5, stuck: true } }, by: "me" });
+		check("zen never fails: a stuck report puts nobody out", rules.view({ seat: "me" }).phase === "play" && !rules.view({ seat: "me" }).out.me);
+		check("zen: no result before the board is clear", rules.result() === null);
+		clear(rules, rules.view({ seat: "me" }), 40_000);
+		const r = rules.result();
+		check("zen: solved on completion, facts.mode zen", r?.solved === true && r.facts.mode === "zen" && r.title === "CLEARED");
+		check("zen: no time carried", !("ms" in r.seatFacts.me));
+	}
+	{
+		const { rules } = play({ setup: [{ mode: "zen" }] });
+		rules.leave({ seat: "me" });
+		const r = rules.result();
+		check("zen: leaving mid-way never reports solved false", r && !("solved" in r) && r.seatFacts.me.cleared === undefined);
+	}
+	{
+		const { why } = play({ seats: table, setup: [{ mode: "zen" }] });
+		check("zen is solo only: refused at a table", typeof why === "string");
+		const t = play({ seats: table, setup: [{ mode: "sprint" }] });
+		check("sprint is offered at a table", t.v.mode === "sprint");
+		const last = R.race({ host: () => "me", last: () => ({ mode: "zen" }) });
+		last.init({ seats: table, opts: {}, seed: 1, match: 0 });
+		check("a remembered zen never reaches a table", last.view({ seat: "me" }).mode === "normal");
+	}
+
+	// Sprint.
+	{
+		const t0 = { t: 1000 };
+		const { rules, v } = play({ setup: [{ mode: "sprint" }, { layout: "hills" }], t0 });
+		check("sprint is the smallest layout with a two-minute limit", v.mode === "sprint" && v.layout === "pond" && v.limit === 120000);
+		t0.t += 30_000;
+		check("a timeout before the host's clock agrees is refused", typeof rules.apply({ action: { timeout: v.match }, by: "me" }) === "string" && rules.view({ seat: "me" }).phase === "play");
+		t0.t += 95_000;
+		rules.apply({ action: { timeout: v.match }, by: "me" });
+		const r = rules.result();
+		check("sprint times out: solved false, facts.mode sprint", rules.view({ seat: "me" }).phase === "over" && r?.solved === false && r.facts.mode === "sprint" && r.title === "TIME'S UP");
+		check("the host's layout pick survives the sprint (the next game)", rules.nextGame().layout === "hills" && rules.nextGame().mode === "sprint");
+	}
+	{
+		const { rules, v } = play({ setup: [{ mode: "sprint" }] });
+		clear(rules, v, 90_000);
+		const r = rules.result();
+		check("sprint cleared in time: solved true, still facts.mode sprint", r?.solved === true && r.facts.mode === "sprint");
+		const late = play({ setup: [{ mode: "sprint" }] });
+		clear(late.rules, late.v, 130_000);
+		check("a finish past the limit is a timeout", late.rules.result()?.solved === false);
+	}
+	{
+		const t0 = { t: 0 };
+		const { rules } = play({ seats: table, setup: [{ mode: "sprint" }], t0 });
+		t0.t += 130_000;
+		rules.apply({ action: { bot: 1 }, by: "b" });
+		check("a bot's poll past the limit ends a sprint race with no winner", rules.view({ seat: "me" }).phase === "over" && rules.view({ seat: "me" }).winner === null);
+	}
+	{
+		const { rules, v } = play();
+		clear(rules, v, 90_000);
+		check("normal play carries no facts.mode", !("mode" in rules.result().facts) && rules.result().solved === true);
+	}
+
+	// Dailies.
+	for (const mode of ["zen", "sprint"]) {
+		const { rules, v } = play({ setup: [{ mode }, { layout: "lantern" }], start: { start: "daily" } });
+		clear(rules, v, 90_000);
+		const r = rules.result();
+		check(`daily with ${mode} picked is played in normal mode`, v.mode === "normal" && v.layout === "lantern" && v.limit === null && !("mode" in r.facts) && r.facts.daily === true && r.solved === true && "ms" in r.seatFacts.me);
+	}
+	{
+		const { rules } = play({ setup: [{ mode: "zen" }], start: { start: "daily" } });
+		check("…and the pick is still kept for the next game", rules.nextGame().mode === "zen");
+		const again = R.race({ host: () => "me", now: () => 0 });
+		again.init({ seats: solo, opts: {}, seed: 1, match: 0, last: () => null });
+		check("modeFor: not offered or daily falls back to normal", AM.modeFor("hard", { offered: R.MODES }) === "normal" && AM.modeFor("zen", { daily: true, offered: R.MODES }) === "normal");
+	}
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe mastery ladder over the layouts (shared/modes.js)");
+
+{
+	const AM = globalThis.arcadeModes;
+	const T = LAYOUT_IDS;
+	let l = AM.readLadder(null);
+	const open = () => T.map((t) => AM.isOpen(l, T, t));
+	check("a new player has Pond only", JSON.stringify(open()) === "[true,false,false]");
+	check("the lock says what to solve", AM.lockText(AM.status(l, T)[1], (x) => LAYOUTS[x].label) === "Solve 3 Pond to unlock Lantern");
+	l = AM.recordSolve(AM.recordSolve(l, "pond"), "pond");
+	check("two solves are not enough (2 of 3 shown)", !AM.isOpen(l, T, "lantern") && AM.status(l, T)[1].have === 2 && AM.lockText(AM.status(l, T)[1], (x) => LAYOUTS[x].label) === "Solve 1 more Pond to unlock Lantern");
+	l = AM.recordSolve(l, "pond");
+	check("the third unlocks Lantern, not Two Hills", JSON.stringify(open()) === "[true,true,false]");
+	{
+		const old = AM.markUsed(AM.readLadder(null), ["hills"]);
+		check("a layout used before is open, and so is every one below it", T.every((t) => AM.isOpen(old, T, t)));
+		const lantern = AM.markUsed(AM.readLadder(null), ["lantern"]);
+		check("Lantern used before: Pond and Lantern open, Two Hills earned", JSON.stringify(T.map((t) => AM.isOpen(lantern, T, t))) === "[true,true,false]");
+	}
+	check("unlock all opens everything and can be undone", T.every((t) => AM.isOpen(AM.setAll(AM.readLadder(null), true), T, t)) && !AM.isOpen(AM.setAll(AM.setAll(AM.readLadder(null), true), false), T, "hills"));
+	{
+		const kept = AM.setAll(AM.markUsed(AM.recordSolve(l, "lantern"), ["hills"]), false);
+		const back = AM.readLadder(JSON.parse(JSON.stringify(kept)));
+		check("a ladder survives a storage round-trip", JSON.stringify(back) === JSON.stringify(kept) && T.every((t) => AM.isOpen(back, T, t) === AM.isOpen(kept, T, t)));
+		check("a stored pick that is locked drops to the hardest open layout", AM.clampTier(AM.readLadder(null), T, "hills") === "pond" && AM.clampTier(l, T, "hills") === "lantern");
+	}
 }
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");

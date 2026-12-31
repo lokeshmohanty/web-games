@@ -12,7 +12,8 @@
  */
 import { readFileSync } from "node:fs";
 
-// The rules alone: no document, no platform.
+// The rules alone: no document, no platform (and the shared modes module they read).
+new Function(readFileSync(new URL("./modes.js", import.meta.url), "utf8"))();
 new Function(readFileSync(new URL("./sudoku-rules.js", import.meta.url), "utf8"))();
 const R = globalThis.sudokuRules;
 const {
@@ -400,6 +401,153 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	const heir = R.race({ host: () => "me" });
 	heir.restore({ snapshot: h.rules.snapshot() });
 	check("a restored race keeps its level", heir.snapshot().botLevel === "hard");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nmodes: zen, sprint, hard; the daily is always normal");
+
+{
+	const AM = globalThis.arcadeModes;
+	const solo = [{ id: "me", bot: false }];
+	const play = (opts, start = { start: "new" }, t0 = { t: 1000 }) => {
+		const rules = R.race({ host: () => "me", now: () => t0.t, random: () => 0.5 });
+		rules.init({ seats: opts.seats ?? solo, opts: {}, seed: 7, match: 0 });
+		for (const a of opts.setup ?? []) {
+			const why = rules.apply({ action: a, by: "me" });
+			if (why) return { rules, why };
+		}
+		rules.apply({ action: start, by: "me" });
+		return { rules, v: rules.view({ seat: "me" }), t0 };
+	};
+	const finishSolo = (rules, v, ms, grid = v.solution) => rules.apply({ action: { progress: { match: v.match, right: R.empties(v.puzzle), ms, grid } }, by: "me" });
+
+	// Zen: no failing, only completion, solved never false.
+	{
+		const { rules, v } = play({ setup: [{ mode: "zen" }, { mistakes: "three" }] });
+		check("zen is a mode on the view", v.mode === "zen");
+		rules.apply({ action: { progress: { match: v.match, right: 3, mistakes: 9, notes: 0 } }, by: "me" });
+		const mid = rules.view({ seat: "me" });
+		check("zen: three mistakes never put anyone out", mid.phase === "play" && !mid.out.me);
+		check("zen: no result before the grid is right", rules.result() === null);
+		finishSolo(rules, mid, 50_000);
+		const r = rules.result();
+		check("zen: solved on completion, and facts.mode is zen", r?.solved === true && r.facts.mode === "zen");
+		check("zen: no time and no ranking carried", !("ms" in r.seatFacts.me) && !("scores" in r) && !("proof" in r));
+	}
+	{
+		const { rules, v } = play({ setup: [{ mode: "zen" }] });
+		rules.apply({ action: { progress: { match: v.match, right: 4, mistakes: 7, notes: 0 } }, by: "me" });
+		finishSolo(rules, rules.view({ seat: "me" }), 9_000);
+		check("zen: the mistakes counted ride on the result", rules.result().seatFacts.me.mistakes === 7);
+	}
+	{
+		const { why } = play({ seats: [{ id: "me", bot: false }, { id: "b", bot: true }], setup: [{ mode: "zen" }] });
+		check("zen is solo only: refused at a table", typeof why === "string");
+		const t = play({ seats: [{ id: "me", bot: false }, { id: "b", bot: true }], setup: [{ mode: "hard" }] });
+		check("hard is offered at a table", t.v.mode === "hard");
+	}
+
+	// Sprint: timeout is a fail.
+	{
+		const t0 = { t: 1000 };
+		const { rules, v } = play({ setup: [{ mode: "sprint" }, { level: "expert" }] }, { start: "new", level: "expert" }, t0);
+		check("sprint is the easy grid, with a limit of three minutes", v.mode === "sprint" && v.level === "easy" && v.limit === 180000);
+		t0.t += 60_000;
+		check("a timeout before the host's clock agrees is refused", typeof rules.apply({ action: { timeout: v.match }, by: "me" }) === "string" && rules.view({ seat: "me" }).phase === "play");
+		t0.t += 120_000;
+		rules.apply({ action: { timeout: v.match }, by: "me" });
+		const r = rules.result();
+		check("sprint times out: solved is false, mode sprint", rules.view({ seat: "me" }).phase === "over" && r?.solved === false && r.facts.mode === "sprint" && r.title === "TIME'S UP");
+	}
+	{
+		const t0 = { t: 1000 };
+		const { rules, v } = play({ setup: [{ mode: "sprint" }] }, { start: "new" }, t0);
+		t0.t += 100_000;
+		finishSolo(rules, v, 100_000);
+		const r = rules.result();
+		check("sprint solved in time: solved true, still facts.mode sprint, not ranked", r?.solved === true && r.facts.mode === "sprint" && !("proof" in r));
+	}
+	{
+		const { rules, v } = play({ setup: [{ mode: "sprint" }] });
+		finishSolo(rules, v, 240_000);
+		check("a finish past the limit is a timeout, not a win", rules.result()?.solved === false);
+	}
+	{
+		const t0 = { t: 0 };
+		const { rules } = play({ seats: [{ id: "me", bot: false }, { id: "b", bot: true }], setup: [{ mode: "sprint" }] }, { start: "new" }, t0);
+		t0.t += 200_000;
+		rules.apply({ action: { bot: 1 }, by: "b" });
+		check("a bot's poll past the limit ends a sprint race with no winner", rules.view({ seat: "me" }).phase === "over" && rules.view({ seat: "me" }).winner === null);
+	}
+
+	// Hard and normal.
+	{
+		const { rules, v } = play({ setup: [{ mode: "hard" }] });
+		finishSolo(rules, v, 90_000);
+		const r = rules.result();
+		check("hard: facts.mode hard, solved, still ranked by time", r.facts.mode === "hard" && r.solved === true);
+		const n = play({});
+		finishSolo(n.rules, n.v, 90_000);
+		const nr = n.rules.result();
+		check("normal play carries no facts.mode and keeps its proof", !("mode" in nr.facts) && "proof" in nr && nr.solved === true);
+	}
+
+	// A daily is never in a mode.
+	for (const mode of ["zen", "sprint", "hard"]) {
+		const { rules, v } = play({ setup: [{ mode }] }, { start: "daily", level: "medium" });
+		finishSolo(rules, v, 90_000);
+		const r = rules.result();
+		check(`daily with ${mode} picked is played in normal mode`, v.mode === "normal" && v.level === "medium" && v.daily && !("mode" in r.facts) && r.facts.daily === true && !!r.facts.dailyDate);
+	}
+	{
+		const { rules } = play({ setup: [{ mode: "zen" }] });
+		check("the pick is remembered for the next match (PLAY AGAIN)", rules.view({ seat: "me" }).pick === "zen");
+		const rules2 = R.race({ host: () => "me", now: () => 0, last: () => ({ mode: "hard" }) });
+		rules2.init({ seats: solo, opts: {}, seed: 1, match: 0 });
+		check("a first race takes the phone's last mode", rules2.view({ seat: "me" }).mode === "hard");
+		const rules3 = R.race({ host: () => "me", now: () => 0, last: () => ({ mode: "zen" }) });
+		rules3.init({ seats: [{ id: "me", bot: false }, { id: "b", bot: true }], opts: {}, seed: 1, match: 0 });
+		check("…but never zen at a table", rules3.view({ seat: "me" }).mode === "normal");
+	}
+	check("modeFor: daily, unknown and not-offered all fall back to normal", AM.modeFor("zen", { daily: true }) === "normal" && AM.modeFor("nope") === "normal" && AM.modeFor("hard", { offered: ["normal", "zen"] }) === "normal");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nthe mastery ladder (shared/modes.js)");
+
+{
+	const AM = globalThis.arcadeModes;
+	const T = LEVEL_IDS;
+	let l = AM.readLadder(null);
+	const open = () => T.map((t) => AM.isOpen(l, T, t));
+	check("a new player has the first level only", JSON.stringify(open()) === "[true,false,false,false]");
+	check("the lock says what to solve, with progress", AM.lockText(AM.status(l, T)[1], (x) => x) === "Solve 3 easy to unlock medium");
+	l = AM.recordSolve(AM.recordSolve(l, "easy"), "easy");
+	check("two solves are not enough, and the bar shows 2 of 3", !AM.isOpen(l, T, "medium") && AM.status(l, T)[1].have === 2 && AM.lockText(AM.status(l, T)[1], (x) => x) === "Solve 1 more easy to unlock medium");
+	l = AM.recordSolve(l, "easy");
+	check("the third unlocks the next level, and only that one", JSON.stringify(open()) === "[true,true,false,false]");
+	check("one solve of Hard opens Hard and what is below it, not Expert", (() => { const x = AM.recordSolve(AM.readLadder(null), "hard"); return AM.isOpen(x, T, "medium") && AM.isOpen(x, T, "hard") && !AM.isOpen(x, T, "expert"); })());
+	// Grandfathering.
+	{
+		const old = AM.markUsed(AM.readLadder(null), ["hard"]);
+		check("a level used before is open, and so is every level below it", JSON.stringify(T.map((t) => AM.isOpen(old, T, t))) === "[true,true,true,false]");
+		check("…but the one above it still has to be earned", !AM.isOpen(old, T, "expert"));
+		check("markUsed with nothing new returns the same object (nothing to save)", AM.markUsed(old, ["hard", "easy"]) === old || AM.markUsed(old, ["hard"]) === old);
+	}
+	// Unlock all.
+	{
+		const all = AM.setAll(AM.readLadder(null), true);
+		check("unlock all opens everything, and can be turned off again", T.every((t) => AM.isOpen(all, T, t)) && !AM.isOpen(AM.setAll(all, false), T, "expert"));
+	}
+	// Persistence: through JSON as the platform stores it.
+	{
+		const kept = AM.setAll(AM.markUsed(AM.recordSolve(l, "medium"), ["expert"]), false);
+		const back = AM.readLadder(JSON.parse(JSON.stringify(kept)));
+		check("a ladder survives a storage round-trip", JSON.stringify(back) === JSON.stringify(kept) && T.every((t) => AM.isOpen(back, T, t) === AM.isOpen(kept, T, t)));
+		const junk = AM.readLadder({ n: { easy: -4, medium: "x", hard: 2.5, expert: 3 }, used: { easy: "yes" }, all: "true" });
+		check("junk in storage reads as an empty ladder, not an error", JSON.stringify(junk) === '{"n":{"expert":3},"used":{},"all":false}');
+		check("a stored pick that is locked now drops to the hardest open level", AM.clampTier(AM.readLadder(null), T, "expert") === "easy" && AM.clampTier(l, T, "expert") === "medium");
+	}
 }
 
 console.log(failures ? `\n${failures} failing` : "\nall passing");

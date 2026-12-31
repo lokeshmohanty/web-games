@@ -6,6 +6,11 @@ A panel of armoured plates, some hiding a charge. Probe a plate to open it: it s
 - The host picks before the first game. PLAY AGAIN deals a new field at once on the same choices. At the end the host sees **Next game: … · CHANGE** to pick the next one.
 - **Size:** **Small** (9 by 12, 18 charges), **Medium** (10 by 16, 30 charges) or **Large** (16 by 24, 80 charges). Large is bigger than a phone's screen, so you pan and zoom it.
 - **On a hit:** **+15 S** (the default: the panel locks for 15 seconds, then you carry on) or **YOU'RE OUT** (one hit ends your race).
+- **Mode:** **NORMAL**, **ZEN** or **SPRINT**.
+  - **ZEN** (alone only): no clock and no losing. A hit is counted, but never locks the panel or puts you out, whatever **ON A HIT** says. The result says cleared only once the field is clear, and keeps no time.
+  - **SPRINT**: a Small field in 90 seconds, with a countdown. Run out and the game ends unsolved (**TIME'S UP**). At a table, the race ends with no winner. A hit still costs what **ON A HIT** says.
+  - A result from a mode other than normal records its mode and does not count towards best times. **TODAY'S FIELD** is always played in normal mode.
+- **Sizes unlock as you clear** (playing alone): Medium opens after 3 Small clears, Large after 3 Medium. A locked size shows a lock and a bar of your progress. Clears in any mode count. A size you have played before is never locked, nor are the ones below it. A table can pick any size. **Unlock all sizes** at the bottom of the setup opens them all. Progress is kept on this device.
 - **TODAY'S FIELD** is the same for everyone that day at that size. **NEW FIELD** deals a fresh one.
 
 ## How to play

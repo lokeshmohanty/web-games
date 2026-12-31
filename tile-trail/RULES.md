@@ -6,7 +6,15 @@ Glazed garden tiles stacked in layers. Take them off two at a time, matching pai
 - The host picks before the first game. PLAY AGAIN deals again at once on the same choices. At the end the host sees **Next game: … · CHANGE** to pick the next one.
 - **Layout:** **Pond** (40 tiles, three layers), **Lantern** (56 tiles, three layers) or **Two Hills** (68 tiles, four layers). Each fits a phone's screen whole.
 - **Shuffles:** how many each player may use: **NONE**, **1**, **3** (the default) or **ANY**. A shuffle costs 15 seconds.
+- **Mode:** **NORMAL**, **ZEN** or **SPRINT** (below). A mode is a setup choice like the others, and is remembered.
+- **Layouts unlock as you play, alone.** Pond is open. **Lantern** opens after you clear Pond 3 times, **Two Hills** after you clear Lantern 3 times; a locked one shows a lock and a bar ("Solve 2 more Pond to unlock Lantern"). The count is this device's, in any mode. A layout you had played before this existed (a best time, a daily, your last pick) is open, and so is every one below it. A small **Unlock all layouts** under the buttons opens them all (and locks them again). A table with other seats can pick any layout.
 - **TODAY'S DEAL** is the same for everyone that day on that layout. **NEW DEAL** deals a fresh one.
+
+## Modes
+- **Zen** (alone only): no clock, no stuck and no losing. Shuffles are free, any number, and do not lock the board. A pair that would leave a board nothing could clear is not taken (the tiles shake and the game says so). The result says **solved** only once the board is clear, and carries no time.
+- **Sprint:** the smallest layout (Pond) in **2 minutes**; the clock counts down. Out of time and it is over: not solved (**TIME'S UP**). At a table the race ends the same way, with no winner. Your shuffle choice applies.
+- **Today's deal is always normal.** Whatever mode is picked, it is played as a normal game, so everyone's daily is comparable.
+- A mode's results are marked (`mode`) so best times and records count normal games only.
 
 ## How to play
 - A tile is **free** when nothing on a higher layer lies on it, even partly, and its left side or its right side is open (no tile touching it there on its own layer). Tiles that aren't free are a shade darker.

@@ -23,7 +23,8 @@ const { LAYOUTS, LAYOUT_IDS, SYMBOLS, SHUFFLES, ANY, SHUFFLE_MS, geometry, isFre
 
 // The host's phone's last choices (layout, shuffles) open a first game's setup.
 let storage = {};
-const rules = TR.race({ host: () => arcade.party?.host ?? null, last: () => ({ layout: storage.layout, shuffles: storage.shuffles }) });
+const rules = TR.race({ host: () => arcade.party?.host ?? null, last: () => ({ layout: storage.layout, shuffles: storage.shuffles, mode: storage.mode }) });
+const AM = arcadeModes;
 arcade.managed(rules);
 
 // ------------------------------------------------------------------ chrome
@@ -109,6 +110,8 @@ style.textContent = `
 		font: inherit; font-size: 0.85rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; }
 	.tt-opt button small { font-size: 0.75rem; color: var(--ink-2); }
 	.tt-opt button.on { border-color: var(--accent); color: var(--accent); }
+	.tt-opt button.locked { opacity: 0.75; border-style: dashed; }
+	.tt-opt button.locked .am-lock { font-size: 0.65rem; }
 	.tt-opt button:disabled { cursor: default; opacity: 0.75; }
 	.tt-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.tt-go .neon-btn { min-height: 48px; width: 100%; }
@@ -168,7 +171,7 @@ document.body.append(stage, fx);
 // `state` is this phone's view of the race; the tiles this phone has taken
 // and how its board is shuffled are its own (`board`).
 
-let state = { match: 0, race: null, phase: "setup", layout: "pond", shuffles: 3, daily: null, deal: null, toClear: 0, progress: {}, used: {}, out: {}, left: {}, times: {}, winner: null, players: [] };
+let state = { match: 0, race: null, phase: "setup", layout: "pond", shuffles: 3, mode: "normal", pick: "normal", limit: null, daily: null, deal: null, toClear: 0, progress: {}, used: {}, out: {}, left: {}, times: {}, winner: null, players: [] };
 
 const store = {
 	get: (key) => storage[key],
@@ -177,6 +180,7 @@ const store = {
 		arcade.send("store.set", { key, value });
 	},
 };
+let ladder = AM.readLadder(null); // solves per layout on this phone, and what it has used (shared/modes.js)
 let best = {}; // layout → ms
 let dailyDone = {}; // "date:layout" → ms
 
@@ -194,6 +198,12 @@ const playing = () => players().includes(me());
 const now = () => performance.now();
 const reduced = () => feel.reduced();
 const allowed = () => state.shuffles ?? 0;
+const zenMode = () => state.mode === "zen";
+const sprintMode = () => state.mode === "sprint" && state.limit != null;
+const alone = () => players().length === 1;
+const MODE_LABEL = { normal: "NORMAL", zen: "ZEN", sprint: "SPRINT" };
+const MODE_HINT = { normal: "", zen: "No clock, no losing: shuffle as often as you like, free. A pair that would leave the board impossible is not taken.", sprint: "The smallest layout in 2 minutes." };
+const layoutLabel = (id) => LAYOUTS[id]?.label ?? id;
 const shufflesLeft = () => (board ? (allowed() === ANY ? Infinity : Math.max(0, allowed() - board.used)) : 0);
 
 // --------------------------------------------------------------- the board
@@ -239,7 +249,7 @@ const elapsed = () => (board ? board.doneMs ?? now() - board.startedAt : 0);
 const cleared = () => (board ? board.g.N - board.present.reduce((a, b) => a + b, 0) : 0);
 const locked = () => !!board && board.lockUntil > now();
 const out = () => !!board && (board.stuck || !!state.out?.[me()] || !!state.left?.[me()]);
-const canAct = () => !!board && playing() && state.phase === "play" && board.doneMs == null && !out() && !locked();
+const canAct = () => !!board && playing() && state.phase === "play" && board.doneMs == null && !out() && !locked() && !board.timedOut;
 const free = (i) => !!board && isFree(board.g, board.present, i);
 const openPairs = () => (board ? matches(board.g, board.present, board.faces).length : 0);
 const firstFree = () => {
@@ -330,6 +340,20 @@ function afterMove() {
 /** Take tiles a and b (both free, the same face). `from`: a dragged copy already in the air. */
 function take(a, b, from = null) {
 	if (!canAct() || !canMatch(board.g, board.present, board.faces, a, b)) return false;
+	if (zenMode()) {
+		// Zen never fails: a pair that would leave a board nothing can clear stays.
+		const after = Uint8Array.from(board.present);
+		after[a] = 0;
+		after[b] = 0;
+		if (!canClear(board.g, after)) {
+			nudge(a);
+			nudge(b);
+			sel = -1;
+			say("Not that pair: it would leave the board impossible. Try another.");
+			render();
+			return false;
+		}
+	}
 	flyAway([a, b], from);
 	board.present[a] = 0;
 	board.present[b] = 0;
@@ -376,7 +400,7 @@ function doShuffle() {
 	if (!canAct() || shufflesLeft() <= 0 || cleared() === state.toClear) return;
 	board.faces = reshuffle(board.g, board.present, board.faces, shuffleKey(state.deal, me(), board.used + 1));
 	board.used++;
-	board.lockUntil = now() + SHUFFLE_MS;
+	board.lockUntil = zenMode() ? 0 : now() + SHUFFLE_MS;
 	sel = -1;
 	feel.splash();
 	feel.buzz(30);
@@ -388,10 +412,23 @@ function doShuffle() {
 }
 shuffleBtn.addEventListener("click", doShuffle);
 
-/** The host deals. `how`: "daily" or "new". */
+/** The host deals. `how`: "daily" or "new". A solo player's layout is the hardest open one at or below the pick; a table may pick any. */
 function startDeal(how) {
 	if (!isHost()) return;
+	if (alone()) {
+		const open = AM.clampTier(ladder, LAYOUT_IDS, state.layout);
+		if (open !== state.layout) arcade.act({ layout: open });
+	}
 	arcade.act({ start: how });
+}
+
+/** A sprint's clock: out of time, this phone says so and the host, on its own clock, agrees (said each second until it does). */
+function checkClock() {
+	if (!board || !sprintMode() || state.phase !== "play" || board.doneMs != null || elapsed() < state.limit) return;
+	const first = !board.timedOut;
+	board.timedOut = true;
+	if (playing()) arcade.act({ timeout: state.match });
+	if (first) render();
 }
 
 let lastMatch = 0;
@@ -406,10 +443,12 @@ function onState() {
 	catchUp();
 	if (state.phase === "setup") board = null;
 	if (state.phase === "over") finish();
-	if (state.phase === "play" && isHost() && (storage.layout !== state.layout || storage.shuffles !== state.shuffles)) {
+	if (state.phase === "play" && isHost() && (storage.layout !== state.layout || storage.shuffles !== state.shuffles || storage.mode !== state.pick)) {
 		// The choices played, remembered on the host's device for its next first game.
-		store.set("layout", state.layout);
-		store.set("shuffles", state.shuffles);
+		// (The layout picked, not a sprint's own: a sprint plays the smallest.)
+		if (state.mode !== "sprint") store.set("layout", state.layout);
+		if (state.mode !== "zen") store.set("shuffles", state.shuffles);
+		store.set("mode", state.pick);
 	}
 	if (state.match !== lastMatch) {
 		lastMatch = state.match;
@@ -435,7 +474,10 @@ function finish() {
 	if (store.get("current")) store.set("current", null);
 	const mine = state.times[self] ?? (board?.doneMs != null ? Math.round(board.doneMs) : null);
 	if (state.winner === self && mine != null) {
-		if (!(best[state.layout] <= mine)) {
+		// Any solve, in any mode, counts towards the next layout.
+		ladder = AM.recordSolve(ladder, state.layout);
+		store.set("ladder", ladder);
+		if (state.mode === "normal" && !(best[state.layout] <= mine)) {
 			best = { ...best, [state.layout]: mine };
 			store.set("best", best);
 		}
@@ -473,12 +515,13 @@ function pickNext(change) {
 	const n = rules.nextGame();
 	store.set("layout", n.layout);
 	store.set("shuffles", n.shuffles);
+	store.set("mode", n.mode);
 	renderNext();
 }
 function renderNext() {
 	const n = nextGame();
 	if (!n) choosingNext = false;
-	const key = JSON.stringify([n, choosingNext, best]);
+	const key = JSON.stringify([n, choosingNext, best, ladder]);
 	if (key === lastNext) return;
 	lastNext = key;
 	nextEl.hidden = !n;
@@ -492,7 +535,7 @@ function renderNext() {
 		render();
 	};
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${LAYOUTS[n.layout].label} · ${n.deal === "daily" ? "today's deal" : "new deal"} · ${shuffleWords(n.shuffles)}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, `${n.mode === "sprint" ? "Pond sprint" : LAYOUTS[n.layout].label} · ${n.mode === "zen" ? "zen" : n.deal === "daily" ? "today's deal" : "new deal"} · ${n.mode === "zen" ? "free shuffles" : shuffleWords(n.shuffles)}`));
 	const line = el("div", "tt-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
@@ -508,25 +551,37 @@ function optionRows(o, pick, { withDeal = false, disabled = false } = {}) {
 		group.style.setProperty("--n", String(list.length));
 		group.setAttribute("role", "group");
 		group.setAttribute("aria-label", label);
-		for (const [value, text, small] of list) {
-			const b = el("button", value === current ? "on" : "");
+		for (const [value, text, small, lock] of list) {
+			const b = el("button", (value === current && !lock ? "on" : "") + (lock ? " locked" : ""));
 			b.type = "button";
 			b.dataset[key] = String(value);
-			b.setAttribute("aria-pressed", String(value === current));
+			b.setAttribute("aria-pressed", String(value === current && !lock));
 			b.disabled = disabled;
-			b.append(el("span", null, text));
-			if (small) b.append(el("small", null, small));
-			b.addEventListener("click", () => pick({ [key]: value }));
+			b.append(el("span", null, `${lock ? "🔒 " : ""}${text}`));
+			if (lock) {
+				b.append(el("small", "am-lock", AM.lockText(lock, layoutLabel)), AM.meter(lock.have, lock.need));
+				b.setAttribute("aria-disabled", "true");
+			} else if (small) b.append(el("small", null, small));
+			b.addEventListener("click", () => (lock ? say(AM.lockText(lock, layoutLabel)) : pick({ [key]: value })));
 			group.append(b);
 		}
 		box.append(el("span", null, label), group);
 		return box;
 	};
-	const layouts = LAYOUT_IDS.map((id) => [id, LAYOUTS[id].label.toUpperCase(), `${geometry(id).N} tiles${best[id] ? ` · ${clock(best[id])}` : ""}`]);
-	const rows = [
-		row("LAYOUT", "layout", layouts, o.layout),
-		row("SHUFFLES", "shuffles", SHUFFLES.map((n) => [n, n === 0 ? "NONE" : n === ANY ? "ANY" : String(n)]), o.shuffles),
-	];
+	// A solo player climbs: a layout opens after three solves of the one before. A table may pick any.
+	const locks = !disabled && alone() ? AM.status(ladder, LAYOUT_IDS) : null;
+	const layouts = LAYOUT_IDS.map((id) => {
+		const l = locks?.find((x) => x.tier === id);
+		return [id, LAYOUTS[id].label.toUpperCase(), `${geometry(id).N} tiles${best[id] ? ` · ${clock(best[id])}` : ""}`, l && !l.open ? l : null];
+	});
+	const mode = o.mode ?? "normal";
+	const rows = [];
+	// The modifiers; zen only alone. Sprint deals the smallest layout, zen's shuffles are free: neither has the row.
+	const offered = AM.offeredFor(AM.MODES.filter((m) => m !== "hard"), players().length);
+	rows.push(row("MODE", "mode", offered.map((m) => [m, MODE_LABEL[m]]), mode));
+	if (MODE_HINT[mode]) rows.push(el("div", "tt-hint", MODE_HINT[mode]));
+	if (mode !== "sprint") rows.push(row("LAYOUT", "layout", layouts, o.layout));
+	if (mode !== "zen") rows.push(row("SHUFFLES", "shuffles", SHUFFLES.map((n) => [n, n === 0 ? "NONE" : n === ANY ? "ANY" : String(n)]), o.shuffles));
 	if (withDeal) rows.push(row("DEAL", "deal", [["new", "NEW DEAL"], ["daily", "TODAY'S"]], o.deal));
 	return rows;
 }
@@ -535,7 +590,7 @@ function optionRows(o, pick, { withDeal = false, disabled = false } = {}) {
 
 let lastSetup = "";
 function renderSetup() {
-	const key = JSON.stringify([state.phase, state.layout, state.shuffles, isHost(), arcade.party?.host, players().length, best, dailyDone]);
+	const key = JSON.stringify([state.phase, state.layout, state.shuffles, state.mode, ladder, isHost(), arcade.party?.host, players().length, best, dailyDone]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	setupEl.replaceChildren();
@@ -554,7 +609,7 @@ function renderSetup() {
 	setupEl.append(...optionRows(state, (change) => arcade.act(change)));
 	const go = el("div", "tt-go");
 	const key2 = `${today()}:${state.layout}`;
-	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key2] ? `TODAY'S DEAL · DONE IN ${clock(dailyDone[key2])}` : "TODAY'S DEAL");
+	const daily = el("button", "neon-btn neon-btn--accent", dailyDone[key2] ? `TODAY'S DEAL · DONE IN ${clock(dailyDone[key2])}` : state.mode === "normal" ? "TODAY'S DEAL" : "TODAY'S DEAL · NORMAL");
 	daily.type = "button";
 	daily.dataset.start = "daily";
 	daily.addEventListener("click", () => startDeal("daily"));
@@ -564,6 +619,19 @@ function renderSetup() {
 	fresh.addEventListener("click", () => startDeal("new"));
 	go.append(daily, fresh);
 	setupEl.append(go);
+	// The escape hatch for the impatient: open every layout.
+	if (alone() && (ladder.all || AM.status(ladder, LAYOUT_IDS).some((l) => !l.open))) {
+		const all = el("button", "am-all", ladder.all ? "Lock layouts again" : "Unlock all layouts");
+		all.type = "button";
+		all.dataset.unlockAll = "1";
+		all.addEventListener("click", () => {
+			ladder = AM.setAll(ladder, !ladder.all);
+			store.set("ladder", ladder);
+			lastSetup = "";
+			render();
+		});
+		setupEl.append(all);
+	}
 }
 
 function renderRace() {
@@ -597,15 +665,16 @@ function renderHud() {
 	if (state.phase === "setup" || !board) mid = "SETUP";
 	else {
 		left = String((board.g.N - cleared()) / 2).padStart(2, "0");
-		right = clock(elapsed());
-		mid = `${LAYOUTS[state.layout]?.label ?? ""}${state.daily ? " · DAILY" : ""}`;
+		// Zen shows no clock; a sprint counts down.
+		right = zenMode() ? "" : sprintMode() ? clock(Math.max(0, state.limit - elapsed())) : clock(elapsed());
+		mid = `${LAYOUTS[state.layout]?.label ?? ""}${state.daily ? " · DAILY" : ""}${state.mode !== "normal" ? ` · ${MODE_LABEL[state.mode]}` : ""}`;
 	}
 	const key = `${left}|${mid}|${right}`;
 	if (key === lastHud) return;
 	lastHud = key;
 	pairsEl.replaceChildren(el("span", null, "PAIRS"), el("b", null, left || "--"));
 	titleEl.replaceChildren(el("strong", null, "TILE TRAIL"), document.createTextNode(mid));
-	clockEl.replaceChildren(el("span", null, "TIME"), el("b", null, right || "-:--"));
+	clockEl.replaceChildren(el("span", null, zenMode() ? "" : sprintMode() ? "LEFT" : "TIME"), el("b", null, zenMode() && board ? "" : right || "-:--"));
 }
 
 function renderLock() {
@@ -629,7 +698,7 @@ function renderTools() {
 	tools.style.visibility = show ? "visible" : "hidden";
 	shuffleBtn.disabled = !show || left <= 0 || locked();
 	shuffleBtn.classList.toggle("urge", urge);
-	shuffleBtn.replaceChildren(el("span", null, "SHUFFLE"), el("small", null, `${left === Infinity ? "any" : left} left · +15 s`));
+	shuffleBtn.replaceChildren(el("span", null, "SHUFFLE"), el("small", null, zenMode() ? "free" : `${left === Infinity ? "any" : left} left · +15 s`));
 	shuffleBtn.setAttribute("aria-label", `Shuffle the tiles left (${left === Infinity ? "any number" : left} left; the board locks 15 seconds)`);
 }
 
@@ -642,7 +711,8 @@ function renderMsg() {
 			: state.left?.[me()] ? "You left this race."
 			: out() ? (board.why ?? (players().length > 1 ? "Stuck: no pairs and no shuffles left. The race goes on." : "Stuck: no pairs and no shuffles left."))
 			: locked() ? "Shuffling: the tiles are dealt again."
-			: n === 0 ? (shufflesLeft() > 0 ? "No pairs open. SHUFFLE (+15 s)." : "No pairs open.")
+			: board.timedOut ? "Time's up."
+			: n === 0 ? (shufflesLeft() > 0 ? `No pairs open. SHUFFLE${zenMode() ? "" : " (+15 s)"}.` : "No pairs open.")
 			: sel >= 0 ? `Now its twin: another ${SYMBOLS[TR.faceIndex(board.faces[sel])]?.name ?? "one"}.`
 			: `${n} ${n === 1 ? "pair" : "pairs"} open. Tap two free tiles alike, or drag one onto its twin.`;
 	} else if (state.phase === "over" && board) {
@@ -1028,6 +1098,7 @@ new ResizeObserver(() => fit()).observe(bay);
 setInterval(() => {
 	if (state.phase !== "play" || !board) return;
 	const wasLocked = !lock.hidden;
+	checkClock();
 	renderHud();
 	renderLock();
 	catchUp();
@@ -1045,6 +1116,11 @@ arcade.init.then((init) => {
 	storage = init.storage ?? {};
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
+	// Nothing a player used before layouts were locked ever locks: any history with a layout keeps it (and every one below it) open.
+	ladder = AM.readLadder(store.get("ladder"));
+	const was = ladder;
+	ladder = AM.markUsed(ladder, [...Object.keys(best), ...Object.keys(dailyDone).map((k) => k.split(":")[1]), store.get("layout"), String(store.get("current")?.key ?? "").split(":")[1]].filter((l) => LAYOUTS[l]));
+	if (ladder !== was) store.set("ladder", ladder);
 	storageReady = true;
 	onState();
 });
