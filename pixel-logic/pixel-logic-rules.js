@@ -917,8 +917,41 @@
 		};
 	}
 
+	// ---- the gallery: pictures this device has solved ------------------------
+	//
+	// Kept as data, never as images: the size, the picture's cells packed four
+	// to a hex digit, the date and the time. The page draws them from that.
+	// An entry is made for the page's own seat only: a rival's solve, a race
+	// this seat left, or one it never filled, makes none.
+	const GALLERY_MAX = 400;
+	const packPic = (pic) => {
+		let out = "";
+		for (let i = 0; i < pic.length; i += 4) out += ((pic[i] ? 8 : 0) | (pic[i + 1] ? 4 : 0) | (pic[i + 2] ? 2 : 0) | (pic[i + 3] ? 1 : 0)).toString(16);
+		return out;
+	};
+	const unpackPic = (hex, n) => Uint8Array.from({ length: n * n }, (_, i) => (parseInt(hex[i >> 2], 16) >> (3 - (i & 3))) & 1);
+	/** { id, n, hex, at, ms, daily? } for `self`'s solved picture in `v` (a race's view), or null. */
+	function galleryEntry(v, self, at = Date.now()) {
+		const ms = v?.times?.[self];
+		const p = v?.puzzle;
+		if (self == null || !Number.isFinite(ms) || !v.players?.includes(self) || v.left?.[self]) return null;
+		if (!p || !Number.isInteger(p.n) || p.n < 1 || typeof p.pic !== "string" || p.pic.length !== p.n * p.n || /[^01]/.test(p.pic)) return null;
+		const hex = packPic(Array.from(p.pic, Number));
+		return { id: `${p.n}:${hex}`, n: p.n, hex, at, ms: Math.round(ms), ...(v.daily ? { daily: v.daily } : {}) };
+	}
+	/** The list with `e` in it: a picture already there stays once (its first date, its best time); the oldest go past GALLERY_MAX. */
+	function galleryAdd(list, e) {
+		const old = Array.isArray(list) ? list.filter((x) => x && typeof x.id === "string") : [];
+		if (!e) return old;
+		const i = old.findIndex((x) => x.id === e.id);
+		const out = old.slice();
+		if (i < 0) out.push(e);
+		else if (e.ms < out[i].ms) out[i] = { ...out[i], ms: e.ms };
+		return out.sort((a, b) => a.at - b.at).slice(-GALLERY_MAX);
+	}
+
 	globalThis.pixelLogicRules = {
 		SIZES, SIZE_IDS, CELL_MS, MISTAKES, PENALTY_MS, REPAIRS, BOT_LINES, BOT_LEVELS, BOT, rngFrom, hashString, streamOf, lines, clueOf, cluesOf, solveLine, propagate,
-		EASY, giveaway, linesFit, STYLES, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
+		EASY, giveaway, linesFit, STYLES, galleryEntry, galleryAdd, unpackPic, GALLERY_MAX, drawPicture, deal, seedKey, dailyKey, dailyPuzzle, puzzleFrom, score, applyStroke, lineDone, today, clock, standings, botBoard, botStep, race,
 	};
 })();

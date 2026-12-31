@@ -21,7 +21,7 @@
 // colour is the theme's, so it follows light, dark and neon.
 
 const FL = fiveLettersRules;
-const { LEN, ROWS, ANSWERS, isWord, strictMiss, today, clock, deckFrom, deckTo } = FL;
+const { LEN, ROWS, ANSWERS, isWord, strictMiss, today, clock, deckFrom, deckTo, bookFrom, bookEntry, bookAdd } = FL;
 
 // ------------------------------------------------------------------ storage
 //
@@ -176,6 +176,20 @@ style.textContent = `
 	.fl-next b { color: var(--ink); font-weight: 600; }
 	.fl-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 	.fl-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	/* The word book: the guess histogram, then every word found, by first letter. */
+	.fl-book { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+	.fl-book-head { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+	.fl-book-head .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	.fl-book-count { font-size: 0.85rem; color: var(--ink-2); letter-spacing: 0.08em; text-align: right; }
+	.fl-hist { display: grid; grid-template-columns: 28px 1fr 32px; align-items: center; gap: 4px 8px; font-size: 0.8rem; color: var(--ink-2); }
+	.fl-hist > i { display: block; height: 18px; min-width: 2px; border-radius: 3px; background: var(--accent); }
+	.fl-hist > i.fail { background: var(--ink-3); }
+	.fl-hist > b { font-weight: 600; color: var(--ink); text-align: right; }
+	.fl-letter { margin: 6px 0 0; font-size: 0.8rem; letter-spacing: 0.18em; color: var(--ink-2); border-bottom: 2px solid var(--rule); font-weight: 400; }
+	.fl-entry { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: 0.8rem; color: var(--ink-2); }
+	.fl-entry b { font-size: 0.95rem; letter-spacing: 0.14em; color: var(--ink); text-transform: uppercase; }
+	.fl-entry span { text-align: right; }
+	.fl-entry p { grid-column: 1 / -1; margin: 2px 0 0; line-height: 1.35; overflow-wrap: anywhere; }
 `;
 document.head.append(style);
 
@@ -256,6 +270,7 @@ let shownMatch = -1;
 let finishedMatch = 0;
 let best = {}; // { fewest, fastest }
 let dailyDone = {}; // date → { n, ms }
+let book = bookFrom(null); // the word book (see five-letters-rules.js): words found, guess histogram
 
 const me = () => arcade.party?.self ?? null;
 const isHost = () => arcade.isHost();
@@ -534,6 +549,7 @@ function finish() {
 			store.set("best", best);
 		}
 	}
+	collect();
 	if (state.daily && d) {
 		const kept = Object.entries(dailyDone).sort(([a], [b]) => b.localeCompare(a)).slice(0, 59);
 		dailyDone = Object.fromEntries([[state.daily, { solved: !!d.solved, n: d.n, ms: d.ms }], ...kept]);
@@ -624,13 +640,93 @@ function optionRows(o, pick, { withWord = false, disabled = false, compact = fal
 
 // --------------------------------------------------------------- the screens
 
+// ----------------------------------------------------------------- the word book
+//
+// Every answer this device's player has found, with its date and the guesses
+// it took, and the histogram of how every game ended. Meanings come from
+// five-letters-meanings.json (WordNet, README.md), fetched the first time the
+// book is opened and never with the game.
+
+let bookOpen = false;
+let meanings = null; // word → text, once fetched ({} when it could not be)
+function collect() {
+	const e = bookEntry(state, me());
+	if (!e) return;
+	const next = bookAdd(book, e);
+	if (JSON.stringify(next) === JSON.stringify(book)) return;
+	book = next;
+	store.set("book", book);
+}
+function loadMeanings() {
+	if (meanings) return;
+	meanings = {};
+	arcade
+		.request("asset", { path: "five-letters-meanings.json", as: "text" })
+		.then((r) => {
+			meanings = JSON.parse(r.text);
+			if (bookOpen) {
+				lastSetup = "";
+				render();
+			}
+		})
+		.catch(() => {}); // no meanings: the book is the same without them
+}
+const dateOf = (at) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+function renderBook() {
+	const found = Object.entries(book.words).sort(([a], [b]) => a.localeCompare(b));
+	const box = el("div", "fl-book");
+	const head = el("div", "fl-book-head");
+	const back = el("button", "neon-btn", "BACK");
+	back.type = "button";
+	back.dataset.bookBack = "";
+	back.addEventListener("click", () => {
+		bookOpen = false;
+		lastSetup = "";
+		render();
+	});
+	const count = el("div", "fl-book-count", `${found.length} ${found.length === 1 ? "word" : "words"} found`);
+	count.dataset.bookCount = "";
+	head.append(back, count);
+	box.append(head);
+	const hist = el("div", "fl-hist");
+	hist.dataset.hist = "";
+	const top = Math.max(1, ...book.hist, book.fails);
+	const bar = (label, n, cls = "") => {
+		const i = el("i", cls);
+		i.style.width = `${(n / top) * 100}%`;
+		hist.append(el("span", null, label), i, el("b", null, String(n)));
+	};
+	book.hist.forEach((n, k) => bar(String(k + 1), n));
+	bar("✗", book.fails, "fail");
+	box.append(hist);
+	if (!found.length) box.append(el("div", "fl-hint", "No words yet. Every word you find is kept here."));
+	let letter = "";
+	for (const [w, x] of found) {
+		if (w[0] !== letter) {
+			letter = w[0];
+			const h = el("h3", "fl-letter", letter.toUpperCase());
+			h.dataset.letter = letter;
+			box.append(h);
+		}
+		const row = el("div", "fl-entry");
+		row.dataset.word = w;
+		row.append(el("b", null, w), el("span", null, `${x.n} ${x.n === 1 ? "guess" : "guesses"} · ${dateOf(x.at)}`));
+		if (meanings?.[w]) row.append(el("p", null, meanings[w]));
+		box.append(row);
+	}
+	return box;
+}
+
 let lastSetup = "";
 function renderSetup() {
-	const key = JSON.stringify([state.phase, state.strict, isHost(), arcade.party?.host, state.players.length, dailyDone[today()] ?? null]);
+	if (state.phase !== "setup") bookOpen = false;
+	const key = JSON.stringify([state.phase, state.strict, isHost(), arcade.party?.host, state.players.length, dailyDone[today()] ?? null, bookOpen, Object.keys(book.words).length, book.hist, book.fails, meanings ? Object.keys(meanings).length : -1]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	setupEl.replaceChildren();
 	if (state.phase !== "setup") return;
+	if (bookOpen) return void setupEl.append(renderBook());
 	const logo = el("div", "fl-board fl-logo");
 	logo.setAttribute("aria-hidden", "true");
 	[..."words"].forEach((ch, i) => {
@@ -658,7 +754,16 @@ function renderSetup() {
 	fresh.dataset.start = "new";
 	fresh.disabled = !host;
 	fresh.addEventListener("click", () => host && arcade.act({ start: "new" }));
-	go.append(daily, fresh);
+	const words = el("button", "neon-btn fl-plain", Object.keys(book.words).length ? `WORDS · ${Object.keys(book.words).length}` : "WORDS");
+	words.type = "button";
+	words.dataset.words = "";
+	words.addEventListener("click", () => {
+		bookOpen = true;
+		loadMeanings();
+		lastSetup = "";
+		render();
+	});
+	go.append(daily, fresh, words);
 	setupEl.append(go);
 }
 
@@ -975,6 +1080,7 @@ arcade.init.then((init) => {
 	storage = init.storage ?? {};
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
+	book = bookFrom(store.get("book"));
 	storageReady = true;
 	onState();
 });

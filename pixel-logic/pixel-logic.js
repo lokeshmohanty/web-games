@@ -28,7 +28,7 @@
 // The keyboard does all of it.
 
 const PR = pixelLogicRules;
-const { SIZES, SIZE_IDS, PENALTY_MS, puzzleFrom, score, applyStroke, lineDone, lines, today, clock } = PR;
+const { SIZES, SIZE_IDS, PENALTY_MS, puzzleFrom, score, applyStroke, lineDone, lines, today, clock, galleryEntry, galleryAdd, unpackPic } = PR;
 
 // The host's phone's last choices (size, mistakes) open a first game's setup.
 let storage = {};
@@ -168,6 +168,8 @@ style.textContent = `
 	.pl-logo { display: grid; grid-template-columns: repeat(7, 10px); gap: 2px; }
 	.pl-logo i { width: 10px; height: 10px; border-radius: 2px; background: var(--surface-2); }
 	.pl-logo i.on { background: var(--accent); }
+	/* A short phone: the name is in the bar above already, and the buttons need the room. */
+	@media (max-height: 700px) { .pl-logo { display: none; } }
 	.pl-hint { font-size: 0.8rem; color: var(--ink-2); text-align: center; line-height: 1.45; }
 	.pl-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 	.pl-opt > span { font-size: 0.75rem; color: var(--ink-2); letter-spacing: 0.1em; }
@@ -184,6 +186,18 @@ style.textContent = `
 	.pl-next b { color: var(--ink); font-weight: 600; }
 	.pl-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 	.pl-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	/* The gallery: pictures this device has solved, drawn small, then one large. */
+	.pl-gal { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+	.pl-gal-head { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+	.pl-gal-head .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	.pl-gal-count { font-size: 0.85rem; color: var(--ink-2); letter-spacing: 0.08em; text-align: right; }
+	.pl-gal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+	.pl-thumb { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 84px; padding: 4px; border-radius: 8px; border: 2px solid var(--rule);
+		background: var(--surface); color: var(--ink-2); font: inherit; font-size: 0.8rem; cursor: pointer; }
+	.pl-thumb canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 3px; }
+	.pl-big { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+	.pl-big canvas { width: min(100%, 320px); aspect-ratio: 1; image-rendering: pixelated; border-radius: 6px; box-shadow: 0 0 0 2px var(--rule); }
+	.pl-big b { font-weight: 600; color: var(--ink); }
 `;
 document.head.append(style);
 
@@ -493,6 +507,7 @@ function finish() {
 	endStroke();
 	// The race is over: its saved sheet goes (a reload now opens nothing).
 	if (store.get("current")) store.set("current", null);
+	collect();
 	const mine = state.times[self] ?? (board?.doneMs != null ? Math.round(board.doneMs) : null);
 	if (state.winner === self && mine != null) {
 		if (!(best[state.size] <= mine)) {
@@ -593,13 +608,100 @@ function optionRows(o, pick, { withPuzzle = false, disabled = false } = {}) {
 // --------------------------------------------------------------- the screens
 
 const LOGO = "0011100011111011010101111111011111001010001000100";
+// ------------------------------------------------------------- the gallery
+//
+// Every picture this device has solved (its own seat's, alone or in a race),
+// kept in the game's storage as data and drawn again from it.
+
+let gallery = []; // oldest first
+let galleryOpen = false;
+let galleryPick = null; // the entry shown large
+
+function collect() {
+	const e = galleryEntry(state, me());
+	if (!e) return;
+	const next = galleryAdd(gallery, e);
+	if (JSON.stringify(next) === JSON.stringify(gallery)) return;
+	gallery = next;
+	store.set("gallery", gallery);
+}
+
+function drawPic(canvas, e, px) {
+	const n = e.n;
+	const bits = unpackPic(e.hex, n);
+	const css = getComputedStyle(stage);
+	canvas.width = canvas.height = n * px;
+	const g = canvas.getContext("2d");
+	g.fillStyle = css.getPropertyValue("--surface").trim() || "#fff";
+	g.fillRect(0, 0, n * px, n * px);
+	g.fillStyle = css.getPropertyValue("--accent").trim() || "#000";
+	for (let i = 0; i < bits.length; i++) if (bits[i]) g.fillRect((i % n) * px, Math.floor(i / n) * px, px, px);
+}
+
+const dateOf = (at) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const pictures = (k) => `${k} ${k === 1 ? "picture" : "pictures"}`;
+
+function renderGallery() {
+	const box = el("div", "pl-gal");
+	const head = el("div", "pl-gal-head");
+	const back = el("button", "neon-btn", "BACK");
+	back.type = "button";
+	back.dataset.galleryBack = "";
+	back.addEventListener("click", () => {
+		if (galleryPick) galleryPick = null;
+		else galleryOpen = false;
+		lastSetup = "";
+		render();
+	});
+	const count = el("div", "pl-gal-count", galleryPick ? `${galleryPick.n}×${galleryPick.n}` : pictures(gallery.length));
+	count.dataset.galleryCount = "";
+	head.append(back, count);
+	box.append(head);
+	if (galleryPick) {
+		const big = el("div", "pl-big");
+		const c = el("canvas");
+		c.setAttribute("role", "img");
+		c.setAttribute("aria-label", `A ${galleryPick.n} by ${galleryPick.n} picture`);
+		drawPic(c, galleryPick, Math.max(4, Math.floor(320 / galleryPick.n)));
+		const info = el("div", "pl-hint");
+		info.dataset.galleryInfo = "";
+		info.append(document.createTextNode("Solved "), el("b", null, dateOf(galleryPick.at)), document.createTextNode(` in ${clock(galleryPick.ms)}${galleryPick.daily ? " · the daily puzzle" : ""}`));
+		big.append(c, info);
+		box.append(big);
+	} else if (!gallery.length) {
+		box.append(el("div", "pl-hint", "No pictures yet. Every picture you solve is kept here."));
+	} else {
+		const grid = el("div", "pl-gal-grid");
+		for (const e of [...gallery].reverse()) {
+			const b = el("button", "pl-thumb");
+			b.type = "button";
+			b.dataset.picture = e.id;
+			b.setAttribute("aria-label", `${e.n} by ${e.n} picture, solved ${dateOf(e.at)}`);
+			const c = el("canvas");
+			drawPic(c, e, Math.max(2, Math.floor(80 / e.n)));
+			b.append(c, el("span", null, clock(e.ms)));
+			b.addEventListener("click", () => {
+				galleryPick = e;
+				lastSetup = "";
+				render();
+			});
+			grid.append(b);
+		}
+		box.append(grid);
+	}
+	return box;
+}
+
 let lastSetup = "";
 function renderSetup() {
-	const key = JSON.stringify([state.phase, state.size, state.mistakes, isHost(), arcade.party?.host, players().length, best, dailyDone]);
+	if (state.phase !== "setup") galleryOpen = false;
+	if (!galleryOpen) galleryPick = null;
+	const key = JSON.stringify([state.phase, state.size, state.mistakes, isHost(), arcade.party?.host, players().length, best, dailyDone, gallery.length, galleryOpen, galleryPick?.id]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	setupEl.replaceChildren();
 	if (state.phase !== "setup") return;
+	if (galleryOpen) return void setupEl.append(renderGallery());
 	const logo = el("div", "pl-logo");
 	logo.setAttribute("aria-hidden", "true");
 	for (const ch of LOGO) logo.append(el("i", ch === "1" ? "on" : ""));
@@ -623,7 +725,15 @@ function renderSetup() {
 	fresh.dataset.start = "new";
 	fresh.disabled = !host;
 	fresh.addEventListener("click", () => startPuzzle("new"));
-	go.append(daily, fresh);
+	const gal = el("button", "neon-btn", gallery.length ? `GALLERY · ${pictures(gallery.length)}` : "GALLERY");
+	gal.type = "button";
+	gal.dataset.gallery = "";
+	gal.addEventListener("click", () => {
+		galleryOpen = true;
+		lastSetup = "";
+		render();
+	});
+	go.append(daily, fresh, gal);
 	setupEl.append(go);
 }
 
@@ -1290,6 +1400,7 @@ arcade.init.then((init) => {
 	storage = init.storage ?? {};
 	best = store.get("best") ?? {};
 	dailyDone = store.get("daily") ?? {};
+	gallery = galleryAdd(store.get("gallery"), null);
 	storageReady = true;
 	onState();
 });

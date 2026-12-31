@@ -161,6 +161,59 @@ node five-letters/tools/build-words.mjs /tmp/five-letters-sources
 
 No commercial game's word list was used or compared against.
 
+## Guess the Word's meanings
+
+The word book (WORDS on the setup screen) shows a short meaning under each
+word found. They are the first definition of each answer's most used sense
+in **WordNet 3.1**, Princeton University, from the `wordnet-db` 3.1.14 npm
+package (WordNet's own `dict/` files). WordNet's licence is permissive (use,
+copy, modify and distribute for any purpose without fee, provided the notice
+below stays with every copy), so it is in the generated
+`five-letters/five-letters-meanings.json` too, as `_notice`. 2,420 of the
+2,485 answers have one (an inflection such as "baked" shows its base word's
+meaning, marked "(bake)"); a guess that is not an answer has none.
+
+The file is 142 KB, about 54 KB gzipped. It is not loaded with the game: the
+book fetches it (the `asset` message) the first time it is opened. To build
+it again (the download goes to a folder you name, outside the repository,
+and is checked against its SHA-256 first):
+
+```sh
+node five-letters/tools/build-meanings.mjs /tmp/five-letters-sources
+```
+
+WordNet's notice, as it must travel with its data:
+
+    > This software and database is being provided to you, the LICENSEE, by
+    > Princeton University under the following license.  By obtaining, using
+    > and/or copying this software and database, you agree that you have
+    > read, understood, and will comply with these terms and conditions.:
+    >
+    > Permission to use, copy, modify and distribute this software and
+    > database and its documentation for any purpose and without fee or
+    > royalty is hereby granted, provided that you agree to comply with
+    > the following copyright notice and statements, including the disclaimer,
+    > and that the same appear on ALL copies of the software, database and
+    > documentation, including modifications that you make for internal
+    > use or for distribution.
+    >
+    > WordNet 3.1 Copyright 2011 by Princeton University.  All rights reserved.
+    >
+    > THIS SOFTWARE AND DATABASE IS PROVIDED "AS IS" AND PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+    > IMPLIED.  BY WAY OF EXAMPLE, BUT NOT LIMITATION, PRINCETON
+    > UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES OF MERCHANT-
+    > ABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE
+    > OF THE LICENSED SOFTWARE, DATABASE OR DOCUMENTATION WILL NOT
+    > INFRINGE ANY THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR
+    > OTHER RIGHTS.
+    >
+    > The name of Princeton University or Princeton may not be used in
+    > advertising or publicity pertaining to distribution of the software
+    > and/or database.  Title to copyright in this software, database and
+    > any associated documentation shall at all times remain with
+    > Princeton University and LICENSEE agrees to preserve same.
+
 ## Shipping a change
 
 Commit and push here, then open a pull request on `lokeshmohanty/games`

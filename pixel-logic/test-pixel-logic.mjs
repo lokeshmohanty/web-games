@@ -657,5 +657,56 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	check(`no bot poll takes over 20 ms at any level (the slowest ${Math.max(e.slowest, m.slowest, h.slowest).toFixed(2)} ms)`, Math.max(e.slowest, m.slowest, h.slowest) < 20);
 }
 
+// ---------------------------------------------------------------------------
+console.log("\nthe gallery");
+
+{
+	const { galleryEntry, galleryAdd, unpackPic, GALLERY_MAX } = R;
+	const wire = deal(5, "gallery-1");
+	const view = (over = {}) => ({ puzzle: { n: wire.n, pic: wire.pic, given: wire.given }, players: ["me", "bot_1"], left: {}, times: { me: 61234 }, daily: null, ...over });
+	const mine = galleryEntry(view(), "me", 1_700_000_000_000);
+	check("a picture the seat solved makes an entry: size, id, date, time", mine?.n === 5 && mine.ms === 61234 && mine.at === 1_700_000_000_000 && mine.id === `5:${mine.hex}`);
+	check("the picture comes back from its data, cell for cell", Array.from(unpackPic(mine.hex, 5)).join("") === wire.pic);
+	const big = deal(15, "gallery-2");
+	const bigE = galleryEntry({ ...view(), puzzle: { n: 15, pic: big.pic, given: big.given } }, "me");
+	check("a 15 x 15 (225 cells, not a multiple of 4) comes back whole too", Array.from(unpackPic(bigE.hex, 15)).join("") === big.pic);
+	check("a rival's solve makes no entry for this seat", galleryEntry(view({ times: { bot_1: 5000 } }), "me") === null);
+	check("a seat that is not in the race makes none", galleryEntry(view({ players: ["bot_1"] }), "me") === null && galleryEntry(view(), null) === null);
+	check("a seat that left makes none, nor one that never finished", galleryEntry(view({ left: { me: true } }), "me") === null && galleryEntry(view({ times: {} }), "me") === null);
+	check("a daily puzzle's entry says so", galleryEntry(view({ daily: "2026-12-31" }), "me")?.daily === "2026-12-31");
+	check("a damaged puzzle makes none", galleryEntry(view({ puzzle: { n: 5, pic: "101" } }), "me") === null && galleryEntry(view({ puzzle: null }), "me") === null);
+
+	let list = galleryAdd(undefined, mine);
+	check("the first picture is the whole gallery", list.length === 1);
+	check("the same picture solved again is not added twice", galleryAdd(list, { ...mine, at: mine.at + 1000 }).length === 1);
+	const again = galleryAdd(list, { ...mine, at: mine.at + 1000, ms: 50000 });
+	check("…it keeps its first date and its best time", again.length === 1 && again[0].at === mine.at && again[0].ms === 50000);
+	check("…and a slower solve does not replace the time", galleryAdd(again, { ...mine, ms: 99999 })[0].ms === 50000);
+	list = galleryAdd(list, bigE);
+	check("another picture is added", list.length === 2);
+	const kept = JSON.parse(JSON.stringify(list));
+	check("the list survives storage (JSON round trip) and reads back the same", JSON.stringify(galleryAdd(kept, null)) === JSON.stringify(list));
+	check("an entry from storage that is damaged is dropped", galleryAdd([{ nope: 1 }, null, mine], null).length === 1 && galleryAdd("junk", null).length === 0);
+	let many = [];
+	for (let i = 0; i < GALLERY_MAX + 5; i++) many = galleryAdd(many, { id: `5:${i}`, n: 5, hex: "0000000", at: i, ms: 1000 });
+	check(`past ${GALLERY_MAX} pictures the oldest go`, many.length === GALLERY_MAX && many[0].at === 5);
+
+	// Through the real rules: the human seat solves a race beside a bot, and the bot also solves one.
+	const rules = R.race({ host: () => "me", now: () => 1_000 });
+	rules.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 7, match: 0 });
+	rules.apply({ action: { start: "new" }, by: "me" });
+	let rv = rules.view();
+	rules.apply({ action: { progress: { match: rv.match, cells: rv.toFill, slips: 0, ms: 12345 } }, by: "me" });
+	rv = rules.view();
+	const e = galleryEntry(rv, "me");
+	check("a race the seat solved through the rules makes its entry (and the bot's seat makes none)", e?.ms === 12345 && e.n === 5 && galleryEntry(rv, "bot_1") === null, JSON.stringify([rv.times, rv.phase]));
+	const rival = R.race({ host: () => "me", now: () => 1_000 });
+	rival.init({ seats: [{ id: "me", bot: false }, { id: "bot_1", bot: true }], seed: 8, match: 0 });
+	rival.apply({ action: { start: "new" }, by: "me" });
+	const m2 = rival.view().match;
+	rival.apply({ action: { progress: { match: m2, cells: rival.view().toFill, slips: 0, ms: 9000 } }, by: "bot_1" });
+	check("…and a rival that solves first leaves this seat's gallery alone", galleryEntry(rival.view(), "me") === null);
+}
+
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

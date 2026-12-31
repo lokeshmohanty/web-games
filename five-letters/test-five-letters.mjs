@@ -702,5 +702,76 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 	check("a restored race keeps its level", heir.view({ seat: "me" }).level === "sharp");
 }
 
+console.log("\nthe word book");
+{
+	const { bookFrom, bookEntry, bookAdd } = R;
+	/** A race `me` plays alone against a bot: `wrong` misses, then the word (or nothing, for a fail). Returns me's view at the end. */
+	const play = (wrong, { solve = true, seed = 9, who = "me" } = {}) => {
+		const { rules, clock } = table([who], 1, { seed, random: rngFrom(seed * 31) });
+		rules.apply({ action: { start: "new" }, by: who });
+		const W = word(rules);
+		for (let k = 0; k < wrong; k++) {
+			clock.t += 1000;
+			rules.apply({ action: { guess: { match: 1, n: k, word: other(W, k) } }, by: who });
+		}
+		if (solve) {
+			clock.t += 1000;
+			rules.apply({ action: { guess: { match: 1, n: wrong, word: W } }, by: who });
+		}
+		runBots(rules, clock);
+		return { v: rules.view({ seat: who }), W, rules };
+	};
+	const won = play(2);
+	const e = bookEntry(won.v, "me", 1_700_000_000_000);
+	check("a word found makes an entry: the word, the guesses, the date", e?.word === won.W && e.solved && e.n === 3 && e.at === 1_700_000_000_000 && typeof e.race === "string");
+	check("the word is not in a view until the end, so no entry before it", bookEntry({ ...won.v, answer: null }, "me") === null);
+
+	let book = bookAdd(bookFrom(undefined), e);
+	check("the book has the word once, and the histogram has its row", Object.keys(book.words).length === 1 && book.words[won.W].n === 3 && book.hist.join() === "0,0,1,0,0,0" && book.fails === 0);
+	check("the same race counted again changes nothing (a reload at the end)", JSON.stringify(bookAdd(book, e)) === JSON.stringify(book));
+	const again = { ...e, race: "another", n: 2, at: e.at + 86_400_000 };
+	const twice = bookAdd(book, again);
+	check("the same word found in another game stays one entry: its first date, its fewest guesses", Object.keys(twice.words).length === 1 && twice.words[won.W].at === e.at && twice.words[won.W].n === 2);
+	check("…and both games are in the histogram", twice.hist.join() === "0,1,1,0,0,0");
+	check("a slower find does not lose the better count", bookAdd(twice, { ...again, race: "third", n: 5 }).words[won.W].n === 2);
+
+	const lost = play(6, { solve: false, seed: 10 });
+	const le = bookEntry(lost.v, "me");
+	check("a lost game is a fail in the histogram and puts no word in the book", le && !le.solved && bookAdd(book, le).fails === 1 && Object.keys(bookAdd(book, le).words).length === 1);
+
+	// Own seat only: the rival's find, a seat that is not in the race, one that left, one not done.
+	const duo = table(["me", "you"], 0);
+	duo.rules.apply({ action: { start: "new" }, by: "me" });
+	const DW = word(duo.rules);
+	duo.clock.t = 4000;
+	duo.rules.apply({ action: { guess: { match: 1, n: 0, word: DW } }, by: "you" });
+	duo.rules.apply({ action: { guess: { match: 1, n: 0, word: other(DW) } }, by: "me" });
+	const mid = duo.rules.view({ seat: "me" });
+	check("a rival who found it makes nothing for this seat while it is still going", mid.phase === "play" && bookEntry(mid, "me") === null);
+	duo.rules.leave({ seat: "me" });
+	const gone = duo.rules.view({ seat: "me" });
+	check("a seat that left (the race over, the word shown) makes no entry", gone.phase === "over" && bookEntry(gone, "me") === null);
+	check("…and the rival's own view makes its own entry only", bookEntry(duo.rules.view({ seat: "you" }), "you")?.word === DW && bookEntry(duo.rules.view({ seat: "you" }), "me") === null);
+	check("a seat that is not in the race, or none, makes none", bookEntry(won.v, "stranger") === null && bookEntry(won.v, null) === null);
+
+	// Persistence: through storage and back, and a damaged book is made safe.
+	const full = bookAdd(bookAdd(twice, { ...le, race: "x" }), { race: "y", word: ANSWERS[5], solved: true, n: 6, at: 42 });
+	const back = bookFrom(JSON.parse(JSON.stringify(full)));
+	check("the book survives storage (JSON round trip) exactly", JSON.stringify(back) === JSON.stringify(full));
+	check("histogram counts: one in 2, one in 3, one in 6, one fail", back.hist.join() === "0,1,1,0,0,1" && back.fails === 1, back.hist.join());
+	const bad = bookFrom({ words: { zzzzz: { at: 1, n: 2 }, [won.W]: { at: 5, n: 9 }, [ANSWERS[1]]: { at: 7, n: 4 } }, hist: [1, "x", -3], fails: "no" });
+	check("a damaged book keeps what is sound: unknown words, bad counts and junk are dropped", Object.keys(bad.words).join() === ANSWERS[1] && bad.hist.join() === "1,0,0,0,0,0" && bad.fails === 0);
+	check("no book at all is an empty one", bookFrom(null).hist.length === 6 && Object.keys(bookFrom("junk").words).length === 0);
+}
+
+console.log("\nthe meanings");
+{
+	const m = JSON.parse(readFileSync(new URL("./five-letters-meanings.json", import.meta.url), "utf8"));
+	const have = ANSWERS.filter((w) => m[w]);
+	check(`most answers have a short meaning (${have.length} of ${ANSWERS.length})`, have.length / ANSWERS.length > 0.95);
+	check("only answers, each a short plain line", Object.keys(m).every((w) => w === "_notice" || ANSWERS.includes(w)) && have.every((w) => typeof m[w] === "string" && m[w].length > 2 && m[w].length <= 100 && !m[w].includes("\n")));
+	check("WordNet's notice travels with the file", /WordNet 3\.1 Copyright 2011 by Princeton University/.test(m._notice) && /AS IS/.test(m._notice));
+}
+
 console.log(failures ? `\n${failures} failing` : "\nall passing");
 process.exit(failures ? 1 : 0);

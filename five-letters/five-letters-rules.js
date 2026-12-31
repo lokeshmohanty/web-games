@@ -773,9 +773,44 @@
 		};
 	}
 
+	// ---- the word book: answers this device has found ------------------------
+	//
+	// { words: { word: { at, n } }, hist: [games won in 1 … ROWS], fails, last }.
+	// A word is in it once (its first date, its fewest guesses); the histogram
+	// counts every finished game once (`last`, the race's id, stops a reload at
+	// the end counting it again). Made for this page's own seat only: a rival's
+	// win, a race this seat left, or one it has not finished makes nothing.
+	const bookFrom = (b) => {
+		const words = {};
+		for (const [w, x] of Object.entries(b?.words ?? {})) if (ANSWERS.includes(w) && Number.isInteger(x?.n) && x.n >= 1 && x.n <= ROWS && Number.isFinite(x.at)) words[w] = { at: x.at, n: x.n };
+		const hist = Array.from({ length: ROWS }, (_, i) => (Number.isInteger(b?.hist?.[i]) && b.hist[i] > 0 ? b.hist[i] : 0));
+		return { words, hist, fails: Number.isInteger(b?.fails) && b.fails > 0 ? b.fails : 0, last: typeof b?.last === "string" ? b.last : null };
+	};
+	/** { race, word, solved, n, at } for `self`'s finished game in view `v`, or null. The word is only in a view at the end. */
+	function bookEntry(v, self, at = Date.now()) {
+		const d = v?.you?.done;
+		if (self == null || !d || !v.players?.includes(self) || v.left?.[self] || typeof v.race !== "string" || !ANSWERS.includes(v.answer)) return null;
+		if (d.solved && !(Number.isInteger(d.n) && d.n >= 1 && d.n <= ROWS)) return null;
+		return { race: v.race, word: v.answer, solved: !!d.solved, n: d.n, at };
+	}
+	/** `book` with `e` counted (the same race twice counts once); a new object. */
+	function bookAdd(book, e) {
+		const b = bookFrom(book);
+		if (!e || e.race === b.last) return b;
+		b.last = e.race;
+		if (!e.solved) {
+			b.fails++;
+			return b;
+		}
+		b.hist[e.n - 1]++;
+		const old = b.words[e.word];
+		b.words[e.word] = old ? { at: old.at, n: Math.min(old.n, e.n) } : { at: e.at, n: e.n };
+		return b;
+	}
+
 	globalThis.fiveLettersRules = {
 		ANSWERS, ALLOWED, ALLOWED_LIST, LIST_ID, LEN, ROWS, LEVELS, LEVEL_IDS, BOTS_A_POLL, PROBES, AGAINST, TAKEOVER_MAX_MS, TIMERS, TIMER_GRACE_MS, HURRY,
 		marksOf, codesOf, patternOf, patternText, isWord, strictMiss, rngFrom, hashString, today, clock,
-		dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
+		bookFrom, bookEntry, bookAdd, dailyIndex, dayNumber, drawNew, seedKey, deckFrom, deckTo, openersOf, candidatesOf, entropyOf, botGuess, standings, race,
 	};
 })();
