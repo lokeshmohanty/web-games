@@ -168,6 +168,11 @@ style.textContent = `
 	.df-next b { color: var(--ink); font-weight: 600; }
 	.df-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 	.df-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
+	/* The end card's choices: label beside its buttons (as Pairs and Stack Up), so the panel stays above the card at 354x696. */
+	.df-next .df-opt { flex-direction: row; align-items: center; gap: 6px; }
+	.df-next .df-opt > span { flex: none; width: 4.6em; text-align: left; }
+	.df-next .df-opt > div { flex: 1 1 auto; gap: 6px; min-width: 0; }
+	.df-next .df-opt button { min-height: 44px; font-size: 0.8rem; padding: 2px 3px; line-height: 1.1; }
 	/* The blast: a flash and shards, over everything, never caught by a tap. */
 	.df-fx { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
 	.df-fx i { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
