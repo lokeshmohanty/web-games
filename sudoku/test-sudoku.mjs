@@ -478,6 +478,9 @@ console.log("\nmodes: zen, sprint, hard; the daily is always normal");
 		t0.t += 200_000;
 		rules.apply({ action: { bot: 1 }, by: "b" });
 		check("a bot's poll past the limit ends a sprint race with no winner", rules.view({ seat: "me" }).phase === "over" && rules.view({ seat: "me" }).winner === null);
+		// The arcade's outcome() (lib/stats.js) reads one slot holding every player as "drawn": nobody beat anybody.
+		const r = rules.result();
+		check("a sprint at a table with no winner: one slot with everybody, so nobody wins", r.kind === "ffa" && r.ranking.length === 1 && r.ranking[0].length === 2 && r.ranking[0].includes("me") && r.ranking[0].includes("b"), JSON.stringify(r.ranking));
 	}
 
 	// Hard and normal.
@@ -485,7 +488,7 @@ console.log("\nmodes: zen, sprint, hard; the daily is always normal");
 		const { rules, v } = play({ setup: [{ mode: "hard" }] });
 		finishSolo(rules, v, 90_000);
 		const r = rules.result();
-		check("hard: facts.mode hard, solved, still ranked by time", r.facts.mode === "hard" && r.solved === true);
+		check("hard: facts.mode hard, solved, and not ranked (a modifier's time is not comparable)", r.facts.mode === "hard" && r.solved === true);
 		const n = play({});
 		finishSolo(n.rules, n.v, 90_000);
 		const nr = n.rules.result();
@@ -508,6 +511,33 @@ console.log("\nmodes: zen, sprint, hard; the daily is always normal");
 		const rules3 = R.race({ host: () => "me", now: () => 0, last: () => ({ mode: "zen" }) });
 		rules3.init({ seats: [{ id: "me", bot: false }, { id: "b", bot: true }], opts: {}, seed: 1, match: 0 });
 		check("…but never zen at a table", rules3.view({ seat: "me" }).mode === "normal");
+	}
+	// Sprint keeps no "three mistakes", even with it picked.
+	{
+		const { rules, v } = play({ setup: [{ mode: "sprint" }, { mistakes: "three" }] });
+		rules.apply({ action: { progress: { match: v.match, right: 2, mistakes: 5, notes: 0 } }, by: "me" });
+		check("sprint: three mistakes never put anyone out", rules.view({ seat: "me" }).phase === "play" && !rules.view({ seat: "me" }).out.me);
+	}
+	// An old snapshot (before modes) restores as normal.
+	{
+		const { rules } = play({});
+		const old = rules.snapshot();
+		delete old.mode; delete old.pick;
+		const heir = R.race({ host: () => "me", now: () => 0 });
+		heir.restore({ snapshot: old });
+		check("a snapshot from before modes restores as normal", heir.view({ seat: "me" }).mode === "normal" && heir.view({ seat: "me" }).pick === "normal");
+		check("…and its result carries no mode", (() => { const h = heir; return h.snapshot().mode === "normal"; })());
+	}
+	// seatFacts.mistakes is always a whole number, reported or not.
+	{
+		const { rules, v } = play({});
+		finishSolo(rules, v, 80_000);
+		check("mistakes is an integer even when the phone never reported marks", Number.isInteger(rules.result().seatFacts.me.mistakes) && rules.result().seatFacts.me.mistakes === 0);
+		const d = play({}, { start: "daily", level: "easy" });
+		d.rules.apply({ action: { progress: { match: d.v.match, right: 3, mistakes: 4 } }, by: "me" });
+		finishSolo(d.rules, d.rules.view({ seat: "me" }), 80_000);
+		const dr = d.rules.result();
+		check("a solo daily's board always has mistakes (counted from a report with no notes)", dr.facts.board.mistakes === 4 && dr.seatFacts.me.mistakes === 4);
 	}
 	check("modeFor: daily, unknown and not-offered all fall back to normal", AM.modeFor("zen", { daily: true }) === "normal" && AM.modeFor("nope") === "normal" && AM.modeFor("hard", { offered: ["normal", "zen"] }) === "normal");
 }

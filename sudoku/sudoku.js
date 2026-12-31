@@ -88,7 +88,7 @@ style.textContent = `
 		display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 	.su-levels button small { font-size: 0.75rem; color: var(--ink-3); }
 	.su-levels button.on { border-color: var(--accent); color: var(--accent); }
-	.su-levels button.locked { opacity: 0.75; border-style: dashed; padding: 6px; }
+	.su-levels button.locked { border-style: dashed; padding: 6px; }
 	.su-modes > div { display: grid; gap: 6px; }
 	.su-modes button { padding: 0 2px; font-size: 0.78rem; }
 	.su-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
@@ -180,7 +180,7 @@ const playing = () => players().includes(me());
 /** Three mistakes and out: this phone's player is out of the race. */
 const isOut = () => !!state.out?.[me()];
 // Zen never fails, so its mistakes are counted but never end anything.
-const strict = () => state.mistakes === "three" && state.mode !== "zen";
+const strict = () => state.mistakes === "three" && state.mode !== "zen" && state.mode !== "sprint";
 const hardMode = () => state.mode === "hard";
 const zenMode = () => state.mode === "zen";
 const sprintMode = () => state.mode === "sprint" && state.limit != null;
@@ -212,7 +212,13 @@ function openBoard() {
 		solvedMs: null,
 	};
 	selected = board.given.indexOf(false);
-	notesMode = false;
+	notesMode = false; // hard has no notes: nothing carries over into it
+	// A level played anywhere (solo or at a table, host or guest) is never locked afterwards.
+	const used = AM.markUsed(ladder, [state.level]);
+	if (used !== ladder) {
+		ladder = used;
+		store.set("ladder", ladder);
+	}
 	report();
 }
 
@@ -394,7 +400,7 @@ function renderPick() {
 		modeRow.append(b);
 	}
 	modes.append(el("span", null, "MODE"), modeRow);
-	if (MODE_HINT[mode]) modes.append(el("small", "su-hint", MODE_HINT[mode]));
+	if (MODE_HINT[mode] && (mode !== "zen" || alone())) modes.append(el("small", "su-hint", MODE_HINT[mode]));
 	pick.append(modes);
 	// A solo player climbs: a level opens after three solves of the one before. A table may pick any.
 	const locks = alone() ? AM.status(ladder, LEVEL_IDS) : null;

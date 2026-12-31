@@ -117,7 +117,7 @@
 			style.textContent = `
 				.am-meter { display: block; width: 100%; max-width: 72px; height: 4px; border-radius: 2px; background: var(--rule, #888); overflow: hidden; }
 				.am-meter i { display: block; height: 100%; background: var(--accent, currentColor); }
-				.am-lock { font-size: 0.7rem; color: var(--ink-2, inherit); text-align: center; line-height: 1.25; }
+				.am-lock { font-size: 0.75rem; color: var(--ink-2, inherit); text-align: center; line-height: 1.25; }
 				.am-all { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; background: transparent; color: var(--ink-3, var(--ink-2, inherit));
 					font: inherit; font-size: 0.75rem; text-decoration: underline; cursor: pointer; }
 			`;

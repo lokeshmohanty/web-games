@@ -854,7 +854,9 @@
 					const title = zen ? (solved ? { title: "DEFUSED" } : {}) : solved ? { title: `DEFUSED IN ${clock(ms)}` } : s.mode === "sprint" && !s.out[id] ? { title: "TIME'S UP" } : { title: "BOOM" };
 					return { kind: "coop", ...(zen && !solved ? {} : { solved }), ranking, facts, seatFacts, details, ...title };
 				}
-				return { kind: "ffa", ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY DEFUSED IT" }) };
+				// A sprint that ran out with no winner: one slot holding everybody, so nobody wins (scores stay informational).
+				const none = s.mode === "sprint" && !s.winner;
+				return { kind: "ffa", ranking: none ? [[...s.players]] : ranking, scores: Object.fromEntries(s.players.map((id) => [id, pct(id)])), facts, seatFacts, details, ...(s.winner ? {} : { title: "NOBODY DEFUSED IT" }) };
 			},
 
 			// Clocks differ between phones, so the heir gets durations: the race's

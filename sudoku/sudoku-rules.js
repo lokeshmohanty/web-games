@@ -463,7 +463,14 @@
 					const total = empties(s.puzzle);
 					s.progress[by] = Math.max(0, Math.min(total, right | 0));
 					// The phone's own count (an older phone sends none): taken as said.
-					if (Number.isInteger(mistakes) && Number.isInteger(notes)) s.marks = { ...(s.marks ?? {}), [by]: { mistakes: Math.max(0, mistakes), notes: Math.max(0, notes) } };
+					// Each count on its own: a report with one of them still counts that one.
+					{
+						const was = s.marks?.[by] ?? {};
+						const mark = { ...was };
+						if (Number.isInteger(mistakes)) mark.mistakes = Math.max(0, mistakes);
+						if (Number.isInteger(notes)) mark.notes = Math.max(0, notes);
+						s.marks = { ...(s.marks ?? {}), [by]: mark };
+					}
 					// A finish past the sprint's limit is a timeout, not a win.
 					if (s.mode === "sprint" && ms != null && ms > SPRINT_MS + GRACE) {
 						s.phase = "over";
@@ -476,7 +483,7 @@
 						s.phase = "over";
 						return;
 					}
-					if (s.mistakes === "three" && s.mode !== "zen" && (mistakes | 0) >= MISTAKES_OUT) {
+					if (s.mistakes === "three" && s.mode !== "zen" && s.mode !== "sprint" && (mistakes | 0) >= MISTAKES_OUT) {
 						s.out = { ...(s.out ?? {}), [by]: true };
 						// Everyone out (bots never err, so a table with bots races on): the race ends, nobody solved it.
 						if (s.players.every((id) => s.out[id])) s.phase = "over";
@@ -562,6 +569,8 @@
 						...(s.out?.[id] ? { out: true } : {}),
 						...(s.times[id] != null && !zen ? { ms: s.times[id] } : {}),
 						...(s.marks?.[id] ?? {}),
+						// Always a whole number: what the phone reported, else nothing known (0; bots never err).
+						mistakes: s.marks?.[id]?.mistakes ?? 0,
 					}]),
 				);
 				if (s.players.length === 1) {
@@ -575,7 +584,9 @@
 					const ranked = ms != null && s.mode === "normal" ? { scores: { [s.winner]: Math.round(ms / 1000) }, proof } : {};
 					return { kind: "coop", ...(zen && !solved ? {} : { solved }), ranking, facts, seatFacts, ...title, ...ranked };
 				}
-				return { kind: "ffa", ranking, scores: { ...s.progress }, facts, seatFacts };
+				// A sprint at a table that ran out with no winner: one slot holding everybody, so nobody wins (scores stay informational).
+				const none = s.mode === "sprint" && s.winner == null;
+				return { kind: "ffa", ranking: none ? [[...s.players]] : ranking, scores: { ...s.progress }, facts, seatFacts };
 			},
 
 			// Clocks differ between phones, so the heir gets durations.
@@ -584,6 +595,8 @@
 				const t = now();
 				s = { ...snapshot, startedAt: t - (snapshot.elapsed ?? 0) };
 				delete s.elapsed;
+				s.mode ??= "normal"; // a snapshot from before modes
+				s.pick ??= "normal";
 				// The bots start their next cell afresh, as a new host's would.
 				s.due = s.phase === "play" ? Object.fromEntries(s.bots.map((id) => [id, nextDue(t)])) : {};
 			},

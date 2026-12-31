@@ -110,8 +110,7 @@ style.textContent = `
 		font: inherit; font-size: 0.85rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; }
 	.tt-opt button small { font-size: 0.75rem; color: var(--ink-2); }
 	.tt-opt button.on { border-color: var(--accent); color: var(--accent); }
-	.tt-opt button.locked { opacity: 0.75; border-style: dashed; }
-	.tt-opt button.locked .am-lock { font-size: 0.65rem; }
+	.tt-opt button.locked { border-style: dashed; }
 	.tt-opt button:disabled { cursor: default; opacity: 0.75; }
 	.tt-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.tt-go .neon-btn { min-height: 48px; width: 100%; }
@@ -222,6 +221,12 @@ const bits = (text, n) => (typeof text === "string" && text.length === n ? Uint8
 
 function openBoard() {
 	const g = geometry(state.deal.layout);
+	// A layout played or picked anywhere (solo or at a table, host or guest) is never locked afterwards.
+	const used = AM.markUsed(ladder, [state.deal.layout, state.layout].filter((l) => LAYOUTS[l]));
+	if (used !== ladder) {
+		ladder = used;
+		store.set("ladder", ladder);
+	}
 	const saved = store.get("current");
 	const fresh = Number.isFinite(saved?.savedAt) && Date.now() - saved.savedAt < SAVED_MS;
 	const resume = state.race && saved?.key === boardKey() && fresh ? saved : null;
@@ -535,7 +540,9 @@ function renderNext() {
 		render();
 	};
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${n.mode === "sprint" ? "Pond sprint" : LAYOUTS[n.layout].label} · ${n.mode === "zen" ? "zen" : n.deal === "daily" ? "today's deal" : "new deal"} · ${n.mode === "zen" ? "free shuffles" : shuffleWords(n.shuffles)}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, n.deal === "daily"
+		? `${LAYOUTS[n.layout].label} · today's deal (normal) · ${shuffleWords(n.shuffles)}`
+		: `${n.mode === "sprint" ? "Pond sprint" : LAYOUTS[n.layout].label} · ${n.mode === "zen" ? "zen" : "new deal"} · ${n.mode === "zen" ? "free shuffles" : shuffleWords(n.shuffles)}`));
 	const line = el("div", "tt-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);
@@ -579,7 +586,7 @@ function optionRows(o, pick, { withDeal = false, disabled = false } = {}) {
 	// The modifiers; zen only alone. Sprint deals the smallest layout, zen's shuffles are free: neither has the row.
 	const offered = AM.offeredFor(AM.MODES.filter((m) => m !== "hard"), players().length);
 	rows.push(row("MODE", "mode", offered.map((m) => [m, MODE_LABEL[m]]), mode));
-	if (MODE_HINT[mode]) rows.push(el("div", "tt-hint", MODE_HINT[mode]));
+	if (MODE_HINT[mode] && (mode !== "zen" || alone())) rows.push(el("div", "tt-hint", MODE_HINT[mode]));
 	if (mode !== "sprint") rows.push(row("LAYOUT", "layout", layouts, o.layout));
 	if (mode !== "zen") rows.push(row("SHUFFLES", "shuffles", SHUFFLES.map((n) => [n, n === 0 ? "NONE" : n === ANY ? "ANY" : String(n)]), o.shuffles));
 	if (withDeal) rows.push(row("DEAL", "deal", [["new", "NEW DEAL"], ["daily", "TODAY'S"]], o.deal));

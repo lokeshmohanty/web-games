@@ -680,6 +680,11 @@ console.log("\nmodes: zen, sprint; the daily is always normal");
 		t0.t += 100_000;
 		rules.apply({ action: { bot: 1 }, by: "b" });
 		check("a bot's poll past the limit ends a sprint race", rules.view().phase === "over" && rules.view().winner === null);
+		{
+			// The arcade's outcome() (lib/stats.js) reads one slot holding every player as "drawn": nobody beat anybody.
+			const r = rules.result();
+			check("a sprint at a table with no winner: one slot with everybody, so nobody wins", r.kind === "ffa" && r.ranking.length === 1 && r.ranking[0].length === 2 && r.ranking[0].includes("me") && r.ranking[0].includes("b"), JSON.stringify(r.ranking));
+		}
 	}
 	{
 		const { rules, v } = play();

@@ -160,8 +160,7 @@ style.textContent = `
 		font: inherit; font-size: 0.85rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; }
 	.df-opt button small { font-size: 0.75rem; color: var(--ink-3, var(--ink-2)); }
 	.df-opt button.on { border-color: var(--accent); color: var(--accent); }
-	.df-opt button.locked { opacity: 0.75; border-style: dashed; }
-	.df-opt button .am-lock { font-size: 0.65rem; }
+	.df-opt button.locked { border-style: dashed; }
 	.df-go { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 	.df-go .neon-btn { min-height: 48px; width: 100%; }
 	.df-next { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 420px; font-size: 0.85rem; color: var(--ink-2); text-align: center; }
@@ -294,6 +293,12 @@ function openBoard() {
 	mark = -1;
 	const f = fieldFrom(state.field);
 	const opening = openingOf(f);
+	// A size played or picked anywhere (solo or at a table, host or guest) is never locked afterwards.
+	const used = AM.markUsed(ladder, [state.size, state.sizePick].filter((z) => SIZES[z]));
+	if (used !== ladder) {
+		ladder = used;
+		store.set("ladder", ladder);
+	}
 	const saved = store.get("current");
 	const resume = saved?.key === boardKey() ? saved : null;
 	const away = resume ? Math.max(0, Date.now() - (resume.savedAt ?? Date.now())) : 0;
@@ -580,7 +585,9 @@ function renderNext() {
 		renderNext();
 	};
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${n.mode === "sprint" ? "Small sprint" : SIZES[n.size].label}${n.mode === "zen" ? " · zen" : ""} · ${n.field === "daily" ? "today's field" : "new field"} · ${n.mode === "zen" ? "no losing" : hitWords(n.onHit)}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, n.field === "daily"
+		? `${SIZES[n.size].label} · today's field (normal) · ${hitWords(n.onHit)}`
+		: `${n.mode === "sprint" ? "Small sprint" : SIZES[n.size].label}${n.mode === "zen" ? " · zen" : ""} · new field · ${n.mode === "zen" ? "no losing" : hitWords(n.onHit)}`));
 	const line = el("div", "df-next-line");
 	line.append(what, change);
 	if (!choosingNext) return void nextEl.replaceChildren(line);

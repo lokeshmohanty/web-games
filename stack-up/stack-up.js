@@ -967,7 +967,7 @@ function renderNext() {
 	const box = el("div", "st-next");
 	const line = el("div", "st-next-line");
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${settingsLine(n)}${n.daily ? " · today's" : ""}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, n.daily ? `${settingsLine({ ...n, twist: "normal" })} · today's chips (normal)` : settingsLine(n)));
 	const change = el("button", "neon-btn st-next-change", choosingNext ? "DONE" : "CHANGE");
 	change.type = "button";
 	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's settings");
@@ -988,7 +988,7 @@ function renderNext() {
 		box.append(optionRow("Board", SIZE_ITEMS(), n.size, (size) => pick({ size })));
 		if (n.twist === "normal") box.append(optionRow("Game length", LENGTH_ITEMS, n.length, (length) => pick({ length }), "Length"));
 		if (n.twist !== "sprint") box.append(optionRow("Target stack", TARGET_ITEMS, n.target, (target) => pick({ target }), "Target"));
-		box.append(optionRow("Chips", [[false, "NEW"], [true, "TODAY'S"]], n.daily, (daily) => pick({ daily })));
+		box.append(optionRow("Chips", [[false, "NEW"], [true, n.twist === "normal" ? "TODAY'S" : "TODAY'S (NORMAL)"]], n.daily, (daily) => pick({ daily })));
 	}
 	return box;
 }
