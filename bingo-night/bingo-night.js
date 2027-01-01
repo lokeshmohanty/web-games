@@ -1,4 +1,12 @@
-// bingo-night/bingo-night.js — Bingo Night, 75-ball bingo. An SDK v2 managed game.
+// bingo-night/bingo-night.js — Bingo Night: two presets, 1–25 · Take turns and the 75-ball caller. An SDK v2 managed game.
+//
+// The host picks the preset (and its settings) in the setup, before the first
+// game only; "Next game: … · CHANGE" at the end changes them. The rules of
+// both, behind one wrapper, are in bingo-night-turns-rules.js. This file is
+// the page's shell (the setup, the next-game line, the keys) and the 75-ball
+// caller's screen; the 1–25 screens are bingo-night-turns.js.
+//
+// The 75-ball caller:
 //
 // The caller is the host's: bingo-night-rules.js `bingo()` runs there, on
 // the platform's tick, draws the balls and judges every claim against the
@@ -21,9 +29,11 @@
 const BN = bingoNightRules;
 const { LETTERS, FREE, PATTERNS, PATTERN_IDS, SPEEDS, SPEED_IDS, LOCKOUT_MS, READY_MS, colOf, callName, canDaub, patternCells } = BN;
 
-// The host's phone's last choices (speed, pattern) open a first game's setup.
+// The host's phone's last choices (preset and both presets' settings) open a first game's setup.
+const TR = bingoNightTurns;
 let storage = {};
-const rules = BN.bingo({ host: () => arcade.party?.host ?? null, last: () => ({ speed: storage.speed, pattern: storage.pattern }) });
+const CHOICE_KEYS = ["preset", "speed", "pattern", "target", "arrange", "call"];
+const rules = TR.bingoNight({ host: () => arcade.party?.host ?? null, last: () => Object.fromEntries(CHOICE_KEYS.map((k) => [k, storage[k]])) });
 arcade.managed(rules);
 
 // ------------------------------------------------------------------ chrome
@@ -162,6 +172,8 @@ style.textContent = `
 	.bn-opt { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 	.bn-opt > span { font-size: 0.75rem; color: var(--ink-2); letter-spacing: 0.1em; }
 	.bn-opt > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+	.bn-opt > div.two { grid-template-columns: repeat(2, 1fr); }
+	.bn-opt button small { text-align: center; }
 	.bn-opt button { min-height: 52px; border-radius: 8px; border: 2px solid var(--rule); background: var(--surface); color: var(--ink);
 		font: inherit; font-size: 0.8rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px 2px; }
 	.bn-opt button small { font-size: 0.75rem; color: var(--ink-2); }
@@ -178,7 +190,10 @@ style.textContent = `
 	   card steps aside for the choices. */
 	.bn.over { padding-bottom: 272px; }
 	.bn.over .bn-caller, .bn.over .bn-timer, .bn.over .bn-strip, .bn.over .bn-play { display: none; }
-	.bn.choosing .bn-bay { display: none; }
+	.bn.choosing .bn-bay, .bn.choosing .tn-main { display: none; }
+	/* One preset's screen at a time: the 75-ball caller's pieces, or the 1–25 ones (bingo-night-turns.js). */
+	.bn[data-preset="turns"] :is(.bn-caller, .bn-timer, .bn-strip, .bn-end, .bn-bay, .bn-play, .bn-board) { display: none; }
+	.bn[data-preset="caller"] .tn { display: none; }
 	.bn-end { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; max-width: 440px; text-align: center; }
 	.bn-end[hidden] { display: none; }
 	.bn-end h3 { margin: 0; font-family: var(--font-display, inherit); font-size: 1.15rem; letter-spacing: 0.08em; color: var(--accent); }
@@ -245,15 +260,14 @@ const board = el("div", "bn-board");
 board.hidden = true;
 board.setAttribute("role", "dialog");
 board.setAttribute("aria-label", "Every ball called");
-stage.append(setupEl, caller, timer, strip, endEl, nextEl, bay, play, board);
 const fx = el("div", "bn-fx");
-document.body.append(stage, fx);
+document.body.append(fx);
 
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.8 6 6.5.7-4.9 4.4 1.4 6.5L12 16.9l-5.8 3.3 1.4-6.5-4.9-4.4 6.5-.7z"/></svg>';
 
 // ------------------------------------------------------------------ state
 
-let state = { match: 0, phase: "setup", speed: "normal", pattern: "line", interval: 5000, called: [], players: [], left: {}, fouls: {}, locked: {}, claimed: {}, closing: false, lastCall: false, you: null, card: null, seen: 0, winners: [], wins: {} };
+let state = { match: 0, phase: "setup", preset: "turns", choices: { preset: "turns", caller: { speed: "normal", pattern: "line" }, turns: { target: 5, arrange: 60, call: 15 } }, speed: "normal", pattern: "line", interval: 5000, called: [], players: [], left: {}, fouls: {}, locked: {}, claimed: {}, closing: false, lastCall: false, you: null, card: null, seen: 0, winners: [], wins: {} };
 
 const store = {
 	get: (key) => storage[key],
@@ -274,6 +288,11 @@ const seatColour = (id) => {
 	const at = state.players.indexOf(id);
 	return at < 0 ? "var(--accent)" : `var(--p${((cols[at] ?? at) % 8) + 1})`;
 };
+
+// The 1–25 preset's screens (bingo-night-turns.js), and the stage they and the caller's share.
+const turnsPage = bingoNightTurnsPage({ el, btn, feel, arcade, me, nameOf, seatColour, store, busy, reduced });
+stage.append(setupEl, caller, timer, strip, endEl, turnsPage.head, nextEl, bay, play, turnsPage.main, board, turnsPage.sheet);
+document.body.prepend(stage);
 
 /**
  * This phone's daubs on this game's card: one entry per cell, null or the
@@ -789,11 +808,17 @@ function nextGame() {
 function pickNext(change) {
 	if (rules.setNext(change) !== undefined) return;
 	const n = rules.nextGame();
-	store.set("speed", n.speed);
-	store.set("pattern", n.pattern);
+	for (const k of CHOICE_KEYS) store.set(k, n[k]);
 	feel.tap();
 	renderNext();
 }
+/** The next game's choices (flat, as the rules name them) as the rows take them. */
+const nested = (n) => ({ preset: n.preset, caller: { speed: n.speed, pattern: n.pattern }, turns: { target: n.target, arrange: n.arrange, call: n.call } });
+/** "1–25 · 5 lines · 60 s · 15 s" or "Caller · Normal · Any line". */
+const describe = (n) =>
+	n.preset === "turns"
+		? `1–25 · ${TR.TARGETS[n.target].goal} · ${n.arrange} s · ${n.call} s`
+		: `Caller · ${SPEEDS[n.speed].label} · ${PATTERNS[n.pattern].label}`;
 function renderNext() {
 	const n = nextGame();
 	if (!n) choosingNext = false;
@@ -804,7 +829,7 @@ function renderNext() {
 	nextEl.hidden = !n;
 	if (!n) return void nextEl.replaceChildren();
 	const change = btn("neon-btn bn-next-change", choosingNext ? "DONE" : "CHANGE");
-	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's calling speed or pattern");
+	change.setAttribute("aria-label", choosingNext ? "Done choosing the next game" : "Change the next game's kind or settings");
 	change.addEventListener("click", () => {
 		choosingNext = !choosingNext;
 		feel.tap();
@@ -812,22 +837,26 @@ function renderNext() {
 		requestAnimationFrame(fit);
 	});
 	const what = el("span");
-	what.append(document.createTextNode("Next game: "), el("b", null, `${SPEEDS[n.speed].label} · ${PATTERNS[n.pattern].label}`));
+	what.append(document.createTextNode("Next game: "), el("b", null, describe(n)));
 	const line = el("div", "bn-next-line");
 	line.append(what, change);
-	nextEl.replaceChildren(line, ...(choosingNext ? optionRows(n, pickNext, false) : []));
+	nextEl.replaceChildren(line, ...(choosingNext ? optionRows(nested(n), pickNext, false) : []));
 }
 
-/** The choices as rows of buttons; `pick(change)` sends one. */
-function optionRows(o, pick, off) {
-	const row = (label, key, list, current) => {
+/**
+ * The choices as rows of buttons: the preset, then that preset's settings.
+ * `c` is { preset, caller: { speed, pattern }, turns: { target, arrange, call } };
+ * `pick(change)` sends one choice, `{ preset }` or `{ speed }`…
+ */
+function optionRows(c, pick, off) {
+	const row = (label, key, list, current, cls) => {
 		const box = el("div", "bn-opt");
-		const group = el("div");
+		const group = el("div", cls);
 		group.setAttribute("role", "group");
 		group.setAttribute("aria-label", label);
 		for (const [value, text, small, icon] of list) {
 			const b = btn(value === current ? "on" : "");
-			b.dataset[key] = value;
+			b.dataset[key] = String(value);
 			b.setAttribute("aria-pressed", String(value === current));
 			b.disabled = off;
 			if (icon) b.insertAdjacentHTML("beforeend", icon);
@@ -839,9 +868,20 @@ function optionRows(o, pick, off) {
 		box.append(el("span", null, label), group);
 		return box;
 	};
+	const presetRow = row("GAME", "preset", TR.PRESET_IDS.map((id) => [id, id === "turns" ? "1–25 · TAKE TURNS" : "CALLER · 75-BALL", id === "turns" ? "write your own card" : "balls are drawn"]), c.preset, "two");
+	if (c.preset === "turns") {
+		const t = c.turns;
+		return [
+			presetRow,
+			row("TARGET", "target", TR.TARGET_IDS.map((id) => [id, TR.TARGETS[id].short, id === 1 ? "first line" : id === 5 ? "BINGO" : null]), t.target),
+			row("ARRANGE TIME", "arrange", TR.ARRANGES.map((x) => [x, `${x} s`]), t.arrange),
+			row("CALL TIME", "call", TR.CALLS.map((x) => [x, `${x} s`]), t.call),
+		];
+	}
 	return [
-		row("CALLS", "speed", SPEED_IDS.map((id) => [id, SPEEDS[id].label.toUpperCase(), `every ${SPEEDS[id].ms / 1000} s`]), o.speed),
-		row("PATTERN", "pattern", PATTERN_IDS.map((id) => [id, PATTERNS[id].short, null, patternIcon(id)]), o.pattern),
+		presetRow,
+		row("CALLS", "speed", SPEED_IDS.map((id) => [id, SPEEDS[id].label.toUpperCase(), `every ${SPEEDS[id].ms / 1000} s`]), c.caller.speed),
+		row("PATTERN", "pattern", PATTERN_IDS.map((id) => [id, PATTERNS[id].short, null, patternIcon(id)]), c.caller.pattern),
 	];
 }
 /** A pattern as a little 5×5 card with its cells filled. */
@@ -858,7 +898,7 @@ let lastSetup = "";
 function renderSetup() {
 	const setup = state.phase === "setup";
 	setupEl.hidden = !setup;
-	const key = JSON.stringify([setup, state.speed, state.pattern, isHost(), arcade.party?.host, state.players.length]);
+	const key = JSON.stringify([setup, state.choices, isHost(), arcade.party?.host, state.players.length]);
 	if (key === lastSetup) return;
 	lastSetup = key;
 	if (!setup) return void setupEl.replaceChildren();
@@ -870,16 +910,19 @@ function renderSetup() {
 	});
 	setupEl.replaceChildren(el("h2", null, "BINGO NIGHT"), balls);
 	const host = isHost();
+	const turnsGame = state.choices.preset === "turns";
 	setupEl.append(
-		el("div", "bn-hint", host
-			? state.players.length > 1
-				? "Everyone gets a card of their own. The caller draws the balls; first to call BINGO with the pattern wins."
-				: "Your own card. The caller draws the balls; call BINGO when the pattern is complete."
-			: `${nameOf(arcade.party?.host)} is setting up the game.`),
+		el("div", "bn-hint", !host
+			? `${nameOf(arcade.party?.host)} is setting up the game.`
+			: turnsGame
+				? "Write 1 to 25 on your own card, then take turns calling numbers and strike them. First to reach the target calls BINGO; the game plays on for places."
+				: state.players.length > 1
+					? "Everyone gets a card of their own. The caller draws the balls; first to call BINGO with the pattern wins."
+					: "Your own card. The caller draws the balls; call BINGO when the pattern is complete."),
 	);
-	setupEl.append(...optionRows(state, (change) => arcade.act(change), !host));
+	setupEl.append(...optionRows(state.choices, (change) => arcade.act(change), !host));
 	const go = el("div", "bn-go");
-	const deal = btn("neon-btn neon-btn--accent bn-deal", "DEAL THE CARDS");
+	const deal = btn("neon-btn neon-btn--accent bn-deal", turnsGame ? "START THE GAME" : "DEAL THE CARDS");
 	deal.disabled = !host;
 	deal.addEventListener("click", () => {
 		if (!isHost()) return;
@@ -892,21 +935,25 @@ function renderSetup() {
 
 // ------------------------------------------------------------------ render
 
+const isTurns = () => state.preset === "turns";
 function render() {
 	if (!arcade.party) return;
 	const over = state.phase === "over";
 	const setup = state.phase === "setup";
+	stage.dataset.preset = state.preset;
 	stage.classList.toggle("over", over);
+	turnsPage.head.hidden = turnsPage.main.hidden = !isTurns() || setup;
 	caller.hidden = setup;
 	timer.hidden = setup;
 	play.hidden = setup || over;
 	bay.hidden = setup || !state.card;
 	document.body.style.setProperty("--bn-ink", seatColour(me()));
 	renderSetup();
+	renderNext();
+	if (isTurns()) return;
 	if (!setup) renderCaller();
 	renderStrip();
 	renderEnd();
-	renderNext();
 	renderButton();
 	renderMsg();
 }
@@ -917,19 +964,21 @@ let lastPhase = "";
 function onState() {
 	// The card waits for this phone's storage: saved daubs may be in it.
 	if (!storageReady) return;
-	if (state.card && gameKey() !== daubKey) openCard();
-	if (!state.card && daubKey) {
-		daubKey = "";
-		cells = [];
-		card.replaceChildren();
+	if (!isTurns()) {
+		if (state.card && gameKey() !== daubKey) openCard();
+		if (!state.card && daubKey) {
+			daubKey = "";
+			cells = [];
+			card.replaceChildren();
+		}
+		settleClaim();
+		catchUp();
+		if (state.phase === "over") finish();
 	}
-	settleClaim();
-	catchUp();
-	if (state.phase === "over") finish();
-	if (state.phase === "play" && isHost() && (storage.speed !== state.speed || storage.pattern !== state.pattern)) {
+	if (state.phase !== "setup" && state.phase !== "over" && isHost()) {
 		// The choices played, remembered on the host's device for its next first game.
-		store.set("speed", state.speed);
-		store.set("pattern", state.pattern);
+		const c = { preset: state.preset, ...state.choices.caller, ...state.choices.turns };
+		for (const k of CHOICE_KEYS) if (storage[k] !== c[k]) store.set(k, c[k]);
 	}
 	if (state.match !== lastMatch) {
 		lastMatch = state.match;
@@ -937,10 +986,11 @@ function onState() {
 	}
 	if (lastPhase !== state.phase) {
 		lastPhase = state.phase;
-		for (let i = 0; i < cells.length; i++) drawCell(i, false);
+		if (!isTurns()) for (let i = 0; i < cells.length; i++) drawCell(i, false);
 		requestAnimationFrame(fit);
 	}
 	render();
+	if (isTurns() && state.phase !== "setup") turnsPage.update(state);
 	settle();
 }
 
@@ -964,6 +1014,7 @@ bingoBtn.addEventListener("click", claimBingo);
 
 addEventListener("keydown", (e) => {
 	if (e.altKey || e.ctrlKey || e.metaKey) return;
+	if (isTurns()) return void turnsPage.keydown(e);
 	if (e.key === "Escape" && !board.hidden) {
 		toggleBoard(false);
 		e.preventDefault();
@@ -1009,9 +1060,12 @@ arcade.on("roster", () => {
 	lastSetup = "";
 	lastStrip = "";
 	if (pending) send();
+	turnsPage.resend();
 	render();
+	turnsPage.refresh();
 });
 arcade.on("rejected", (m) => {
+	if (isTurns()) return turnsPage.rejected(m);
 	if (m?.a?.claim && pending && m.a.claim.k === pending.k) {
 		pending = null;
 		render();
@@ -1020,6 +1074,7 @@ arcade.on("rejected", (m) => {
 });
 arcade.on("paused", ({ on }) => timer.classList.toggle("paused", !!on));
 new ResizeObserver(() => requestAnimationFrame(fit)).observe(bay);
+addEventListener("resize", () => turnsPage.fit());
 setInterval(() => {
 	if (state.phase !== "play") return;
 	catchUp();
@@ -1039,6 +1094,9 @@ arcade.init.then((init) => {
 
 /** For the tests: the game as this phone sees it, and its own daubs. */
 arcade.debug = () => ({
+	preset: state.preset,
+	choices: state.choices,
+	turns: isTurns() ? turnsPage.debug() : null,
 	phase: state.phase,
 	match: state.match,
 	speed: state.speed,

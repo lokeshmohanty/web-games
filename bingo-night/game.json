@@ -6,8 +6,8 @@
   "id": "bingo-night",
   "name": "BINGO NIGHT",
   "title": "Bingo Night",
-  "blurb": "75-ball bingo: the caller draws, you daub your card, first to shout BINGO wins.",
-  "description": "Classic 75-ball bingo. The host's caller draws a ball every few seconds; daub the called numbers on your own card and hit BINGO when the pattern is complete. A false call locks you out for five seconds. Any line, four corners or full house, at three calling speeds. Against bots, or with friends.",
+  "blurb": "Bingo two ways: write 1–25 on your card and take turns calling, or the 75-ball caller. First to shout BINGO wins.",
+  "description": "Pencil-and-paper bingo, or the classic caller. The default is 1–25: everyone writes 1 to 25 on their own 5×5 card against the clock, then the players take turns to call a number, strike it by hand, and shout BINGO when their lines reach the target (first line, 3 lines or 5 lines). The game plays on for places, with a live winners board. The other preset is 75-ball: the host's caller draws a ball every few seconds, you daub your card, and any line, four corners or full house wins. A false call locks you out for five seconds. Against bots, or with friends.",
   "entry": "index.html",
   "rules": "RULES.md",
   "shape": "free",
@@ -39,12 +39,24 @@
     },
     {
       "id": "fewest",
-      "title": "Fewest calls",
+      "title": "Fewest calls (75-ball)",
       "of": "facts.calls",
       "best": "min",
       "by": "facts.pattern",
       "when": {
-        "won": true
+        "won": true,
+        "facts.preset": "caller"
+      }
+    },
+    {
+      "id": "fewest-turns",
+      "title": "Fewest calls (1–25)",
+      "of": "facts.calls",
+      "best": "min",
+      "by": "facts.goal",
+      "when": {
+        "won": true,
+        "facts.preset": "turns"
       }
     }
   ],
@@ -56,6 +68,56 @@
       "glyph": "⭐",
       "when": {
         "won": true
+      }
+    },
+    {
+      "id": "paper-bingo",
+      "title": "Pencil Pusher",
+      "description": "Win a game of 1–25 bingo.",
+      "glyph": "✏️",
+      "when": {
+        "won": true,
+        "facts.preset": "turns"
+      }
+    },
+    {
+      "id": "quick-pencil",
+      "title": "Sharp Pencil",
+      "description": "Win the first line in 1–25 in 8 calls or fewer.",
+      "glyph": "📝",
+      "when": {
+        "won": true,
+        "facts.preset": "turns",
+        "facts.target": 1,
+        "facts.calls": {
+          "<=": 8
+        }
+      }
+    },
+    {
+      "id": "all-five",
+      "title": "B-I-N-G-O",
+      "description": "Win 1–25 going for five lines.",
+      "glyph": "🔠",
+      "when": {
+        "won": true,
+        "facts.preset": "turns",
+        "facts.target": 5
+      }
+    },
+    {
+      "id": "podium",
+      "title": "On the Podium",
+      "description": "Place in the first three of a 1–25 game with four or more players.",
+      "glyph": "🥉",
+      "when": {
+        "place": {
+          "<=": 3
+        },
+        "facts.preset": "turns",
+        "seats": {
+          ">=": 4
+        }
       }
     },
     {
