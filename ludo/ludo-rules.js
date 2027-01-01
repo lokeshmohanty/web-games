@@ -413,14 +413,21 @@
 					saved = prev ? { n: prev.seats.length, board: prev.next?.board ?? prev.board, mode: prev.next?.mode ?? prev.mode, house: prev.next?.house ?? prev.house } : last();
 				} catch {}
 				const fits = (b, m) => boardsFor(n).includes(b) && modesFor(b, n).includes(m);
-				const board = boardsFor(n).includes(saved?.board) ? saved.board : n <= 4 ? 4 : 6;
+				// The 4-player board unless chosen (Lokesh, 2027-01-02): a table of
+				// four or fewer opens on it, and the 6-player board is kept only
+				// if the last table was a small one too (so it was picked; five or
+				// six players leave no choice). Never straight into play on a
+				// board that changed: the host sees it in the setup.
+				const carried = boardsFor(n).includes(saved?.board) && (saved.board === 4 || n > 4 || (saved.n ?? 0) <= 4);
+				const board = carried ? saved.board : n <= 4 ? 4 : 6;
 				const mode = modesFor(board, n).includes(saved?.mode) ? saved.mode : "ffa";
-				const straight = prev ? (match ?? 0) > 0 && fits(saved.board, saved.mode) : people === 1 && n > 1 && (!saved || (saved.n === n && fits(saved.board, saved.mode)));
+				const straight = prev ? (match ?? 0) > 0 && carried && fits(board, saved.mode) : people === 1 && n > 1 && (!saved || (saved.n === n && carried && fits(board, saved.mode)));
 				s = {
 					match: (match ?? 0) + 1,
 					phase: "setup", // "setup" | "play"
 					seats: ids,
 					board,
+					keep6: board === 6 && n <= 4, // the 6-player board at a small table was picked, so it stays if seats leave in the setup
 					mode,
 					house: houseOf(saved?.house),
 					arms: null,
@@ -462,6 +469,7 @@
 					if ("board" in a) {
 						if (!boardsFor(count()).includes(a.board)) return count() > 4 ? "five or six players need the 6-player board" : "no such board";
 						s.board = a.board;
+						s.keep6 = a.board === 6 && count() <= 4;
 						if (!modesFor(s.board, count()).includes(s.mode)) s.mode = "ffa";
 						s.arms = defaultArms();
 						return;
@@ -624,7 +632,9 @@
 					s.opener = o;
 					s.turn = o;
 					s.openerId = s.seats[o] ?? null;
-					if (!boardsFor(count()).includes(s.board)) s.board = 6;
+					// Back to the 4-player board when 6 was only for five or six (2027-01-02).
+					if (s.board === 6 && count() <= 4 && !s.keep6) s.board = 4;
+					else if (!boardsFor(count()).includes(s.board)) s.board = 6;
 					if (!modesFor(s.board, count()).includes(s.mode)) s.mode = "ffa";
 					s.arms = defaultArms();
 					s.need = placesOf(count());

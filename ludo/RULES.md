@@ -4,6 +4,7 @@ Race your four tokens (two in a quick game) from your yard, once round the board
 
 ## Setting up
 - The setup shows only the first time: for a party's first game with friends, and when the players change (CHANGE PLAYERS to a different table). **PLAY AGAIN** goes straight on with the same board, mode and partners, and so does a game started alone from its card at the table you last played (a first one: the 4-player board, free-for-all). If the players no longer fit the teams, the setup shows again.
+- Four players or fewer open on the **4-player board** unless the host picked the 6-player board for a table that small last time; a table of five or six (which has no choice) never carries the 6-player board down, and the setup shows so the host sees the board.
 - At the end the host sees **Next game: 4-player board, free-for-all · CHANGE** (tap SEE THE BOARD to reach it): CHANGE picks the board, mode and house rules for the next game, and PLAY AGAIN starts on it.
 - The host picks the **board**: the 4-player board (a cross, 52 squares round) or the 6-player board (six arms round a hexagon, 66 squares round). Five or six players need the 6-player board.
 - And the **mode**: **free-for-all**, or **teams** — on the 4-player board 2 v 2, partners opposite each other; on the 6-player board 3 teams of 2 (partners opposite) or 2 teams of 3 (every other arm). Teams need every seat of the board filled. **MIX TEAMS** deals new partners.

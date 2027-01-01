@@ -374,6 +374,43 @@ console.log("\nsetup only the first time");
 	g.init({ seats: seatsOf("pA", "pB", "pC"), opts: {}, seed: 5, match: 2, first: "pC" });
 	v = g.view({ seat: null });
 	check("PLAY AGAIN with a seat gone: teams no longer fit, so the setup", v.phase === "setup" && v.mode === "ffa");
+	// The 4-player board unless chosen (2027-01-02).
+	g = fresh(["pA", "pB", "pC"], { n: 6, board: 6, mode: "ffa" });
+	v = g.view({ seat: null });
+	check("last table 6 players on the 6-board, now 3: the setup on the 4-player board, 4 enabled", v.phase === "setup" && v.board === 4 && v.boards.includes(4), JSON.stringify({ phase: v.phase, board: v.board }));
+	g = fresh(["pA", "bot_1", "bot_2"], { n: 6, board: 6, mode: "ffa" });
+	v = g.view({ seat: null });
+	check("one person and bots, last table was six: not straight in, the 4-player board shown", v.phase === "setup" && v.board === 4);
+	g = fresh(["pA", "pB", "pC"], { n: 3, board: 6, mode: "ffa" });
+	v = g.view({ seat: null });
+	check("last table 3 players on the 6-board (chosen), now 3: the 6-player board kept", v.phase === "setup" && v.board === 6);
+	g = fresh(["pA", "pB", "pC", "pD", "pE"], null);
+	g.apply({ action: { start: true }, by: "pA" });
+	g = fresh(["pA", "pB", "pC", "pD", "pE"], null);
+	check("five in setup: the 6-player board", g.view({ seat: null }).board === 6);
+	g.leave({ seat: "pD" });
+	g.leave({ seat: "pE" });
+	v = g.view({ seat: null });
+	check("five in the setup, two leave: the 4-player board", v.phase === "setup" && v.board === 4 && v.seats.length === 3, JSON.stringify({ board: v.board }));
+	g = fresh(["pA", "pB", "pC", "pD"], { n: 4, board: 6, mode: "ffa" });
+	g.leave({ seat: "pD" });
+	check("four on a picked 6-board, one leaves: the 6-player board stays", g.view({ seat: null }).board === 6);
+	g = fresh(["pA", "pB", "pC", "pD"], { n: 4, board: 4, mode: "ffa" });
+	g.apply({ action: { board: 6 }, by: "pA" });
+	g.leave({ seat: "pD" });
+	check("the host taps the 6-board at four, one leaves: it stays", g.view({ seat: null }).board === 6);
+	// A rematch after a 5-player 6-board game with three left.
+	g = fresh(["p1", "p2", "p3", "p4", "p5"], null);
+	g.apply({ action: { start: true }, by: "p1" });
+	g.init({ seats: seatsOf("p1", "p2", "p3"), opts: {}, seed: 6, match: 1, first: "p2" });
+	v = g.view({ seat: null });
+	check("rematch after a 5-player 6-board game with 3 left: not straight in, 4-player board", v.phase === "setup" && v.board === 4, JSON.stringify({ phase: v.phase, board: v.board }));
+	g = fresh(["p1", "p2", "p3"], null);
+	g.apply({ action: { board: 6 }, by: "p1" });
+	g.apply({ action: { start: true }, by: "p1" });
+	g.init({ seats: seatsOf("p1", "p2", "p3"), opts: {}, seed: 6, match: 1, first: "p2" });
+	v = g.view({ seat: null });
+	check("rematch at 3 on a picked 6-board: straight in on it", v.phase === "play" && v.board === 6);
 }
 
 console.log("\nthe next game: changed at the end, for the next game only");
