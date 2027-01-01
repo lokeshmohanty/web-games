@@ -117,6 +117,9 @@
         "facts.preset": "turns",
         "seats": {
           ">=": 4
+        },
+        "facts.calls": {
+          "exists": true
         }
       }
     },

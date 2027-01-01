@@ -644,6 +644,13 @@
 			snapshot: () => JSON.parse(JSON.stringify({ w, caller: caller.snapshot(), turns: turn.snapshot() })),
 			restore({ snapshot }) {
 				const o = JSON.parse(JSON.stringify(snapshot));
+				if (!o.w) {
+					// A host from before the presets (mixed-version deploy): its snapshot is the bare caller state.
+					caller.restore({ snapshot: o });
+					w = { preset: "caller", count: o.match ?? 0, now: { caller: caller.choices(), turns: { ...DEFAULTS } }, next: null };
+					turn.init({ seats: o.players.map((id) => ({ id, name: o.names?.[id], bot: o.bots.includes(id) })), seed: o.seed, match: 0, opts: { botLevel: o.botLevel }, count: w.count, choices: w.now.turns });
+					return;
+				}
 				w = o.w;
 				caller.restore({ snapshot: o.caller });
 				turn.restore({ snapshot: o.turns });

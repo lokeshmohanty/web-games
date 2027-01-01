@@ -11,6 +11,7 @@
  * ticks them.
  */
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 // The rules alone: no document, no platform.
 new Function(readFileSync(new URL("./bingo-night-rules.js", import.meta.url), "utf8"))();
@@ -527,6 +528,7 @@ console.log("\nbot levels (the platform's Easy / Medium / Hard)");
 // ===========================================================================
 
 const SEC = 1000;
+const oldRules = execFileSync("git", ["show", "origin/main:bingo-night/bingo-night-rules.js"], { cwd: new URL("..", import.meta.url), encoding: "utf8" });
 /** A turns game as the platform runs it (the engine alone, no wrapper). */
 function tgame({ people = ["me"], bots = 0, seed = 11, random = R.rngFrom(seed), host = people[0] ?? "host", target, arrange, call, botLevel, first, start = true } = {}) {
 	const seats = [...people.map((id) => ({ id, name: id.toUpperCase(), bot: false })), ...Array.from({ length: bots }, (_, i) => ({ id: `bot_${i + 1}`, name: `BOT${i + 1}`, bot: true }))];
@@ -1008,6 +1010,26 @@ console.log("\n1–25: the bots");
 }
 
 // ---------------------------------------------------------------------------
+console.log("\n1–25: the podium fact");
+
+{
+	// Only a player who claimed carries `calls`; the manifest's podium reads it (place <= 3 and calls exists).
+	const g = tgame({ people: ["a", "b", "c", "d"], target: 1, call: 10 });
+	g.write("a");
+	for (const id of ["a", "b", "c", "d"]) g.act(id, { ready: 1 });
+	for (let n = 1; n <= 5; n++) g.pick(g.v().caller, n);
+	g.claim("a", 1, 5);
+	g.rules.leave({ seat: "d" });
+	g.until((x) => x.phase === "over");
+	const r = g.rules.result();
+	const podium = manifest.achievements.find((x) => x.id === "podium");
+	const earns = (id) => { const f = { ...r.facts, ...r.seatFacts[id] }; return Object.entries(podium.when).every(([k, c]) => { const v = k === "place" ? f.place : k.startsWith("facts.") ? f[k.slice(6)] : k === "seats" ? 4 : undefined; return typeof c === "object" ? Object.entries(c).every(([op, x]) => (op === "<=" ? v <= x : op === ">=" ? v >= x : op === "exists" ? (v != null) === x : false)) : v === c; }); };
+	check("podium: the claimer with four at the table earns it", earns("a"), r.seatFacts.a);
+	check("…not those who never claimed (place 2, no calls)", !earns("b") && !earns("c") && r.seatFacts.b.place === 2 && !("calls" in r.seatFacts.b));
+	check("…nor the one who left", !earns("d") && !("calls" in r.seatFacts.d));
+}
+
+// ---------------------------------------------------------------------------
 console.log("\n1–25: leaving, and the heir");
 
 {
@@ -1100,6 +1122,20 @@ console.log("\nthe two presets (the wrapper)");
 		x.init({ seats, seed: 1, match: 2 });
 		const m3 = x.view({ seat: "me" }).match;
 		return m1 === 1 && m2 === 2 && m3 === 3;
+	})());
+	check("an old host's snapshot (bare caller state, from origin/main's rules) restores as the caller preset", (() => {
+		const old = {};
+		new Function("globalThis", oldRules)(old);
+		const og = old.bingoNightRules.bingo({ host: () => "me", random: R.rngFrom(3) });
+		og.init({ seats, seed: 5, match: 0 });
+		og.apply({ action: { speed: "fast", pattern: "corners" }, by: "me" });
+		og.apply({ action: { start: 1 }, by: "me" });
+		for (let k = 0; k < 40; k++) og.tick({ inputs: {}, dt: 0.25 });
+		const x = mkw();
+		x.restore({ snapshot: JSON.parse(JSON.stringify(og.snapshot())) });
+		const v = x.view({ seat: "me" });
+		x.tick({ inputs: {}, dt: 0.25 });
+		return v.preset === "caller" && v.phase === "play" && v.speed === "fast" && v.pattern === "corners" && v.card.length === 25 && v.choices.turns.target === 5;
 	})());
 	const fresh = mkw(() => ({ preset: "caller", speed: "slow", pattern: "full", target: 1, arrange: 90, call: 30 }));
 	fresh.init({ seats, seed: 33, match: 0 });
