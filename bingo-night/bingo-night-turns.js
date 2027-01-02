@@ -151,7 +151,7 @@ function bingoNightTurnsPage(ctx) {
 	.tn-mcard header span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
 	.tn-mcard header b { flex: none; color: var(--good); letter-spacing: 0.04em; }
 	.tn-mgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--rule); border-radius: 4px; overflow: hidden; }
-	.tn-mgrid span { aspect-ratio: 1; display: grid; place-items: center; font-size: 0.72rem; font-variant-numeric: tabular-nums; background: var(--bn-paper); color: var(--ink-2); }
+	.tn-mgrid span { aspect-ratio: 1; display: grid; place-items: center; font-size: 0.75rem; font-variant-numeric: tabular-nums; background: var(--bn-paper); color: var(--ink-2); }
 	.tn-mgrid span.called { color: var(--ink); font-weight: 700; }
 	.tn-mgrid span.line { background: color-mix(in oklch, var(--good) 35%, var(--bn-paper)); color: var(--ink); font-weight: 800; }
 	.bn.over .tn-main { padding-bottom: 0; }

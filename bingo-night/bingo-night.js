@@ -203,7 +203,11 @@ style.textContent = `
 	.bn-next b { color: var(--ink); font-weight: 600; }
 	.bn-next-line { display: flex; align-items: center; justify-content: center; gap: 4px 10px; flex-wrap: wrap; }
 	.bn-next .neon-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 0.85rem; }
-	.bn-next .bn-opt button { min-height: 46px; }
+	.bn-next .bn-opt { gap: 2px; }
+	.bn-next .bn-opt > div { gap: 6px; }
+	.bn-next .bn-opt button { min-height: 44px; padding: 2px; }
+	.bn-next .bn-opt button small { display: none; }
+	.bn-next { gap: 4px; }
 
 	.bn-fx { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
 	.bn-fx i { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform, opacity; }
