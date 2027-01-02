@@ -276,17 +276,19 @@
 		}
 
 		return {
-			init({ seats, seed, match, opts }) {
+			init({ seats, seed, match, opts, choices, count }) {
 				// The host's choices: the last game's (or the next game's, picked
-				// at the end), else the host's phone's last (`last()`).
+				// at the end), else the host's phone's last (`last()`). `choices`
+				// (the two-preset wrapper's, bingo-night-turns-rules.js) outranks
+				// all of them.
 				const prev = s;
 				let saved = null;
 				try {
-					saved = prev ? (prev.next ?? { speed: prev.speed, pattern: prev.pattern }) : last();
+					saved = choices ?? (prev ? (prev.next ?? { speed: prev.speed, pattern: prev.pattern }) : last());
 				} catch {}
 				const o = optsOf(saved);
 				s = {
-					match: prev?.match ?? 0, // games dealt in this run
+					match: count ?? prev?.match ?? 0, // games dealt in this run (`count`: the wrapper's, across both presets)
 					phase: "setup", // "setup" | "play" | "over"
 					seed: Number.isInteger(seed) ? seed >>> 0 : null,
 					speed: o.speed,
@@ -466,6 +468,9 @@
 				if (s.phase === "play" && s.players.every((id) => s.left[id])) end();
 				return true;
 			},
+
+			/** Not a rule: this game's choices as they stand (for the wrapper). */
+			choices: () => ({ speed: s.speed, pattern: s.pattern }),
 
 			/** Not a rule: the next game's choices, for the host's page to offer at the end ("Next game: … · CHANGE"). */
 			nextGame: () => optsOf(s.next ?? { speed: s.speed, pattern: s.pattern }),
